@@ -2,7 +2,7 @@
 
 # Changelog
 
-All notable changes to kanit are documented in this file. Versions up to 0.6.0 were released under the name workz. Versions follow [Semantic Versioning](https://semver.org/): before 1.0, a minor version may change the workflow format, the records under `.kanit/` and the command line, and each version says first what such a change needs from you.
+All notable changes to kanit are documented in this file. Versions up to 0.6.0 were released under the name workz. Versions follow [Semantic Versioning](https://semver.org/): before 1.0, any release may change the workflow format, the records under `.kanit/` and the command line, and each version says first what such a change needs from you.
 
 ## [Unreleased]
 
@@ -15,56 +15,16 @@ kanit's report and live view take the Zenteomics look: the kanit mark, its color
 - `run`'s footer and `status` draw running rules in yellow, as `watch` does, and the summary of `run` and `status` names the outcome in its color rather than on a colored block.
 - A large report opens and reloads faster: on screen, the browser lays out the rows of the attempts table only when the table scrolls into view, and a reload still returns to the same place.
 
-## [0.11.0] - 2026-11-15
+## [0.8.0] - 2026-11-15
 
-The rename to kanit reaches the records, the variables and the Zig module, without losing a record or rerunning a rule, and each attempt gets a scratch directory that `clean` removes.
+The run log becomes one aligned table by tool, step and sample, and `run`, `status` and `watch` share its columns and summary. Large workflows run in about a quarter less time and a third less memory, one pipeline template can hold two routes of a step, and kanit removes a run's intermediate files on request and goes on resuming without them. The rename to kanit reaches the records, the variables and the Zig module, without losing a record or rerunning a rule.
 
-Two changes need action:
+Four changes need action:
 
 - **Ignore `.kanit/` and `.workz` in `.gitignore`.** Records move to `.kanit/`, and `.workz` stays as a link, which a `.workz/` entry does not match.
-- **Import the Zig module as `kanit`.** The package and module `workz` are renamed.
-
-### Added
-
-- `$KANIT_SCRATCH` names an empty directory in each attempt's records for the command's working files, in containers too; `clean --intermediates` removes it once the attempt completed, and a failed attempt keeps it.
-
-### Changed
-
-- Records live in `.kanit/`: the first `run` or `clean` of a working directory moves `.workz/` there under its lock and leaves `.workz` as a link, so earlier versions and recorded paths still find them.
-- Rules get `KANIT_RULE`, `KANIT_ATTEMPT_DIR`, `KANIT_THREADS` and `KANIT_MEMORY_MIB`, and services `KANIT_SHARED`, `KANIT_MEMORY_MIB` and `KANIT_SERVICE_STOP`; the `WORKZ_` names keep coming beside them until a later version removes them, announced here one version ahead.
-- Containers carry `kanit.workdir` and `kanit.launch` labels, and `clean` also removes the leftovers of earlier versions, labelled `workz.`.
-
-## [0.10.0] - 2026-11-15
-
-kanit removes a run's intermediate files on request and goes on resuming without them, rebuilding one only when a rule that reads it runs again.
-
-### Added
-
-- **Removing intermediates**
-  - A rule's `intermediate` key, `true` or a list of its outputs, marks the outputs `kanit clean --intermediates` may remove once their rule and every rule reading them completed.
-  - `clean --step STEP` also removes every recorded output of a step, and works from the records alone when the workflow file is gone.
-  - Later launches reuse the rules whose outputs were removed, and write such a file again only when a rule that reads it runs.
-
-### Changed
-
-- `state.json` is format 5, which records removed outputs; kanit 0.9.0 and earlier refuse it.
-
-## [0.9.0] - 2026-11-14
-
-One addition to the records, which nothing that reads them needs to act on: container attempts list their images' registry digests.
-
-### Added
-
-- Each container attempt's `record.json` lists its image's registry digests in `image_digests`, beside the image ID in `image`, so a methods text can name an image a reader can pull.
-
-## [0.8.0] - 2026-11-10
-
-The run log becomes one aligned table by tool, step and sample, and `run`, `status` and `watch` share its columns and summary. Large workflows run in about a quarter less time and a third less memory, and one pipeline template can hold two routes of a step, chosen by a param.
-
-Two changes need action:
-
 - **Add `--json` where a script reads `kanit run` or `kanit status`.** Both print text wherever their output goes.
 - **Read the new layouts, or `events.jsonl`.** The progress lines of `run` and the text of `plan`, `verify`, `clean` and `status --history` changed.
+- **Import the Zig module as `kanit`.** The package and module `workz` are renamed.
 
 ### Added
 
@@ -72,16 +32,22 @@ Two changes need action:
   - Every command and option that takes a rule also takes its step and sample as `STEP/SAMPLE`, such as `kanit logs align/S2` for the rule `S2__align`, and bash completion offers both.
   - `plan` prints one row per step, and `plan --rules` one row per rule by step and sample.
   - The summary that `run` ends with, and that `status` prints, shows samples by steps, names the failure behind each blocked rule, and ends with the commands to type next.
+- **Removing intermediates**
+  - A rule's `intermediate` key, `true` or a list of its outputs, marks the outputs `kanit clean --intermediates` may remove once their rule and every rule reading them completed.
+  - `clean --step STEP` also removes every recorded output of a step, and works from the records alone when the workflow file is gone.
+  - Later launches reuse the rules whose outputs were removed, and write such a file again only when a rule that reads it runs.
 - **Tools**
   - The run log names each rule's tool, and the launch's header lists each step's tool, version and rule count.
   - The summary lists every tool's version.
   - A host rule without a `tool` label takes the program its `version` command runs, also in reports.
 - **Logs**
-  - Each launch keeps its run log in `launch.log`, with the summary at its end, and `.workz/latest` links to the newest launch.
+  - Each launch keeps its run log in `launch.log`, with the summary at its end, and `.kanit/latest` links to the newest launch.
   - `kanit logs` without a rule prints the newest launch's failed attempts, each stream headed by the rule, attempt, outcome and size, and `-n N` prints the last N lines.
   - `run -v` keeps a line for every rule that starts on a terminal.
-- `plan --json`, `verify --json` and `status --history --json` print JSON.
+- `$KANIT_SCRATCH` names an empty directory in each attempt's records for the command's working files, in containers too; `clean --intermediates` removes it once the attempt completed, and a failed attempt keeps it.
 - A template step's `enabled`, `true`, `false` or a param, lets one template hold two routes of a step: `prepare` writes no rules for a step whose `enabled` is false, nor the shared inputs only it names.
+- Each container attempt's `record.json` lists its image's registry digests in `image_digests`, beside the image ID in `image`, so a methods text can name an image a reader can pull.
+- `plan --json`, `verify --json` and `status --history --json` print JSON.
 
 ### Changed
 
@@ -91,14 +57,19 @@ Two changes need action:
   - It opens with the launch's steps, tools and samples, names each failure's reason with the command that shows its output, and reports the rules a failure blocks once.
   - On a terminal a footer shows each step's progress in place of `START` rows; off a terminal the step table follows an `INFO` row of the counts every five minutes.
   - `-q` keeps the column header above the failures it prints, and the summary counts the rules done, reused, failed, blocked and stopped.
+- **Records**
+  - Records live in `.kanit/`: the first `run` or `clean` of a working directory moves `.workz/` there under its lock and leaves `.workz` as a link, so recorded paths still find them.
+  - A launch appends each completed rule to `.kanit/state.log`, synced at most once a second, and rewrites `state.json` when it ends.
+  - `state.json` is format 5, which records removed outputs; kanit 0.7.0 and earlier refuse it.
 - **Speed and memory**
   - On a workflow of 20,000 rules, a launch takes about a quarter less time and a third less memory, and `validate` and `plan` a third less time and a fifth less memory.
   - On a launch of 20,000 rules, `status` takes about a third less time, `watch` a fifth less, and `report --bottlenecks`, `report --format html` and a rerun that reuses every rule a tenth less.
   - With isolation, on 2,000 short rules, the engine uses about 5% less CPU and a fifth less memory and records the same counters.
+- Rules get `KANIT_RULE`, `KANIT_ATTEMPT_DIR`, `KANIT_THREADS` and `KANIT_MEMORY_MIB`, and services `KANIT_SHARED`, `KANIT_MEMORY_MIB` and `KANIT_SERVICE_STOP`; the `WORKZ_` names keep coming beside them until a later version removes them, announced here one version ahead.
+- Containers carry `kanit.workdir` and `kanit.launch` labels, and `clean` also removes the leftovers of earlier versions, labelled `workz.`.
 - `kanit watch` shows the run log's columns, tags and units: the step table, then a row per rule whose note says what a waiting rule waits for and which failure blocked a rule; `watch --once`, and a watch off a terminal, print it as text.
 - The text tables of `report --bottlenecks`, `report --compare` and the sizing suggestions make their name columns as wide as the longest name, up to 30 columns.
 - Version commands run before the first rule, at most four at a time, for every selected rule; kanit waits at most 5 s for them, and takes a container's version that an earlier launch recorded for the same image ID.
-- A launch appends each completed rule to `.workz/state.log`, synced at most once a second, and rewrites `state.json` when it ends; kanit 0.7.0 ignores the log and reruns the rules recorded only there.
 
 ### Fixed
 

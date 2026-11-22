@@ -34,7 +34,7 @@ Everything kanit writes for itself lives in `.kanit/` in the working directory, 
             diagnostics/            tails of the rule's diagnostics files, kept when it failed
 ```
 
-Versions before 0.11.0 kept these records in `.workz/`. The first `run` or `clean` of a working directory that has them takes their lock, renames `.workz` to `.kanit` and leaves `.workz` as a link to it, so earlier versions and the paths recorded in launches still find the records; other commands read `.workz/` where it is still a directory. A working directory with both as directories is refused: keep the one with the launches you want, and move the other away. A `.gitignore` entry `.workz/` does not match the link; ignore `.kanit/` and `.workz`.
+Versions before 0.8.0 kept these records in `.workz/`. The first `run` or `clean` of a working directory that has them takes their lock, renames `.workz` to `.kanit` and leaves `.workz` as a link to it, so earlier versions and the paths recorded in launches still find the records; other commands read `.workz/` where it is still a directory. A working directory with both as directories is refused: keep the one with the launches you want, and move the other away. A `.gitignore` entry `.workz/` does not match the link; ignore `.kanit/` and `.workz`.
 
 A launch directory is named by its UTC start time to the millisecond and four random bytes in hex, so sorting the names sorts the launches by time. Every launch that takes the lock gets one, including launches refused before any rule runs, and `latest` is replaced to point at it when it is made.
 
@@ -52,7 +52,7 @@ A launch directory is named by its UTC start time to the millisecond and four ra
 
 Paths inside the working directory are written relative to it, such as `"out/a.txt"` and `".kanit/launches/..."`, so the records stay valid when the project moves ([Moving a project](Reuse-and-Resume.md#moving-a-project)); paths outside it stay absolute.
 
-kanit reads the state files of earlier versions, formats 1 to 5, and saves them as format 5, which kanit 0.9.0 and earlier refuse. Deleting `state.json` makes the next launch run every rule; nothing else depends on it.
+kanit reads the state files of earlier versions, formats 1 to 5, and saves them as format 5, which kanit 0.7.0 and earlier refuse. Deleting `state.json` makes the next launch run every rule; nothing else depends on it.
 
 ## state.log
 
@@ -86,7 +86,7 @@ Written when the launch ends, and printed by `kanit run` as one line. From the d
 ```json
 {
   "v": 1,
-  "engine": "kanit 0.11.0 sha256:...",
+  "engine": "kanit 0.8.0 sha256:...",
   "engine_key": 4,
   "launch": "20261107T060905.136-0b96682a",
   "status": "completed",
