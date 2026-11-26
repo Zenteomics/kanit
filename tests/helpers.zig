@@ -2,9 +2,9 @@
 //! loading.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const workflow = workz.workflow;
-const sys = workz.sys;
+const kanit = @import("kanit");
+const workflow = kanit.workflow;
+const sys = kanit.sys;
 
 pub const Scratch = struct {
     path: []u8,
@@ -14,7 +14,7 @@ pub const Scratch = struct {
     pub fn init() !Scratch {
         var rnd: [6]u8 = undefined;
         sys.randomBytes(&rnd);
-        const path = try std.fmt.allocPrint(testing.allocator, "/var/tmp/workz-test-{s}", .{&std.fmt.bytesToHex(rnd, .lower)});
+        const path = try std.fmt.allocPrint(testing.allocator, "/var/tmp/kanit-test-{s}", .{&std.fmt.bytesToHex(rnd, .lower)});
         try sys.mkdir(testing.allocator, path);
         return .{ .path = path };
     }

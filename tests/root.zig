@@ -3,43 +3,43 @@
 //! and signals.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
+const kanit = @import("kanit");
 
 test {
-    testing.refAllDecls(workz);
-    testing.refAllDecls(workz.workflow);
-    testing.refAllDecls(workz.graph);
-    testing.refAllDecls(workz.state);
-    testing.refAllDecls(workz.records);
-    testing.refAllDecls(workz.process);
-    testing.refAllDecls(workz.cgroup);
-    testing.refAllDecls(workz.plan);
-    testing.refAllDecls(workz.monitor);
-    testing.refAllDecls(workz.tracker);
-    testing.refAllDecls(workz.fields);
-    testing.refAllDecls(workz.flat);
-    testing.refAllDecls(workz.report);
-    testing.refAllDecls(workz.sys);
-    testing.refAllDecls(workz.run);
-    testing.refAllDecls(workz.container);
-    testing.refAllDecls(workz.clean);
-    testing.refAllDecls(workz.logs);
-    testing.refAllDecls(workz.html);
-    testing.refAllDecls(workz.model);
-    testing.refAllDecls(workz.units);
-    testing.refAllDecls(workz.term);
-    testing.refAllDecls(workz.tui);
-    testing.refAllDecls(workz.views);
-    testing.refAllDecls(workz.methods);
-    testing.refAllDecls(workz.lint);
-    testing.refAllDecls(workz.schema);
-    testing.refAllDecls(workz.prepare);
-    testing.refAllDecls(workz.cli);
-    testing.refAllDecls(workz.schedule);
-    testing.refAllDecls(workz.names);
-    testing.refAllDecls(workz.clock);
-    testing.refAllDecls(workz.log);
-    testing.refAllDecls(workz.summary);
+    testing.refAllDecls(kanit);
+    testing.refAllDecls(kanit.workflow);
+    testing.refAllDecls(kanit.graph);
+    testing.refAllDecls(kanit.state);
+    testing.refAllDecls(kanit.records);
+    testing.refAllDecls(kanit.process);
+    testing.refAllDecls(kanit.cgroup);
+    testing.refAllDecls(kanit.plan);
+    testing.refAllDecls(kanit.monitor);
+    testing.refAllDecls(kanit.tracker);
+    testing.refAllDecls(kanit.fields);
+    testing.refAllDecls(kanit.flat);
+    testing.refAllDecls(kanit.report);
+    testing.refAllDecls(kanit.sys);
+    testing.refAllDecls(kanit.run);
+    testing.refAllDecls(kanit.container);
+    testing.refAllDecls(kanit.clean);
+    testing.refAllDecls(kanit.logs);
+    testing.refAllDecls(kanit.html);
+    testing.refAllDecls(kanit.model);
+    testing.refAllDecls(kanit.units);
+    testing.refAllDecls(kanit.term);
+    testing.refAllDecls(kanit.tui);
+    testing.refAllDecls(kanit.views);
+    testing.refAllDecls(kanit.methods);
+    testing.refAllDecls(kanit.lint);
+    testing.refAllDecls(kanit.schema);
+    testing.refAllDecls(kanit.prepare);
+    testing.refAllDecls(kanit.cli);
+    testing.refAllDecls(kanit.schedule);
+    testing.refAllDecls(kanit.names);
+    testing.refAllDecls(kanit.clock);
+    testing.refAllDecls(kanit.log);
+    testing.refAllDecls(kanit.summary);
     _ = @import("test_workflow.zig");
     _ = @import("test_reuse.zig");
     _ = @import("test_engine.zig");
@@ -53,7 +53,7 @@ test {
 }
 
 test "the version is a semantic version" {
-    var it = std.mem.splitScalar(u8, workz.version, '.');
+    var it = std.mem.splitScalar(u8, kanit.version, '.');
     var parts: usize = 0;
     while (it.next()) |p| : (parts += 1) _ = try std.fmt.parseInt(u32, p, 10);
     try std.testing.expectEqual(@as(usize, 3), parts);

@@ -2,18 +2,18 @@
 //! HTML page.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
+const kanit = @import("kanit");
 const helpers = @import("helpers.zig");
 const Scratch = helpers.Scratch;
 
 test "[edge] - [report]: the median of an even count averages the middle values" {
-    try testing.expectEqual(@as(f64, 0), workz.model.median(&.{}));
-    try testing.expectEqual(@as(f64, 3), workz.model.median(&.{ 1, 3, 9 }));
-    try testing.expectEqual(@as(f64, 2.5), workz.model.median(&.{ 1, 2, 3, 40 }));
+    try testing.expectEqual(@as(f64, 0), kanit.model.median(&.{}));
+    try testing.expectEqual(@as(f64, 3), kanit.model.median(&.{ 1, 3, 9 }));
+    try testing.expectEqual(@as(f64, 2.5), kanit.model.median(&.{ 1, 2, 3, 40 }));
 }
 
 test "an attempt that ran but used almost none of its requests is idle" {
-    const base: workz.model.Attempt = .{ .rule = "r", .attempt = 1, .status = "completed", .reason = "", .wall_s = 30, .cpu_s = 29, .threads = 1, .request_mib = 3072, .peak_mib = 900, .rss_mib = 880, .oom_kill = 0, .limit_events = 0, .waited_s = 0, .wait_reason = "", .cpu_stall = null, .memory_stall = null, .io_stall = null, .uses_shared = false };
+    const base: kanit.model.Attempt = .{ .rule = "r", .attempt = 1, .status = "completed", .reason = "", .wall_s = 30, .cpu_s = 29, .threads = 1, .request_mib = 3072, .peak_mib = 900, .rss_mib = 880, .oom_kill = 0, .limit_events = 0, .waited_s = 0, .wait_reason = "", .cpu_stall = null, .memory_stall = null, .io_stall = null, .uses_shared = false };
     try testing.expect(!base.idle());
     var client = base;
     client.cpu_s = 0.04;
@@ -31,7 +31,7 @@ test "an attempt that ran but used almost none of its requests is idle" {
 test "html report text is escaped" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.escape(&out.writer, "a<b> & \"c\" 'd'");
+    try kanit.html.escape(&out.writer, "a<b> & \"c\" 'd'");
     try testing.expectEqualStrings("a&lt;b&gt; &amp; &quot;c&quot; &#39;d&#39;", out.written());
 }
 
@@ -72,7 +72,7 @@ test "[unit] - [report]: the html page labels every attempt, escapes its records
     defer arena.deinit();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
+    try kanit.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
     const page = out.written();
     const has = struct {
         fn f(text: []const u8, part: []const u8) bool {
@@ -108,53 +108,53 @@ test "[unit] - [report]: the html page labels every attempt, escapes its records
     for (page) |c| try testing.expect(c < 0x80);
 
     const streamed = try s.file("report.html", "previous page");
-    try workz.html.writeFile(testing.allocator, testing.allocator, streamed, launch, null);
-    const saved = try workz.sys.readFile(testing.allocator, streamed, 1 << 20);
+    try kanit.html.writeFile(testing.allocator, testing.allocator, streamed, launch, null);
+    const saved = try kanit.sys.readFile(testing.allocator, streamed, 1 << 20);
     defer testing.allocator.free(saved);
     try testing.expectEqualStrings(page, saved);
     const pending = try std.fmt.allocPrint(arena.allocator(), "{s}.tmp", .{streamed});
-    try testing.expect(!workz.sys.exists(testing.allocator, pending));
+    try testing.expect(!kanit.sys.exists(testing.allocator, pending));
     const failed_page = try s.file("failed.html", "last complete page");
     try s.link("failed.html.tmp", "/dev/full");
-    try testing.expectError(error.NoSpace, workz.html.writeFile(testing.allocator, testing.allocator, failed_page, launch, null));
-    const prior_page = try workz.sys.readFile(testing.allocator, failed_page, 1024);
+    try testing.expectError(error.NoSpace, kanit.html.writeFile(testing.allocator, testing.allocator, failed_page, launch, null));
+    const prior_page = try kanit.sys.readFile(testing.allocator, failed_page, 1024);
     defer testing.allocator.free(prior_page);
     try testing.expectEqualStrings("last complete page", prior_page);
-    try testing.expect(!workz.sys.exists(testing.allocator, try std.fmt.allocPrint(arena.allocator(), "{s}.tmp", .{failed_page})));
+    try testing.expect(!kanit.sys.exists(testing.allocator, try std.fmt.allocPrint(arena.allocator(), "{s}.tmp", .{failed_page})));
 
     out.clearRetainingCapacity();
-    try workz.html.write(testing.allocator, testing.allocator, &out.writer, launch, null);
-    var live = try workz.model.load(testing.allocator, arena.allocator(), launch);
+    try kanit.html.write(testing.allocator, testing.allocator, &out.writer, launch, null);
+    var live = try kanit.model.load(testing.allocator, arena.allocator(), launch);
     defer live.deinit();
     live.finished = false;
     live.status = "running";
     out.clearRetainingCapacity();
-    try workz.html.writeLaunch(arena.allocator(), &out.writer, &live);
+    try kanit.html.writeLaunch(arena.allocator(), &out.writer, &live);
     try testing.expect(has(out.written(), "<meta http-equiv=\"refresh\" content=\"15\">"));
     try testing.expect(!has(out.written(), "@keyframes") and !has(out.written(), "animation:"));
     try testing.expect(!has(out.written(), "<script"));
     for (0..3) |_| {
         out.clearRetainingCapacity();
-        try workz.html.writeLaunch(testing.allocator, &out.writer, &live);
+        try kanit.html.writeLaunch(testing.allocator, &out.writer, &live);
     }
     var tiny: [64]u8 = undefined;
     var full = std.Io.Writer.fixed(&tiny);
-    try testing.expectError(error.WriteFailed, workz.html.writeLaunch(testing.allocator, &full, &live));
+    try testing.expectError(error.WriteFailed, kanit.html.writeLaunch(testing.allocator, &full, &live));
     try testing.checkAllAllocationFailures(testing.allocator, renderOnce, .{&live});
 }
 
-fn renderOnce(a: std.mem.Allocator, l: *const workz.model.Launch) !void {
+fn renderOnce(a: std.mem.Allocator, l: *const kanit.model.Launch) !void {
     var buffer: [4096]u8 = undefined;
     var out = std.Io.Writer.Discarding.init(&buffer);
-    try workz.html.writeLaunch(a, &out.writer, l);
+    try kanit.html.writeLaunch(a, &out.writer, l);
 }
 
 test "[regression] - [report]: a launch that reused rules shows them with the run that made their outputs" {
     var s = try Scratch.init();
     defer s.deinit();
-    const first = ".workz/launches/20260101T000000.000-aaaaaaaa";
-    const second = ".workz/launches/20260102T000000.000-bbbbbbbb";
-    for ([_][]const u8{ ".workz", ".workz/launches", first, first ++ "/attempts", first ++ "/attempts/s1__ALIGN", first ++ "/attempts/s1__ALIGN/001", first ++ "/attempts/s1__ALIGN/002", second, second ++ "/attempts", second ++ "/attempts/merge", second ++ "/attempts/merge/001" }) |d| _ = try s.dir(d);
+    const first = ".kanit/launches/20260101T000000.000-aaaaaaaa";
+    const second = ".kanit/launches/20260102T000000.000-bbbbbbbb";
+    for ([_][]const u8{ ".kanit", ".kanit/launches", first, first ++ "/attempts", first ++ "/attempts/s1__ALIGN", first ++ "/attempts/s1__ALIGN/001", first ++ "/attempts/s1__ALIGN/002", second, second ++ "/attempts", second ++ "/attempts/merge", second ++ "/attempts/merge/001" }) |d| _ = try s.dir(d);
     _ = try s.file(first ++ "/attempts/s1__ALIGN/001/record.json",
         \\{"rule":"s1__ALIGN","attempt":1,"status":"failed","reason":"exited with status 1","wall_s":2.0,"cpu_s":1.0,"request":{"threads":2,"memory_mib":512}}
     );
@@ -178,7 +178,7 @@ test "[regression] - [report]: a launch that reused rules shows them with the ru
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const launch = try std.fs.path.join(arena.allocator(), &.{ s.path, second });
-    const reused = try workz.model.reusedAttempts(testing.allocator, arena.allocator(), launch, &.{"s1__ALIGN"}, null);
+    const reused = try kanit.model.reusedAttempts(testing.allocator, arena.allocator(), launch, &.{"s1__ALIGN"}, null);
     try testing.expectEqual(@as(usize, 1), reused.len);
     try testing.expectEqualStrings("s1__ALIGN", reused[0].rule);
     try testing.expectEqual(@as(i64, 2), reused[0].attempt);
@@ -186,7 +186,7 @@ test "[regression] - [report]: a launch that reused rules shows them with the ru
 
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
+    try kanit.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
     const page = out.written();
     const has = struct {
         fn f(text: []const u8, part: []const u8) bool {
@@ -203,9 +203,9 @@ test "[regression] - [report]: a launch that reused rules shows them with the ru
 test "[regression] - [report]: a reused rule's run may be a retry beyond its declared retries" {
     var s = try Scratch.init();
     defer s.deinit();
-    const first = ".workz/launches/20260101T000000.000-aaaaaaaa";
-    const second = ".workz/launches/20260102T000000.000-bbbbbbbb";
-    for ([_][]const u8{ ".workz", ".workz/launches", first, first ++ "/attempts", first ++ "/attempts/sort", second }) |d| _ = try s.dir(d);
+    const first = ".kanit/launches/20260101T000000.000-aaaaaaaa";
+    const second = ".kanit/launches/20260102T000000.000-bbbbbbbb";
+    for ([_][]const u8{ ".kanit", ".kanit/launches", first, first ++ "/attempts", first ++ "/attempts/sort", second }) |d| _ = try s.dir(d);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -216,10 +216,10 @@ test "[regression] - [report]: a reused rule's run may be a retry beyond its dec
         _ = try s.file(try std.fmt.allocPrint(a, "{s}/record.json", .{dir}), try std.fmt.allocPrint(a, "{{\"rule\":\"sort\",\"attempt\":{d},\"status\":\"{s}\",\"wall_s\":1.0,\"cpu_s\":1.0,\"request\":{{\"threads\":1,\"memory_mib\":64}}}}", .{ n, status }));
     }
     const launch = try std.fs.path.join(a, &.{ s.path, second });
-    const reused = try workz.model.reusedAttempts(testing.allocator, a, launch, &.{"sort"}, null);
+    const reused = try kanit.model.reusedAttempts(testing.allocator, a, launch, &.{"sort"}, null);
     try testing.expectEqual(@as(usize, 1), reused.len);
     try testing.expectEqual(@as(i64, 5), reused[0].attempt);
-    const rows = try workz.model.attempts(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, first }), null);
+    const rows = try kanit.model.attempts(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, first }), null);
     try testing.expectEqual(@as(usize, 5), rows.len);
     for (rows, 1..) |r, n| try testing.expectEqual(@as(i64, @intCast(n)), r.attempt);
 }
@@ -242,7 +242,7 @@ test "[regression] - [report]: a step killed for its memory is sized above the r
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var l = try workz.model.load(testing.allocator, arena.allocator(), try std.fs.path.join(arena.allocator(), &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, arena.allocator(), try std.fs.path.join(arena.allocator(), &.{ s.path, "launch" }));
     defer l.deinit();
     try testing.expectEqual(@as(usize, 2), l.steps.len);
     for (l.steps) |st| {
@@ -281,7 +281,7 @@ test "[regression] - [report]: memory sizes and bounds follow what was held and 
     defer arena.deinit();
     const a = arena.allocator();
 
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer l.deinit();
 
     try testing.expectEqual(@as(usize, 1), l.unreadable.items.len);
@@ -324,7 +324,7 @@ test "[regression] - [report]: a container step whose page cache filled its limi
     defer arena.deinit();
     const a = arena.allocator();
 
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer l.deinit();
 
     var seen: usize = 0;
@@ -401,7 +401,7 @@ test "[unit] - [report]: the critical path is the longest chain of work, and the
     defer arena.deinit();
     const a = arena.allocator();
     try chainLaunch(&s, a, "launch", 1);
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer l.deinit();
     try testing.expectEqual(@as(usize, 2), l.path.len);
     try testing.expectEqualStrings("p2", l.rules[l.path[0].rule].name);
@@ -415,7 +415,7 @@ test "[unit] - [report]: the critical path is the longest chain of work, and the
     try testing.expectApproxEqAbs(@as(f64, 5.0), b.seconds, 1e-6);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeVerdict(&out.writer, &l);
+    try kanit.report.writeVerdict(&out.writer, &l);
     try testing.expectEqualStrings("the thread budget limited this launch: it took 5.0 s, 0% more than its rules' thread requests need at that limit", out.written());
 }
 
@@ -452,36 +452,36 @@ test "[edge] - [report]: values that cannot be true read as missing, never as a 
         \\{"rule":"a","attempt":1e30,"status":"completed","wall_s":1e999,"cpu_s":1e300,"started":"2026-01-01T00:00:00.000Z","request":{"threads":1,"memory_mib":64},"queue":{"waited_s":0,"reasons":[]}}
     );
     const dir = try std.fs.path.join(a, &.{ s.path, "launch" });
-    var l = try workz.model.load(testing.allocator, a, dir);
+    var l = try kanit.model.load(testing.allocator, a, dir);
     defer l.deinit();
     try testing.expectEqual(@as(usize, 1), l.rules.len);
     try testing.expect(std.mem.indexOf(u8, l.snapshot_problem.?, "memory") != null);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, dir, null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, dir, null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "the workflow snapshot cannot be read: line") != null);
-    try workz.report.writeTsv(&out.writer, l.rows);
-    try workz.report.writeSuggestions(&out.writer, &l, .tsv);
-    try workz.report.writeSuggestions(&out.writer, &l, .table);
-    try workz.html.write(testing.allocator, a, &out.writer, dir, null);
+    try kanit.report.writeTsv(&out.writer, l.rows);
+    try kanit.report.writeSuggestions(&out.writer, &l, .tsv);
+    try kanit.report.writeSuggestions(&out.writer, &l, .table);
+    try kanit.html.write(testing.allocator, a, &out.writer, dir, null);
 }
 
 test "[edge] - [report]: durations and sizes print for any number" {
     var buf: [64]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
-    try workz.units.duration(&w, 59.96);
+    try kanit.units.duration(&w, 59.96);
     try testing.expectEqualStrings("1m 00s", w.buffered());
     w = .fixed(&buf);
-    try workz.units.duration(&w, 0.042);
+    try kanit.units.duration(&w, 0.042);
     try testing.expectEqualStrings("42 ms", w.buffered());
     w = .fixed(&buf);
-    try workz.units.duration(&w, std.math.inf(f64));
+    try kanit.units.duration(&w, std.math.inf(f64));
     try testing.expectEqualStrings("-", w.buffered());
     w = .fixed(&buf);
-    try workz.units.duration(&w, 1e25);
+    try kanit.units.duration(&w, 1e25);
     try testing.expectEqualStrings("5124095576030431h 00m", w.buffered());
     w = .fixed(&buf);
-    try workz.units.size(&w, std.math.nan(f64));
+    try kanit.units.size(&w, std.math.nan(f64));
     try testing.expectEqualStrings("-", w.buffered());
 }
 
@@ -531,7 +531,7 @@ test "[unit] - [report]: a group's run samples count once however many rules wai
     defer arena.deinit();
     const a = arena.allocator();
     try diskLaunch(&s, a, 3);
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer l.deinit();
     try testing.expectEqual(@as(usize, 1), l.groups.len);
     try testing.expectEqual(@as(usize, 3), l.groups[0].samples);
@@ -552,7 +552,7 @@ test "[edge] - [report]: a resource group judged from one or two run samples say
         try diskLaunch(&s, a, c.samples);
         var out: std.Io.Writer.Allocating = .init(testing.allocator);
         defer out.deinit();
-        try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
+        try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
         const row = lineStarting(out.written(), "  disk ") orelse return error.TestUnexpectedResult;
         try testing.expect(std.mem.endsWith(u8, row, c.text[0 .. c.text.len - 1]));
     }
@@ -566,9 +566,9 @@ fn lineStarting(text: []const u8, prefix: []const u8) ?[]const u8 {
 
 test "[unit] - [report]: a long name keeps its start and end, cut between characters" {
     var buf: [64]u8 = undefined;
-    try testing.expectEqualStrings("align_sam...ule_name", workz.units.middle(&buf, "align_sample_with_a_long_rule_name", 20));
-    try testing.expectEqualStrings("short", workz.units.middle(&buf, "short", 20));
-    const cut = workz.units.middle(&buf, "ééééééééééééé", 9);
+    try testing.expectEqualStrings("align_sam...ule_name", kanit.units.middle(&buf, "align_sample_with_a_long_rule_name", 20));
+    try testing.expectEqualStrings("short", kanit.units.middle(&buf, "short", 20));
+    const cut = kanit.units.middle(&buf, "ééééééééééééé", 9);
     try testing.expect(std.unicode.utf8ValidateSlice(cut));
     try testing.expect(cut.len <= 9);
 }
@@ -581,10 +581,10 @@ test "[unit] - [report]: the attempt table, its JSON and the suggestions keep th
     const a = arena.allocator();
     try chainLaunch(&s, a, "launch", 1);
     const dir = try std.fs.path.join(a, &.{ s.path, "launch" });
-    const rows = try workz.model.attempts(testing.allocator, a, dir, null);
+    const rows = try kanit.model.attempts(testing.allocator, a, dir, null);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeTsv(&out.writer, rows);
+    try kanit.report.writeTsv(&out.writer, rows);
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, out.written(), "\n"), '\n');
     try testing.expect(std.mem.startsWith(u8, lines.next().?, "rule\tattempt\tstatus\twall_s\tcpu_s\tcpu_efficiency\t"));
     var n: usize = 0;
@@ -595,15 +595,15 @@ test "[unit] - [report]: the attempt table, its JSON and the suggestions keep th
     try testing.expect(std.mem.indexOf(u8, out.written(), "p2\t1\tcompleted\t3.000\t3.000\t1.0000\t1\t64\tNA\t") != null);
 
     out.clearRetainingCapacity();
-    try workz.report.writeJson(a, &out.writer, rows);
+    try kanit.report.writeJson(a, &out.writer, rows);
     const v = try std.json.parseFromSliceLeaky(std.json.Value, a, out.written(), .{});
     try testing.expectEqual(@as(usize, 3), v.array.items.len);
     try testing.expectEqualStrings("join", v.array.items[0].object.get("rule").?.string);
 
-    var l = try workz.model.load(testing.allocator, a, dir);
+    var l = try kanit.model.load(testing.allocator, a, dir);
     defer l.deinit();
     out.clearRetainingCapacity();
-    try workz.report.writeSuggestions(&out.writer, &l, .tsv);
+    try kanit.report.writeSuggestions(&out.writer, &l, .tsv);
     try testing.expect(std.mem.startsWith(u8, out.written(), "step\truns\tthreads\tthreads_used\tsuggest_threads\tmemory_mib\tused_mib\tused_basis\tpeak_mib\tsuggest_mib\tnote\tat_thread_limit\n"));
 }
 
@@ -619,7 +619,7 @@ test "[unit] - [report]: the bottleneck report leads with its verdict, and a com
     const two = try std.fs.path.join(a, &.{ s.path, "two" });
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, one, null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, one, null);
     var lines = std.mem.splitScalar(u8, out.written(), '\n');
     _ = lines.next();
     try testing.expect(std.mem.startsWith(u8, lines.next().?, "the thread budget limited this launch: it took 5.0 s"));
@@ -627,7 +627,7 @@ test "[unit] - [report]: the bottleneck report leads with its verdict, and a com
         try testing.expect(std.mem.indexOf(u8, out.written(), section) != null);
 
     out.clearRetainingCapacity();
-    try workz.report.writeCompare(testing.allocator, a, &out.writer, one, two, null);
+    try kanit.report.writeCompare(testing.allocator, a, &out.writer, one, two, null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\nbudget   1 threads, 1.0 GiB, 1 jobs against 2 threads, 1.0 GiB, 2 jobs\n") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "note: the budgets differ") != null);
 }
@@ -644,12 +644,12 @@ test "[unit] - [report]: a step table's STEP column is as wide as its longest st
     const two = try std.fs.path.join(a, &.{ s.path, "two" });
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, one, null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, one, null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\n  STEP  RUNS     MEDIAN  CPU USE  THREADS") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\n  join     1 ") != null);
 
     out.clearRetainingCapacity();
-    try workz.report.writeCompare(testing.allocator, a, &out.writer, one, two, null);
+    try kanit.report.writeCompare(testing.allocator, a, &out.writer, one, two, null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\n              WALL S, MEDIAN            PEAK MiB, LARGEST") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\n  STEP  RUNS  BASELINE  LAUNCH CHANGE") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\n  join     1 ") != null);
@@ -659,13 +659,13 @@ test "[edge] - [report]: record fields that do not fit their type read as missin
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const v = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), "{\"big\":300,\"neg\":-1,\"huge\":1e999,\"ok\":2.5,\"text\":\"x\"}", .{});
-    try testing.expectEqual(@as(?u8, null), workz.fields.whole(u8, v, "big"));
-    try testing.expectEqual(@as(?u32, 300), workz.fields.whole(u32, v, "big"));
-    try testing.expectEqual(@as(?i64, null), workz.fields.int(v, "neg"));
-    try testing.expectEqual(@as(?f64, null), workz.fields.float(v, "huge"));
-    try testing.expectEqual(@as(?f64, 2.5), workz.fields.float(v, "ok"));
-    try testing.expectEqual(@as(?f64, null), workz.fields.float(v, "text"));
-    try testing.expectEqual(@as(?f64, null), workz.fields.float(v, "missing"));
+    try testing.expectEqual(@as(?u8, null), kanit.fields.whole(u8, v, "big"));
+    try testing.expectEqual(@as(?u32, 300), kanit.fields.whole(u32, v, "big"));
+    try testing.expectEqual(@as(?i64, null), kanit.fields.int(v, "neg"));
+    try testing.expectEqual(@as(?f64, null), kanit.fields.float(v, "huge"));
+    try testing.expectEqual(@as(?f64, 2.5), kanit.fields.float(v, "ok"));
+    try testing.expectEqual(@as(?f64, null), kanit.fields.float(v, "text"));
+    try testing.expectEqual(@as(?f64, null), kanit.fields.float(v, "missing"));
 }
 
 test "[failure] - [report]: a record or event of a newer format is left out and counted, never misread" {
@@ -687,7 +687,7 @@ test "[failure] - [report]: a record or event of a newer format is left out and 
     defer arena.deinit();
     const a = arena.allocator();
 
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer l.deinit();
 
     try testing.expectEqual(@as(usize, 1), l.tracker.unreadable_lines);
@@ -713,13 +713,13 @@ test "[failure] - [report]: an event version that is not a known integer is coun
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var tr = try workz.tracker.Tracker.init(testing.allocator, try std.fs.path.join(arena.allocator(), &.{ s.path, "launch" }));
+    var tr = try kanit.tracker.Tracker.init(testing.allocator, try std.fs.path.join(arena.allocator(), &.{ s.path, "launch" }));
     defer tr.deinit();
     _ = try tr.update();
 
     try testing.expectEqual(@as(usize, 5), tr.unreadable_lines);
     try testing.expect(tr.index.get("a") == null);
-    try testing.expectEqual(workz.tracker.Status.running, tr.rules.items[tr.index.get("b").?].status);
+    try testing.expectEqual(kanit.tracker.Status.running, tr.rules.items[tr.index.get("b").?].status);
 }
 
 test "[failure] - [report]: the bottleneck report, a comparison and the page name the records they leave out" {
@@ -738,16 +738,16 @@ test "[failure] - [report]: the bottleneck report, a comparison and the page nam
     defer out.deinit();
 
     var unread: std.ArrayList([]const u8) = .empty;
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, bad, &unread);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, bad, &unread);
     try testing.expectEqual(@as(usize, 1), unread.items.len);
     try testing.expect(std.mem.endsWith(u8, unread.items[0], "/bad/attempts/r/001/record.json"));
 
     unread = .empty;
-    try workz.report.writeCompare(testing.allocator, a, &out.writer, good, bad, &unread);
+    try kanit.report.writeCompare(testing.allocator, a, &out.writer, good, bad, &unread);
     try testing.expectEqual(@as(usize, 1), unread.items.len);
 
     unread = .empty;
-    try workz.html.write(testing.allocator, a, &out.writer, bad, &unread);
+    try kanit.html.write(testing.allocator, a, &out.writer, bad, &unread);
     try testing.expectEqual(@as(usize, 1), unread.items.len);
 }
 
@@ -767,7 +767,7 @@ test "[edge] - [report]: a summary over a mebibyte, as of a large interrupted la
     try testing.expect(text.written().len > 1 << 20);
     _ = try s.file("big/summary.json", text.written());
 
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "big" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "big" }));
     defer l.deinit();
 
     try testing.expect(l.finished);
@@ -788,7 +788,7 @@ test "[failure] - [report]: an attempt's status from its record is escaped on th
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
 
-    try workz.html.write(testing.allocator, arena.allocator(), &out.writer, try std.fs.path.join(arena.allocator(), &.{ s.path, "launch" }), null);
+    try kanit.html.write(testing.allocator, arena.allocator(), &out.writer, try std.fs.path.join(arena.allocator(), &.{ s.path, "launch" }), null);
 
     try testing.expect(std.mem.indexOf(u8, out.written(), "<x-odd") == null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "&lt;x-odd&gt;") != null);
@@ -797,8 +797,8 @@ test "[failure] - [report]: an attempt's status from its record is escaped on th
 test "[unit] - [report]: a launch without a summary and without its engine reads as unfinished, as of its last event" {
     var s = try Scratch.init();
     defer s.deinit();
-    for ([_][]const u8{ ".workz", ".workz/launches", ".workz/launches/L1" }) |d| _ = try s.dir(d);
-    _ = try s.file(".workz/launches/L1/events.jsonl",
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/L1" }) |d| _ = try s.dir(d);
+    _ = try s.file(".kanit/launches/L1/events.jsonl",
         \\{"time":"2026-01-01T00:00:00.000Z","event":"launch_started","max_threads":1,"max_memory_mib":64}
         \\{"time":"2026-01-01T00:00:04.000Z","event":"task_started","rule":"r","attempt":1,"directory":""}
         \\
@@ -807,7 +807,7 @@ test "[unit] - [report]: a launch without a summary and without its engine reads
     defer arena.deinit();
     const a = arena.allocator();
 
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, ".workz/launches/L1" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L1" }));
     defer l.deinit();
 
     try testing.expect(l.finished);
@@ -826,7 +826,7 @@ test "[edge] - [report]: a --threads override of a step whose name holds '=' rea
     _ = try s.file("launch/events.jsonl", "{\"time\":\"2026-01-01T00:00:00.000Z\",\"event\":\"launch_started\",\"max_threads\":8,\"max_memory_mib\":64,\"rules\":[\"a\"]}\n");
     _ = try s.file("launch/workflow", "[workflow]\nname = \"w\"\n\n[[rules]]\nname = \"a\"\nstep = \"k=v\"\noutput = [\"a.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n");
 
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer l.deinit();
 
     try testing.expectEqual(@as(u32, 4), l.wf.?.rules[0].threads);
@@ -849,7 +849,7 @@ test "[unit] - [report]: budget use from run samples says it covers the time rul
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
 
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
 
     try testing.expect(std.mem.indexOf(u8, out.written(), "\nuse of the budget while rules ran (run samples every 5 s)\n  threads reserved 2.0 of 4 on average; CPU cores in use 1.5 on average\n") != null);
 }
@@ -869,14 +869,14 @@ test "[unit] - [report]: the checks before the first rule are a term of the elap
         \\{"rule":"r","attempt":1,"status":"completed","wall_s":3.0,"cpu_s":3.0,"started":"2026-01-01T00:00:02.000Z","request":{"threads":1,"memory_mib":1}}
     );
 
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer l.deinit();
 
     try testing.expectEqual(@as(f64, 2), l.path_checks_s);
     try testing.expectEqual(@as(f64, 0), l.path_after_s);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "2.0 s of checks before the first rule") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "after the path did") == null);
 }
@@ -897,17 +897,17 @@ test "[unit] - [report]: a process figure no larger than the engine's memory is 
         \\{"rule":"large","attempt":1,"status":"completed","wall_s":1.0,"cpu_s":1.0,"request":{"threads":1,"memory_mib":1024},"rusage":{"maxrss_kib":614400,"engine_maxrss_kib":14336}}
     );
 
-    var l = try workz.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var l = try kanit.model.load(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer l.deinit();
     for (l.steps) |st| try testing.expectEqual(std.mem.eql(u8, st.name, "small"), st.used_bound);
 
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeSuggestions(&out.writer, &l, .table);
+    try kanit.report.writeSuggestions(&out.writer, &l, .table);
     try testing.expect(std.mem.indexOf(u8, out.written(), "<=14 MiB") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "<=600 MiB") == null);
     out.clearRetainingCapacity();
-    try workz.report.writeSuggestions(&out.writer, &l, .tsv);
+    try kanit.report.writeSuggestions(&out.writer, &l, .tsv);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\tengine_bound\t") != null);
 }
 
@@ -918,23 +918,23 @@ test "[unit] - [report]: a live model reads each record once and ends as a fresh
     defer arena.deinit();
     const a = arena.allocator();
     try chainLaunch(&s, a, "done", 1);
-    for ([_][]const u8{ ".workz", ".workz/launches", ".workz/launches/L1", ".workz/launches/L1/attempts", ".workz/launches/L1/attempts/p1", ".workz/launches/L1/attempts/p1/001", ".workz/launches/L1/attempts/p2", ".workz/launches/L1/attempts/p2/001", ".workz/launches/L1/attempts/join", ".workz/launches/L1/attempts/join/001" }) |d| _ = try s.dir(d);
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/L1", ".kanit/launches/L1/attempts", ".kanit/launches/L1/attempts/p1", ".kanit/launches/L1/attempts/p1/001", ".kanit/launches/L1/attempts/p2", ".kanit/launches/L1/attempts/p2/001", ".kanit/launches/L1/attempts/join", ".kanit/launches/L1/attempts/join/001" }) |d| _ = try s.dir(d);
     for ([_][]const u8{ "workflow", "launch.json" }) |name| {
-        const bytes = try workz.sys.readFile(a, try std.fs.path.join(a, &.{ s.path, "done", name }), 1 << 20);
-        _ = try s.file(try std.fs.path.join(a, &.{ ".workz/launches/L1", name }), bytes);
+        const bytes = try kanit.sys.readFile(a, try std.fs.path.join(a, &.{ s.path, "done", name }), 1 << 20);
+        _ = try s.file(try std.fs.path.join(a, &.{ ".kanit/launches/L1", name }), bytes);
     }
     const started =
         \\{"time":"2026-01-01T00:00:00.000Z","event":"launch_started","selected":3,"max_threads":1,"max_memory_mib":1024,"jobs":1,"rules":["p1","p2","join"]}
         \\{"time":"2026-01-01T00:00:00.000Z","event":"task_started","rule":"p2","attempt":1,"directory":""}
         \\
     ;
-    _ = try s.file(".workz/launches/L1/events.jsonl", started);
-    const dir = try std.fs.path.join(a, &.{ s.path, ".workz/launches/L1" });
-    _ = try s.file(".workz/lock", "");
-    const lock = try workz.records.lock(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".workz" }));
-    defer workz.sys.close(lock);
+    _ = try s.file(".kanit/launches/L1/events.jsonl", started);
+    const dir = try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L1" });
+    _ = try s.file(".kanit/lock", "");
+    const lock = try kanit.records.lock(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit" }));
+    defer kanit.sys.close(lock);
 
-    var live = try workz.model.Live.open(testing.allocator, dir);
+    var live = try kanit.model.Live.open(testing.allocator, dir);
     defer live.deinit();
     try testing.expect(!live.launch.finished);
     try testing.expectEqual(@as(usize, 0), live.launch.rows.len);
@@ -943,8 +943,8 @@ test "[unit] - [report]: a live model reads each record once and ends as a fresh
     const record = struct {
         fn copy(sc: *Scratch, al: std.mem.Allocator, rule: []const u8) !void {
             const rel = try std.fmt.allocPrint(al, "attempts/{s}/001/record.json", .{rule});
-            const bytes = try workz.sys.readFile(al, try std.fs.path.join(al, &.{ sc.path, "done", rel }), 1 << 20);
-            _ = try sc.file(try std.fs.path.join(al, &.{ ".workz/launches/L1", rel }), bytes);
+            const bytes = try kanit.sys.readFile(al, try std.fs.path.join(al, &.{ sc.path, "done", rel }), 1 << 20);
+            _ = try sc.file(try std.fs.path.join(al, &.{ ".kanit/launches/L1", rel }), bytes);
         }
     }.copy;
     try record(&s, a, "p2");
@@ -953,26 +953,26 @@ test "[unit] - [report]: a live model reads each record once and ends as a fresh
         \\{"time":"2026-01-01T00:00:03.000Z","event":"task_started","rule":"p1","attempt":1,"directory":""}
         \\
     ;
-    _ = try s.file(".workz/launches/L1/events.jsonl", p2_done);
+    _ = try s.file(".kanit/launches/L1/events.jsonl", p2_done);
     try testing.expect(try live.refresh());
     try testing.expectEqual(@as(usize, 1), live.launch.rows.len);
-    try testing.expectEqual(workz.model.State.completed, live.launch.ruleOf("p2").?.state);
+    try testing.expectEqual(kanit.model.State.completed, live.launch.ruleOf("p2").?.state);
     try testing.expect(!try live.refresh());
 
     try record(&s, a, "p1");
     try record(&s, a, "join");
-    _ = try s.file(".workz/launches/L1/events.jsonl", p2_done ++
+    _ = try s.file(".kanit/launches/L1/events.jsonl", p2_done ++
         \\{"time":"2026-01-01T00:00:04.000Z","event":"task_finished","rule":"p1","attempt":1,"status":"completed"}
         \\{"time":"2026-01-01T00:00:04.000Z","event":"task_started","rule":"join","attempt":1,"directory":""}
         \\{"time":"2026-01-01T00:00:05.000Z","event":"task_finished","rule":"join","attempt":1,"status":"completed"}
         \\{"time":"2026-01-01T00:00:05.000Z","event":"launch_finished","status":"completed"}
         \\
     );
-    const summary = try workz.sys.readFile(a, try std.fs.path.join(a, &.{ s.path, "done", "summary.json" }), 1 << 20);
-    _ = try s.file(".workz/launches/L1/summary.json", summary);
+    const summary = try kanit.sys.readFile(a, try std.fs.path.join(a, &.{ s.path, "done", "summary.json" }), 1 << 20);
+    _ = try s.file(".kanit/launches/L1/summary.json", summary);
     try testing.expect(try live.refresh());
 
-    var fresh = try workz.model.load(testing.allocator, a, dir);
+    var fresh = try kanit.model.load(testing.allocator, a, dir);
     defer fresh.deinit();
     const l = &live.launch;
     try testing.expect(l.finished);
@@ -1002,7 +1002,7 @@ test "[failure] - [report]: a live model finds records the events do not name, a
     for ([_][]const u8{ "launch/attempts/odd", "launch/attempts/odd/001" }) |d| _ = try s.dir(d);
     _ = try s.file("launch/attempts/odd/001/record.json", "{\"rule\":");
 
-    var live = try workz.model.Live.open(testing.allocator, try std.fs.path.join(a, &.{ s.path, "launch" }));
+    var live = try kanit.model.Live.open(testing.allocator, try std.fs.path.join(a, &.{ s.path, "launch" }));
     defer live.deinit();
     try testing.expectEqual(@as(usize, 3), live.launch.rows.len);
     try testing.expectEqual(@as(usize, 1), live.launch.unreadable.items.len);
@@ -1016,11 +1016,11 @@ test "[failure] - [report]: a live model finds records the events do not name, a
 test "[unit] - [report]: resource drawings retain plateau endpoints and every spike" {
     var s = try Scratch.init();
     defer s.deinit();
-    var l: workz.model.Launch = .{
+    var l: kanit.model.Launch = .{
         .gpa = testing.allocator,
         .dir = s.path,
         .id = "samples",
-        .tracker = try workz.tracker.Tracker.init(testing.allocator, s.path),
+        .tracker = try kanit.tracker.Tracker.init(testing.allocator, s.path),
         .elapsed_s = 8,
         .max_threads = 2,
         .max_memory_mib = 128,
@@ -1037,7 +1037,7 @@ test "[unit] - [report]: resource drawings retain plateau endpoints and every sp
     });
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.writeLaunch(testing.allocator, &out.writer, &l);
+    try kanit.html.writeLaunch(testing.allocator, &out.writer, &l);
     const marker = "<polyline style=\"fill:none;stroke:var(--ink);stroke-width:2;stroke-linejoin:round\" points=\"";
     const start = std.mem.indexOf(u8, out.written(), marker).? + marker.len;
     const end = std.mem.indexOfScalarPos(u8, out.written(), start, '"').?;
@@ -1046,7 +1046,7 @@ test "[unit] - [report]: resource drawings retain plateau endpoints and every sp
     try testing.expect(std.mem.indexOf(u8, out.written(), "class=\"drawing\" style=\"aspect-ratio:560/220\"") != null);
     l.tracker.samples.items[2].ns = 0;
     out.clearRetainingCapacity();
-    try workz.html.writeLaunch(testing.allocator, &out.writer, &l);
+    try kanit.html.writeLaunch(testing.allocator, &out.writer, &l);
     const reversed_start = std.mem.indexOf(u8, out.written(), marker).? + marker.len;
     const reversed_end = std.mem.indexOfScalarPos(u8, out.written(), reversed_start, '"').?;
     try testing.expectEqualStrings("70.0,103.0 129.8,103.0 70.0,103.0 249.3,14.0 309.0,103.0 548.0,103.0", out.written()[reversed_start..reversed_end]);
@@ -1066,11 +1066,11 @@ test "[edge] - [report]: a sample cell keeps the longest run and the first equal
         _ = try s.dir(try std.fmt.allocPrint(a, "launch/attempts/{s}/001", .{name}));
         _ = try s.file(try std.fmt.allocPrint(a, "launch/attempts/{s}/001/record.json", .{name}), try std.fmt.allocPrint(a, "{{\"rule\":\"{s}\",\"attempt\":1,\"status\":\"completed\",\"wall_s\":10,\"cpu_s\":{d},\"labels\":{{\"step\":\"align\"{s}}}}}", .{ name, cpu, if (std.mem.eql(u8, name, "whole")) "" else ",\"sample\":\"same\"" }));
     }
-    var l = try workz.model.load(testing.allocator, a, dir);
+    var l = try kanit.model.load(testing.allocator, a, dir);
     defer l.deinit();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.writeLaunch(testing.allocator, &out.writer, &l);
+    try kanit.html.writeLaunch(testing.allocator, &out.writer, &l);
     try testing.expect(std.mem.indexOf(u8, out.written(), "same &middot; align: completed, 10.0 s wall, 3.0 s CPU") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "whole run &middot; align: completed, 10.0 s wall, 5.0 s CPU") != null);
     const bi = l.rule_index.get("b").?;
@@ -1078,7 +1078,7 @@ test "[edge] - [report]: a sample cell keeps the longest run and the first equal
     longer.wall_s = 20;
     l.rules[bi].run = &longer;
     out.clearRetainingCapacity();
-    try workz.html.writeLaunch(testing.allocator, &out.writer, &l);
+    try kanit.html.writeLaunch(testing.allocator, &out.writer, &l);
     try testing.expect(std.mem.indexOf(u8, out.written(), "same &middot; align: completed, 20.0 s wall, 7.0 s CPU") != null);
 }
 
@@ -1098,7 +1098,7 @@ test "[unit] - [report]: the html page of a refused launch says why and that no 
     defer arena.deinit();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
+    try kanit.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
     const page = out.written();
     try testing.expect(std.mem.indexOf(u8, page, "<span class=\"stamp s-fail\">refused</span><div class=\"sub why\">a recorded output changed</div>") != null);
     try testing.expect(std.mem.indexOf(u8, page, "; the launch was refused, so none ran") != null);
@@ -1130,14 +1130,14 @@ test "[unit] - [report]: the html page of a failed launch names its first failur
     const a = arena.allocator();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.write(testing.allocator, a, &out.writer, launch, null);
+    try kanit.html.write(testing.allocator, a, &out.writer, launch, null);
     const page = out.written();
     try testing.expect(std.mem.indexOf(u8, page, "<div class=\"sub why\"><span class=\"mono\">align</span>: exited with status 4: FATAL ERROR: genome too large</div>") != null);
     try testing.expect(std.mem.indexOf(u8, page, "<p class=\"diag mono\">a/s1/Log.out</p>") != null);
 
     var logs: std.Io.Writer.Allocating = .init(testing.allocator);
     defer logs.deinit();
-    try workz.logs.show(testing.allocator, a, &logs.writer, try std.fs.path.join(a, &.{ s.path, "launch/attempts/align/001" }), .{}, .{ .word = "align" });
+    try kanit.logs.show(testing.allocator, a, &logs.writer, try std.fs.path.join(a, &.{ s.path, "launch/attempts/align/001" }), .{}, .{ .word = "align" });
     try testing.expect(std.mem.indexOf(u8, logs.written(), "diagnostics a/s1/Log.out  align  attempt 1  failed  ") != null);
     try testing.expect(std.mem.indexOf(u8, logs.written(), "\nloaded\nFATAL ERROR: genome too large\n") != null);
 }
@@ -1169,7 +1169,7 @@ test "[unit] - [report]: the bottleneck report lists a service with the requests
     const a = arena.allocator();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, launch, null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, launch, null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\nshared inputs\n") != null);
     const row = lineStarting(out.written(), "  seg ") orelse return error.TestUnexpectedResult;
     var tokens = std.mem.tokenizeScalar(u8, row, ' ');
@@ -1237,7 +1237,7 @@ test "[unit] - [report]: the html page draws each shared input under the pipelin
     defer arena.deinit();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
+    try kanit.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
     const page = out.written();
     try testing.expect(std.mem.indexOf(u8, page, "id=\"layer-shared\" checked") != null);
     try testing.expect(std.mem.indexOf(u8, page, "service &middot; 64 MiB once &middot; 1 user") != null);
@@ -1247,46 +1247,46 @@ test "[unit] - [report]: the html page draws each shared input under the pipelin
 test "[unit] - [methods]: the methods text and JSON name the workflow, the tools with their versions and each step's command" {
     var s = try Scratch.init();
     defer s.deinit();
-    for ([_][]const u8{ ".workz", ".workz/launches", ".workz/launches/L1", ".workz/launches/L1/attempts", ".workz/launches/L1/attempts/up_s1", ".workz/launches/L1/attempts/up_s1/001", ".workz/launches/L1/attempts/up_s2", ".workz/launches/L1/attempts/up_s2/001", ".workz/launches/L2", ".workz/launches/L2/attempts", ".workz/launches/L2/attempts/join", ".workz/launches/L2/attempts/join/001" }) |d| _ = try s.dir(d);
-    _ = try s.file(".workz/state.json",
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/L1", ".kanit/launches/L1/attempts", ".kanit/launches/L1/attempts/up_s1", ".kanit/launches/L1/attempts/up_s1/001", ".kanit/launches/L1/attempts/up_s2", ".kanit/launches/L1/attempts/up_s2/001", ".kanit/launches/L2", ".kanit/launches/L2/attempts", ".kanit/launches/L2/attempts/join", ".kanit/launches/L2/attempts/join/001" }) |d| _ = try s.dir(d);
+    _ = try s.file(".kanit/state.json",
         \\{"format_version": 4, "files": {}, "manifest": {}, "envs": {}, "rules": {
         \\"up_s1": {"key": "k", "command": "c", "env": "e", "request": "r", "writes": "w", "inputs": "i", "parents": "p", "engine": "kanit 9.9.9", "outputs": [],
-        \\  "attempt": ".workz/launches/L1/attempts/up_s1/001", "finished": "2026-01-01T00:00:01.000Z"},
+        \\  "attempt": ".kanit/launches/L1/attempts/up_s1/001", "finished": "2026-01-01T00:00:01.000Z"},
         \\"up_s2": {"key": "k", "command": "c", "env": "e", "request": "r", "writes": "w", "inputs": "i", "parents": "p", "engine": "kanit 9.9.9", "outputs": [],
-        \\  "attempt": ".workz/launches/L1/attempts/up_s2/001", "finished": "2026-01-01T00:00:02.000Z"},
+        \\  "attempt": ".kanit/launches/L1/attempts/up_s2/001", "finished": "2026-01-01T00:00:02.000Z"},
         \\"join": {"key": "k", "command": "c", "env": "e", "request": "r", "writes": "w", "inputs": "i", "parents": "p", "engine": "kanit 9.9.9", "outputs": [],
-        \\  "attempt": ".workz/launches/L2/attempts/join/001", "finished": "2026-01-01T00:00:03.000Z"}}}
+        \\  "attempt": ".kanit/launches/L2/attempts/join/001", "finished": "2026-01-01T00:00:03.000Z"}}}
     );
     const launch_info =
         \\{"engine":"kanit 9.9.9","workflow_name":"methods","workflow_version":"2.1","workflow_sha256":"ab12"}
     ;
-    _ = try s.file(".workz/launches/L1/launch.json", launch_info);
-    _ = try s.file(".workz/launches/L2/launch.json", launch_info);
-    _ = try s.file(".workz/launches/L1/versions.json",
+    _ = try s.file(".kanit/launches/L1/launch.json", launch_info);
+    _ = try s.file(".kanit/launches/L2/launch.json", launch_info);
+    _ = try s.file(".kanit/launches/L1/versions.json",
         \\{"commands":[{"command":"echo upper 1.4.2","output":"upper 1.4.2\n","exit_code":0}]}
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     for ([_][]const u8{ "up_s1", "up_s2" }, [_][]const u8{ "echo one > s1.txt", "echo two > s2.txt" }) |name, shell| {
-        _ = try s.file(try std.fmt.allocPrint(a, ".workz/launches/L1/attempts/{s}/001/record.json", .{name}), try std.fmt.allocPrint(a, "{{\"rule\":\"{s}\",\"attempt\":1,\"status\":\"completed\",\"reason\":\"\",\"wall_s\":1.0,\"cpu_s\":1.0,\"version\":\"echo upper 1.4.2\",\"labels\":{{\"step\":\"up\",\"tool\":\"upper\"}},\"request\":{{\"threads\":1,\"memory_mib\":64}}}}", .{name}));
-        _ = try s.file(try std.fmt.allocPrint(a, ".workz/launches/L1/attempts/{s}/001/request.json", .{name}), try std.fmt.allocPrint(a, "{{\"shell\":\"{s}\"}}", .{shell}));
+        _ = try s.file(try std.fmt.allocPrint(a, ".kanit/launches/L1/attempts/{s}/001/record.json", .{name}), try std.fmt.allocPrint(a, "{{\"rule\":\"{s}\",\"attempt\":1,\"status\":\"completed\",\"reason\":\"\",\"wall_s\":1.0,\"cpu_s\":1.0,\"version\":\"echo upper 1.4.2\",\"labels\":{{\"step\":\"up\",\"tool\":\"upper\"}},\"request\":{{\"threads\":1,\"memory_mib\":64}}}}", .{name}));
+        _ = try s.file(try std.fmt.allocPrint(a, ".kanit/launches/L1/attempts/{s}/001/request.json", .{name}), try std.fmt.allocPrint(a, "{{\"shell\":\"{s}\"}}", .{shell}));
     }
-    _ = try s.file(".workz/launches/L2/attempts/join/001/record.json",
+    _ = try s.file(".kanit/launches/L2/attempts/join/001/record.json",
         \\{"rule":"join","attempt":1,"status":"completed","reason":"","wall_s":1.0,"cpu_s":1.0,"request":{"threads":1,"memory_mib":64}}
     );
-    _ = try s.file(".workz/launches/L2/attempts/join/001/request.json", "{\"shell\":\"cat s1.txt s2.txt > all.txt\"}");
-    const m = try workz.methods.collect(testing.allocator, a, s.path);
+    _ = try s.file(".kanit/launches/L2/attempts/join/001/request.json", "{\"shell\":\"cat s1.txt s2.txt > all.txt\"}");
+    const m = try kanit.methods.collect(testing.allocator, a, s.path);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.methods.writeText(&out.writer, m);
+    try kanit.methods.writeText(&out.writer, m);
     const text = out.written();
     try testing.expect(std.mem.indexOf(u8, text, "\n  methods 2.1, file sha256:ab12\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "\n  upper: upper 1.4.2\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "\n    up_s1: echo one > s1.txt\n") != null);
 
     out.clearRetainingCapacity();
-    try workz.methods.writeJson(&out.writer, m);
+    try kanit.methods.writeJson(&out.writer, m);
     const v = try std.json.parseFromSliceLeaky(std.json.Value, a, out.written(), .{});
     try testing.expectEqual(@as(i64, 3), v.object.get("rules").?.integer);
     try testing.expectEqual(@as(usize, 2), v.object.get("launches").?.array.items.len);
@@ -1305,7 +1305,7 @@ test "[unit] - [report]: a comparison of equal budgets prints no budget note and
     try chainLaunch(&s, a, "two", 1);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeCompare(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "one" }), try std.fs.path.join(a, &.{ s.path, "two" }), null);
+    try kanit.report.writeCompare(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "one" }), try std.fs.path.join(a, &.{ s.path, "two" }), null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\nbudget   1 threads, 1.0 GiB, 1 jobs against 1 threads, 1.0 GiB, 1 jobs\n") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "note: the budgets differ") == null);
     try testing.expect(lineStarting(out.written(), "  elapsed s ") != null);
@@ -1328,7 +1328,7 @@ test "[unit] - [report]: a comparison marks a step with no completed run in the 
     );
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeCompare(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "one" }), try std.fs.path.join(a, &.{ s.path, "two" }), null);
+    try kanit.report.writeCompare(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "one" }), try std.fs.path.join(a, &.{ s.path, "two" }), null);
     const row = lineStarting(out.written(), "  p2 ") orelse return error.TestUnexpectedResult;
     try testing.expect(std.mem.endsWith(u8, row, "no completed run in the launch"));
     try testing.expect(std.mem.indexOf(u8, row, "%") == null);
@@ -1340,15 +1340,15 @@ test "[unit] - [report]: a comparison names a step the launch reused, with the r
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    _ = try s.dir(".workz");
-    _ = try s.dir(".workz/launches");
-    const first = ".workz/launches/20260101T000000.000-aaaaaaaa";
-    const second = ".workz/launches/20260102T000000.000-bbbbbbbb";
+    _ = try s.dir(".kanit");
+    _ = try s.dir(".kanit/launches");
+    const first = ".kanit/launches/20260101T000000.000-aaaaaaaa";
+    const second = ".kanit/launches/20260102T000000.000-bbbbbbbb";
     try chainWith(&s, a, first, .{});
     try chainWith(&s, a, second, .{ .reused_p1 = true });
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeCompare(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, first }), try std.fs.path.join(a, &.{ s.path, second }), null);
+    try kanit.report.writeCompare(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, first }), try std.fs.path.join(a, &.{ s.path, second }), null);
     const row = lineStarting(out.written(), "  p1 ") orelse return error.TestUnexpectedResult;
     try testing.expect(std.mem.endsWith(u8, row, "%  reused in the launch"));
     try testing.expect(std.mem.indexOf(u8, row, "%") != null);
@@ -1363,7 +1363,7 @@ test "[edge] - [report]: a launch shorter than two seconds says too short to say
     try chainWith(&s, a, "launch", .{ .elapsed_s = 1.0 });
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "too short to say what limited it: it took 1.0 s") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\n    engine ") != null);
 }
@@ -1377,7 +1377,7 @@ test "[unit] - [report]: a launch whose memory budget set its length says the me
     try chainWith(&s, a, "launch", .{ .threads = 4, .memory_mib = 64 });
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "the memory budget limited this launch: it took 5.0 s, 0% more than") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\n  > memory ") != null);
 }
@@ -1440,7 +1440,7 @@ test "[unit] - [report]: the bottleneck report adds up time per category and per
     try labelsLaunch(&s, a);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\ntime per category (the latest run of every rule)\n") != null);
     const category = lineStarting(out.written(), "  report ") orelse return error.TestUnexpectedResult;
     var tokens = std.mem.tokenizeScalar(u8, category, ' ');
@@ -1465,7 +1465,7 @@ test "[unit] - [report]: the html page draws samples by step, with a column for 
     try labelsLaunch(&s, a);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.html.write(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
+    try kanit.html.write(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "Samples by step") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "<td class=\"row\">s1</td>") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), ">MERGE</th>") != null);
@@ -1480,13 +1480,13 @@ test "[regression] - [report]: a launch whose start line selects none of the rul
     try chainLaunch(&s, a, "l", 1);
     const dir = try std.fs.path.join(a, &.{ s.path, "l" });
     const events = try std.fs.path.join(a, &.{ dir, "events.jsonl" });
-    const bytes = try workz.sys.readFile(a, events, 1 << 20);
+    const bytes = try kanit.sys.readFile(a, events, 1 << 20);
     const cut = try std.mem.replaceOwned(u8, a, bytes, "\"rules\":[\"p1\",\"p2\",\"join\"]", "\"rules\":[]");
     try testing.expect(!std.mem.eql(u8, bytes, cut));
-    try workz.sys.writeFile(testing.allocator, events, cut);
+    try kanit.sys.writeFile(testing.allocator, events, cut);
     var page: std.Io.Writer.Allocating = .init(testing.allocator);
     defer page.deinit();
     var unread: std.ArrayList([]const u8) = .empty;
-    try workz.html.write(testing.allocator, a, &page.writer, dir, &unread);
+    try kanit.html.write(testing.allocator, a, &page.writer, dir, &unread);
     try testing.expect(std.mem.indexOf(u8, page.written(), "</html>") != null);
 }

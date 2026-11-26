@@ -3,8 +3,8 @@
 //! are accepted.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const flat = workz.flat;
+const kanit = @import("kanit");
+const flat = kanit.flat;
 const Value = std.json.Value;
 
 const written = [_][]const u8{

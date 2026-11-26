@@ -3,8 +3,8 @@
 //! seeded run of random graphs on a fake clock.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const schedule = workz.schedule;
+const kanit = @import("kanit");
+const schedule = kanit.schedule;
 const Status = schedule.Status;
 
 const T = struct { status: Status };

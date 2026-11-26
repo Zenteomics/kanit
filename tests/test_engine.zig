@@ -2,9 +2,9 @@
 //! pressure, and removing launch records.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const workflow = workz.workflow;
-const sys = workz.sys;
+const kanit = @import("kanit");
+const workflow = kanit.workflow;
+const sys = kanit.sys;
 const helpers = @import("helpers.zig");
 const Scratch = helpers.Scratch;
 const loadText = helpers.loadText;
@@ -12,9 +12,9 @@ const head = helpers.head;
 
 test "pressure totals are read from their some and full lines" {
     const text = "some avg10=0.00 avg60=0.10 avg300=0.00 total=1234\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=56\n";
-    try testing.expectEqual(@as(?u64, 1234), workz.cgroup.pressureTotal(text, "some"));
-    try testing.expectEqual(@as(?u64, 56), workz.cgroup.pressureTotal(text, "full"));
-    try testing.expectEqual(@as(?u64, null), workz.cgroup.pressureTotal("garbage\n", "some"));
+    try testing.expectEqual(@as(?u64, 1234), kanit.cgroup.pressureTotal(text, "some"));
+    try testing.expectEqual(@as(?u64, 56), kanit.cgroup.pressureTotal(text, "full"));
+    try testing.expectEqual(@as(?u64, null), kanit.cgroup.pressureTotal("garbage\n", "some"));
 }
 
 test "container mounts list each directory once with the access it needs" {
@@ -25,7 +25,7 @@ test "container mounts list each directory once with the access it needs" {
     rule.workdir_abs = null;
     rule.input_abs = &.{ "/w/in.txt", "/data/ref/genome.fa", "/data/ref/sub/index", "/data/reads/r1.fq" };
     rule.output_abs = &.{ "/w/out/a.txt", "/w/out/b.txt", "/w/top.txt" };
-    const ms = try workz.container.mounts(a, "/w", &rule, &.{"/data/ref"}, null);
+    const ms = try kanit.container.mounts(a, "/w", &rule, &.{"/data/ref"}, null);
     try testing.expectEqual(@as(usize, 4), ms.len);
     try testing.expectEqualStrings("/data/reads", ms[0].dir);
     try testing.expect(!ms[0].write);
@@ -36,13 +36,13 @@ test "container mounts list each directory once with the access it needs" {
     try testing.expectEqualStrings("/w/.kanit", ms[3].dir);
     try testing.expect(!ms[3].write);
     const scratch = "/w/.kanit/launches/L/attempts/r/001/scratch";
-    const with_scratch = try workz.container.mounts(a, "/w", &rule, &.{"/data/ref"}, scratch);
+    const with_scratch = try kanit.container.mounts(a, "/w", &rule, &.{"/data/ref"}, scratch);
     try testing.expectEqual(@as(usize, 5), with_scratch.len);
     try testing.expectEqualStrings(scratch, with_scratch[4].dir);
     try testing.expect(with_scratch[4].write);
 
     rule.output_abs = &.{ "/w/out/a.txt", "/w/out/sub/b.txt" };
-    const nested = try workz.container.mounts(a, "/w", &rule, &.{}, null);
+    const nested = try kanit.container.mounts(a, "/w", &rule, &.{}, null);
     try testing.expectEqualStrings("/w", nested[2].dir);
     try testing.expect(!nested[2].write);
     try testing.expectEqualStrings("/w/out", nested[3].dir);
@@ -59,7 +59,7 @@ test "a rule that joins a service depends on the rules writing what the service 
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ svc ++ user, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     try testing.expectEqualSlices(usize, &.{0}, g.parents[1]);
     try testing.expect(g.produces(wf.rules[1].input_abs[0]));
@@ -69,7 +69,7 @@ test "a rule that joins a service depends on the rules writing what the service 
     const writes = "[[rules]]\nname = \"use\"\noutput = [\"idx/extra\"]\ncontainer = \"img\"\nshell = \"true\"\n[rules.resources]\nmemory = \"1M\"\nshared = [\"idx\"]\n";
     var wf2 = try helpers.loadTextLines(&s2, head ++ svc ++ writes, &problem);
     defer wf2.deinit();
-    try testing.expectError(error.Invalid, workz.graph.build(testing.allocator, &wf2, &problem));
+    try testing.expectError(error.Invalid, kanit.graph.build(testing.allocator, &wf2, &problem));
     defer testing.allocator.free(problem.message);
     try testing.expect(std.mem.endsWith(u8, problem.message, ": rule use joins service 'idx' and writes idx/extra, which the service loads; the service would start before the file exists"));
 }
@@ -83,7 +83,7 @@ test "[regression] - [workflow]: a file mounted into a service is an input of ev
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ text, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
 
     try testing.expectEqual(@as(usize, 1), wf.rules[1].input.len);
@@ -101,7 +101,7 @@ test "a directory input depends on every rule writing inside it, and not on a si
         "[[rules]]\nname = \"sib\"\noutput = [\"d-x/c.txt\", \"d.y\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"read\"\ninput = [\"d\"]\noutput = [\"n.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     try testing.expectEqualSlices(usize, &.{ 0, 1 }, g.parents[3]);
     try testing.expect(g.produces(wf.rules[3].input_abs[0]));
@@ -111,14 +111,14 @@ test "a service runs in a shareable IPC namespace in its own /tmp and waits on i
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const argv = try workz.container.runArgv(a, .{ .podman = "podman", .name = "n", .image_id = "id", .root = "/w", .launch = "l", .cgroup_parent = null, .mounts = &.{}, .env = &.{}, .service = true, .script = "/w/s.sh" });
+    const argv = try kanit.container.runArgv(a, .{ .podman = "podman", .name = "n", .image_id = "id", .root = "/w", .launch = "l", .cgroup_parent = null, .mounts = &.{}, .env = &.{}, .service = true, .script = "/w/s.sh" });
     var ipc = false;
     for (argv, 0..) |arg, i| {
         ipc = ipc or std.mem.eql(u8, arg, "--ipc=shareable");
         if (std.mem.eql(u8, arg, "--workdir")) try testing.expectEqualStrings("/tmp", argv[i + 1]);
     }
     try testing.expect(ipc);
-    const script = try workz.container.serviceScript(a, "load");
+    const script = try kanit.container.serviceScript(a, "load");
     try testing.expect(std.mem.indexOf(u8, script, "{\nload\n} </dev/null >&2\necho ready\nread -r _ < \"$KANIT_SERVICE_STOP\" || true\n") != null);
 }
 
@@ -126,18 +126,18 @@ test "[unit] - [containers]: an image's inspect line gives its ID and the regist
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const pulled = workz.container.parseInspect(a, "a2fb83af [\"quay.io/biocontainers/arriba@sha256:702a3e8d\",\"localhost/arriba@sha256:702a3e8d\"]\n").?;
+    const pulled = kanit.container.parseInspect(a, "a2fb83af [\"quay.io/biocontainers/arriba@sha256:702a3e8d\",\"localhost/arriba@sha256:702a3e8d\"]\n").?;
     try testing.expectEqualStrings("a2fb83af", pulled.id);
     try testing.expectEqual(@as(usize, 2), pulled.digests.len);
     try testing.expectEqualStrings("quay.io/biocontainers/arriba@sha256:702a3e8d", pulled.digests[0]);
     try testing.expectEqualStrings("localhost/arriba@sha256:702a3e8d", pulled.digests[1]);
     for ([_][]const u8{ "06f472f4 []\n", "06f472f4 null\n", "06f472f4\n", "06f472f4 [unreadable" }) |line| {
-        const local = workz.container.parseInspect(a, line).?;
+        const local = kanit.container.parseInspect(a, line).?;
         try testing.expectEqualStrings("06f472f4", local.id);
         try testing.expectEqual(@as(usize, 0), local.digests.len);
     }
-    try testing.expect(workz.container.parseInspect(a, " \n") == null);
-    try testing.expect(workz.container.parseInspect(a, "") == null);
+    try testing.expect(kanit.container.parseInspect(a, " \n") == null);
+    try testing.expect(kanit.container.parseInspect(a, "") == null);
 }
 
 test "an image mount becomes a read-only volume at its target" {
@@ -145,7 +145,7 @@ test "an image mount becomes a read-only volume at its target" {
     defer arena.deinit();
     const a = arena.allocator();
     const m = [_]workflow.ImageMount{.{ .source = "p/report.py", .source_abs = "/w/p/report.py", .target = "/opt/lib/report.py" }};
-    const argv = try workz.container.runArgv(a, .{ .podman = "podman", .name = "n", .image_id = "id", .root = "/w", .launch = "l", .cgroup_parent = null, .mounts = &.{}, .env = &.{}, .image_mounts = &m, .script = "/w/s.sh" });
+    const argv = try kanit.container.runArgv(a, .{ .podman = "podman", .name = "n", .image_id = "id", .root = "/w", .launch = "l", .cgroup_parent = null, .mounts = &.{}, .env = &.{}, .image_mounts = &m, .script = "/w/s.sh" });
     var found = false;
     for (argv) |arg| found = found or std.mem.eql(u8, arg, "/w/p/report.py:/opt/lib/report.py:ro");
     try testing.expect(found);
@@ -169,14 +169,14 @@ test "removing a launch directory does not follow symlinks out of it" {
     try s.link("gone/sub/to-keep", "../../keep");
     const fd = try sys.openRead(testing.allocator, s.path);
     defer sys.close(fd);
-    const bytes = try workz.clean.removeAt(testing.allocator, fd, "gone", false, 0);
+    const bytes = try kanit.clean.removeAt(testing.allocator, fd, "gone", false, 0);
     try testing.expect(bytes >= 5);
     try testing.expect(!sys.exists(testing.allocator, gone));
     try testing.expect(sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, "keep/precious" })));
 }
 
 test "[unit] - [views]: focus expressions name a rule and its depths" {
-    const Focus = workz.views.Focus;
+    const Focus = kanit.views.Focus;
     const up = Focus.parse("+align", null).?;
     try testing.expectEqualStrings("align", up.rule);
     try testing.expectEqual(@as(?u32, Focus.all), up.up);
@@ -202,7 +202,7 @@ test "[unit] - [views]: steps collapse samples, and a shared input shows what lo
         "[[rules]]\nname = \"S2__align\"\noutput = [\"S2.bam\"]\ncontainer = \"img\"\nshell = \"true\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"genome\"]\n" ++
         "[[rules]]\nname = \"report\"\ninput = [\"S1.bam\", \"S2.bam\"]\noutput = [\"r.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -210,11 +210,11 @@ test "[unit] - [views]: steps collapse samples, and a shared input shows what lo
     const mask = try a.alloc(bool, wf.rules.len);
     @memset(mask, true);
 
-    const steps = try workz.views.build(a, &wf, &g, mask, .{ .layer = .resources, .by_step = true });
+    const steps = try kanit.views.build(a, &wf, &g, mask, .{ .layer = .resources, .by_step = true });
     var kinds = [_]usize{0} ** 5;
     for (steps.nodes) |n| kinds[@intFromEnum(n.kind)] += 1;
-    try testing.expectEqual(@as(usize, 3), kinds[@intFromEnum(workz.views.NodeKind.step)]);
-    try testing.expectEqual(@as(usize, 1), kinds[@intFromEnum(workz.views.NodeKind.shared)]);
+    try testing.expectEqual(@as(usize, 3), kinds[@intFromEnum(kanit.views.NodeKind.step)]);
+    try testing.expectEqual(@as(usize, 1), kinds[@intFromEnum(kanit.views.NodeKind.shared)]);
     var loads: usize = 0;
     var joins: usize = 0;
     for (steps.edges) |e| switch (e.kind) {
@@ -225,16 +225,16 @@ test "[unit] - [views]: steps collapse samples, and a shared input shows what lo
     try testing.expectEqual(@as(usize, 1), loads);
     try testing.expectEqual(@as(usize, 1), joins);
 
-    const users = try workz.views.build(a, &wf, &g, mask, .{ .users = "genome" });
+    const users = try kanit.views.build(a, &wf, &g, mask, .{ .users = "genome" });
     try testing.expectEqual(@as(usize, 4), users.nodes.len);
 
-    const path = try workz.views.whyPath(a, &wf, &g, mask, "index", "report");
+    const path = try kanit.views.whyPath(a, &wf, &g, mask, "index", "report");
     try testing.expectEqual(@as(usize, 3), path.len);
     try testing.expectEqualStrings("report", wf.rules[path[2]].name);
-    try testing.expectError(error.NoPath, workz.views.whyPath(a, &wf, &g, mask, "report", "index"));
+    try testing.expectError(error.NoPath, kanit.views.whyPath(a, &wf, &g, mask, "report", "index"));
     const narrow = try a.dupe(bool, mask);
     narrow[wf.ruleIndex("report").?] = false;
-    try testing.expectError(error.NotSelected, workz.views.whyPath(a, &wf, &g, narrow, "index", "report"));
+    try testing.expectError(error.NotSelected, kanit.views.whyPath(a, &wf, &g, narrow, "index", "report"));
 }
 
 test "[unit] - [run]: a rule's budget need counts its request, its client and each shared input once" {
@@ -254,14 +254,14 @@ test "[unit] - [run]: a rule's budget need counts its request, its client and ea
     const a = arena.allocator();
     var failure: []const u8 = "";
 
-    const sizes = try workz.run.sharedSizes(testing.allocator, a, &wf, &.{ true, true, false }, &failure);
+    const sizes = try kanit.run.sharedSizes(testing.allocator, a, &wf, &.{ true, true, false }, &failure);
 
     try testing.expectEqual(@as(u64, 1), sizes[0].?.mib);
-    try testing.expectEqual(@as(u64, 100 + workz.run.container_client_mib), sizes[1].?.reserve_mib);
+    try testing.expectEqual(@as(u64, 100 + kanit.run.container_client_mib), sizes[1].?.reserve_mib);
     try testing.expect(sizes[2] == null);
-    try testing.expectEqual(@as(u64, 10 + 1), workz.run.neededMib(&wf.rules[0], sizes));
-    try testing.expectEqual(@as(u64, 10 + workz.run.container_client_mib + 1 + 100 + workz.run.container_client_mib), workz.run.neededMib(&wf.rules[1], sizes));
-    try testing.expectError(error.Unmeasurable, workz.run.sharedSizes(testing.allocator, a, &wf, &.{ false, false, true }, &failure));
+    try testing.expectEqual(@as(u64, 10 + 1), kanit.run.neededMib(&wf.rules[0], sizes));
+    try testing.expectEqual(@as(u64, 10 + kanit.run.container_client_mib + 1 + 100 + kanit.run.container_client_mib), kanit.run.neededMib(&wf.rules[1], sizes));
+    try testing.expectError(error.Unmeasurable, kanit.run.sharedSizes(testing.allocator, a, &wf, &.{ false, false, true }, &failure));
     try testing.expectEqualStrings("shared input gone (missing-ref): no such file or directory", failure);
 }
 
@@ -274,7 +274,7 @@ test "[unit] - [cgroup]: counters are read from the cgroup files, and a missing 
     _ = try s.file("memory.pressure", "some avg10=0.00 avg60=0.00 avg300=0.00 total=77\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=5\n");
     _ = try s.file("memory.stat", "anon 1000\nfile 4096\n");
 
-    const c = workz.cgroup.read(testing.allocator, s.path);
+    const c = kanit.cgroup.read(testing.allocator, s.path);
 
     try testing.expectEqual(@as(?u64, 314572800), c.memory_peak);
     try testing.expectEqual(@as(?u64, null), c.memory_current);
@@ -296,14 +296,14 @@ test "[unit] - [views]: a service whose path is one rule's output shows that rul
         "[[rules]]\nname = \"make\"\noutput = [\"idx.bin\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"use\"\noutput = [\"u.txt\"]\ncontainer = \"img\"\nshell = \"true\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"idx\"]\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const mask = try a.alloc(bool, wf.rules.len);
     @memset(mask, true);
-    const v = try workz.views.build(a, &wf, &g, mask, .{ .users = "idx" });
+    const v = try kanit.views.build(a, &wf, &g, mask, .{ .users = "idx" });
     var loads: usize = 0;
     for (v.edges) |e| loads += @intFromBool(e.kind == .loads);
     try testing.expectEqual(@as(usize, 1), loads);
@@ -317,7 +317,7 @@ test "[unit] - [views]: a focus on a rule named with digits reads as that rule" 
         "[[rules]]\nname = \"12\"\noutput = [\"a.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"b\"\ninput = [\"a.txt\"]\noutput = [\"b.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    const Focus = workz.views.Focus;
+    const Focus = kanit.views.Focus;
     const down = Focus.parse("12+", &wf).?;
     try testing.expectEqualStrings("12", down.rule);
     try testing.expectEqual(@as(?u32, Focus.all), down.down);
@@ -341,7 +341,7 @@ test "[failure] - [process]: a program on PATH must be executable, and a later o
     defer arena.deinit();
     const path_env = try std.fmt.allocPrint(arena.allocator(), "{s}:{s}", .{ plain, exec });
 
-    const found = try workz.process.findProgram(testing.allocator, arena.allocator(), path_env, "tool");
+    const found = try kanit.process.findProgram(testing.allocator, arena.allocator(), path_env, "tool");
 
     try testing.expectEqualStrings(real, found.?);
 }
@@ -350,19 +350,19 @@ test "[failure] - [cgroup]: a group whose events cannot be read counts as still 
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("cgroup.events", "populated 0\nfrozen 0\n");
-    const empty = try workz.cgroup.open(testing.allocator, s.path);
+    const empty = try kanit.cgroup.open(testing.allocator, s.path);
     defer sys.close(empty.dir);
     try testing.expect(!empty.populated());
-    const unreadable = try workz.cgroup.open(testing.allocator, try s.dir("unreadable"));
+    const unreadable = try kanit.cgroup.open(testing.allocator, try s.dir("unreadable"));
     defer sys.close(unreadable.dir);
     try testing.expect(unreadable.populated());
 }
 
-fn cleanScratch(s: *Scratch, a: std.mem.Allocator, opts: workz.clean.Options, out: *std.Io.Writer) !workz.clean.Result {
+fn cleanScratch(s: *Scratch, a: std.mem.Allocator, opts: kanit.clean.Options, out: *std.Io.Writer) !kanit.clean.Result {
     var env = std.process.Environ.Map.init(testing.allocator);
     defer env.deinit();
     try env.put("PATH", try s.dir("no-podman"));
-    return workz.clean.run(testing.allocator, a, s.path, opts, null, &env, out);
+    return kanit.clean.run(testing.allocator, a, s.path, opts, null, &env, out);
 }
 
 test "[failure] - [clean]: --keep goes on past a launch it cannot remove" {
@@ -371,10 +371,10 @@ test "[failure] - [clean]: --keep goes on past a launch it cannot remove" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for ([_][]const u8{ ".workz", ".workz/launches", ".workz/launches/L1", ".workz/launches/L2", ".workz/launches/L3" }) |d| _ = try s.dir(d);
-    const locked = try s.dir(".workz/launches/L1/locked");
-    _ = try s.file(".workz/launches/L2/f", "x");
-    _ = try s.file(".workz/lock", "");
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/L1", ".kanit/launches/L2", ".kanit/launches/L3" }) |d| _ = try s.dir(d);
+    const locked = try s.dir(".kanit/launches/L1/locked");
+    _ = try s.file(".kanit/launches/L2/f", "x");
+    _ = try s.file(".kanit/lock", "");
     const z = try a.dupeZ(u8, locked);
     _ = try sys.check(std.os.linux.fchmodat(std.os.linux.AT.FDCWD, z, 0));
     defer _ = std.os.linux.fchmodat(std.os.linux.AT.FDCWD, z, 0o700);
@@ -385,8 +385,8 @@ test "[failure] - [clean]: --keep goes on past a launch it cannot remove" {
 
     try testing.expectEqual(@as(usize, 1), r.failed);
     try testing.expectEqual(@as(usize, 1), r.launches);
-    try testing.expect(!sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".workz/launches/L2" })));
-    try testing.expect(sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".workz/launches/L3" })));
+    try testing.expect(!sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L2" })));
+    try testing.expect(sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L3" })));
     try testing.expect(std.mem.indexOf(u8, out.written(), "cannot remove launch L1") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "removed launch L2") != null);
 }
@@ -397,12 +397,12 @@ test "[failure] - [clean]: --previous does not follow a launch directory that is
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for ([_][]const u8{ ".workz", ".workz/launches", "outside", "outside/attempts", "outside/attempts/r", "outside/attempts/r/001", "outside/attempts/r/001/previous" }) |d| _ = try s.dir(d);
+    for ([_][]const u8{ ".kanit", ".kanit/launches", "outside", "outside/attempts", "outside/attempts/r", "outside/attempts/r/001", "outside/attempts/r/001/previous" }) |d| _ = try s.dir(d);
     const kept = try s.file("outside/attempts/r/001/previous/0-out.txt", "elsewhere");
-    for ([_][]const u8{ ".workz/launches/L1", ".workz/launches/L1/attempts", ".workz/launches/L1/attempts/r", ".workz/launches/L1/attempts/r/001", ".workz/launches/L1/attempts/r/001/previous" }) |d| _ = try s.dir(d);
-    const own = try s.file(".workz/launches/L1/attempts/r/001/previous/0-out.txt", "own");
-    try s.link(".workz/launches/L0", "../../outside");
-    _ = try s.file(".workz/lock", "");
+    for ([_][]const u8{ ".kanit/launches/L1", ".kanit/launches/L1/attempts", ".kanit/launches/L1/attempts/r", ".kanit/launches/L1/attempts/r/001", ".kanit/launches/L1/attempts/r/001/previous" }) |d| _ = try s.dir(d);
+    const own = try s.file(".kanit/launches/L1/attempts/r/001/previous/0-out.txt", "own");
+    try s.link(".kanit/launches/L0", "../../outside");
+    _ = try s.file(".kanit/lock", "");
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
 
@@ -414,10 +414,10 @@ test "[failure] - [clean]: --previous does not follow a launch directory that is
 }
 
 fn launchesFixture(s: *Scratch, a: std.mem.Allocator) !void {
-    for ([_][]const u8{ ".workz", ".workz/launches", ".workz/launches/L1", ".workz/launches/L2", ".workz/launches/L3", ".workz/launches/L4" }) |d| _ = try s.dir(d);
-    for ([_][]const u8{ "L1", "L2", "L3", "L4" }) |n| _ = try s.file(try std.fmt.allocPrint(a, ".workz/launches/{s}/f", .{n}), "data");
-    _ = try s.file(".workz/lock", "");
-    _ = try s.file(".workz/state.json", try std.fmt.allocPrint(a, "{{\"format_version\": 4, \"files\": {{}}, \"envs\": {{}}, \"manifest\": {{}}, \"rules\": {{\"a\": {{\"key\": \"k\", \"command\": \"c\", \"env\": \"e\", \"request\": \"r\", \"writes\": \"w\", \"inputs\": \"i\", \"parents\": \"p\", \"engine\": \"g\", \"outputs\": [], \"attempt\": \"{s}/.workz/launches/L4/attempts/a/001\", \"finished\": \"f\"}}, \"b\": {{\"key\": \"k\", \"command\": \"c\", \"env\": \"e\", \"request\": \"r\", \"writes\": \"w\", \"inputs\": \"i\", \"parents\": \"p\", \"engine\": \"g\", \"outputs\": [], \"attempt\": \"{s}/.workz/launches/L1/attempts/b/001\", \"finished\": \"f\"}}}}}}", .{ s.path, s.path }));
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/L1", ".kanit/launches/L2", ".kanit/launches/L3", ".kanit/launches/L4" }) |d| _ = try s.dir(d);
+    for ([_][]const u8{ "L1", "L2", "L3", "L4" }) |n| _ = try s.file(try std.fmt.allocPrint(a, ".kanit/launches/{s}/f", .{n}), "data");
+    _ = try s.file(".kanit/lock", "");
+    _ = try s.file(".kanit/state.json", try std.fmt.allocPrint(a, "{{\"format_version\": 4, \"files\": {{}}, \"envs\": {{}}, \"manifest\": {{}}, \"rules\": {{\"a\": {{\"key\": \"k\", \"command\": \"c\", \"env\": \"e\", \"request\": \"r\", \"writes\": \"w\", \"inputs\": \"i\", \"parents\": \"p\", \"engine\": \"g\", \"outputs\": [], \"attempt\": \"{s}/.kanit/launches/L4/attempts/a/001\", \"finished\": \"f\"}}, \"b\": {{\"key\": \"k\", \"command\": \"c\", \"env\": \"e\", \"request\": \"r\", \"writes\": \"w\", \"inputs\": \"i\", \"parents\": \"p\", \"engine\": \"g\", \"outputs\": [], \"attempt\": \"{s}/.kanit/launches/L1/attempts/b/001\", \"finished\": \"f\"}}}}}}", .{ s.path, s.path }));
 }
 
 test "[unit] - [clean]: --dry-run lists the launches --keep would remove and removes none" {
@@ -435,7 +435,7 @@ test "[unit] - [clean]: --dry-run lists the launches --keep would remove and rem
     try testing.expectEqual(@as(usize, 2), r.launches);
     try testing.expectEqual(@as(usize, 1), r.kept_for_records);
     try testing.expectEqualStrings("would remove launch L2\nwould remove launch L3\n", out.written());
-    for ([_][]const u8{ "L1", "L2", "L3", "L4" }) |n| try testing.expect(sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".workz/launches", n })));
+    for ([_][]const u8{ "L1", "L2", "L3", "L4" }) |n| try testing.expect(sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches", n })));
 }
 
 test "[unit] - [clean]: --keep removes the older launches and keeps one that holds a recorded attempt" {
@@ -454,5 +454,5 @@ test "[unit] - [clean]: --keep removes the older launches and keeps one that hol
     try testing.expectEqual(@as(usize, 1), r.kept_for_records);
     try testing.expectEqualStrings("removed launch L2\nremoved launch L3\n", out.written());
     for ([_]struct { name: []const u8, kept: bool }{ .{ .name = "L1", .kept = true }, .{ .name = "L2", .kept = false }, .{ .name = "L3", .kept = false }, .{ .name = "L4", .kept = true } }) |c|
-        try testing.expectEqual(c.kept, sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".workz/launches", c.name })));
+        try testing.expectEqual(c.kept, sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches", c.name })));
 }

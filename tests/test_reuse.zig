@@ -2,13 +2,13 @@
 //! and the state file.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const workflow = workz.workflow;
-const state = workz.state;
-const sys = workz.sys;
-const plan = workz.plan;
-const graph = workz.graph;
-const container = workz.container;
+const kanit = @import("kanit");
+const workflow = kanit.workflow;
+const state = kanit.state;
+const sys = kanit.sys;
+const plan = kanit.plan;
+const graph = kanit.graph;
+const container = kanit.container;
 const Allocator = std.mem.Allocator;
 const helpers = @import("helpers.zig");
 const Scratch = helpers.Scratch;
@@ -231,12 +231,12 @@ test "[unit] - [state]: a rule keeps its key when its project directory moves" {
 test "[unit] - [state]: paths inside the working directory are saved relative to it" {
     var s = try Scratch.init();
     defer s.deinit();
-    const rec = try s.dir(".workz");
-    _ = try s.file(".workz/state.json",
+    const rec = try s.dir(".kanit");
+    _ = try s.file(".kanit/state.json",
         \\{"format_version": 4, "files": {"out.txt": "7:3:100:200", "/data/ref.fa": "9:5:300:400"},
         \\"manifest": {}, "envs": {},
         \\"rules": {"x": {"key": "k", "command": "c", "env": "e", "request": "r", "writes": "w", "inputs": "i", "parents": "p", "engine": "g",
-        \\  "outputs": [{"path": "out.txt", "id": "7:3:100:200"}], "attempt": ".workz/launches/L/attempts/x/001", "finished": "f",
+        \\  "outputs": [{"path": "out.txt", "id": "7:3:100:200"}], "attempt": ".kanit/launches/L/attempts/x/001", "finished": "f",
         \\  "input_ids": [{"path": "/data/ref.fa", "id": "9:5:300:400"}]}}}
     );
     var st = try state.load(testing.allocator, rec);
@@ -244,14 +244,14 @@ test "[unit] - [state]: paths inside the working directory are saved relative to
     const e = st.data.rules.map.get("x").?;
     const out = try std.fs.path.join(st.allocator(), &.{ s.path, "out.txt" });
     try testing.expectEqualStrings(out, e.outputs[0].path);
-    try testing.expectEqualStrings(try std.fs.path.join(st.allocator(), &.{ s.path, ".workz/launches/L/attempts/x/001" }), e.attempt);
+    try testing.expectEqualStrings(try std.fs.path.join(st.allocator(), &.{ s.path, ".kanit/launches/L/attempts/x/001" }), e.attempt);
     try testing.expectEqualStrings("/data/ref.fa", e.input_ids[0].path);
     try testing.expect(st.data.files.map.get(out) != null);
     try st.save(testing.allocator);
     const saved = try sys.readFile(testing.allocator, try std.fs.path.join(st.allocator(), &.{ rec, "state.json" }), 1 << 20);
     defer testing.allocator.free(saved);
     try testing.expect(std.mem.indexOf(u8, saved, "\"path\":\"out.txt\"") != null);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"attempt\":\".workz/launches/L/attempts/x/001\"") != null);
+    try testing.expect(std.mem.indexOf(u8, saved, "\"attempt\":\".kanit/launches/L/attempts/x/001\"") != null);
     try testing.expect(std.mem.indexOf(u8, saved, "\"/data/ref.fa\"") != null);
 }
 
@@ -266,8 +266,8 @@ test "[unit] - [state]: key paths are relative only inside the working directory
 test "[unit] - [state]: manifest entries round-trip relative to the working directory" {
     var s = try Scratch.init();
     defer s.deinit();
-    const rec = try s.dir(".workz");
-    _ = try s.file(".workz/state.json",
+    const rec = try s.dir(".kanit");
+    _ = try s.file(".kanit/state.json",
         \\{"format_version": 4, "files": {}, "envs": {}, "rules": {},
         \\"manifest": {"in/r1.fq": {"id": "9:5:300:400", "sha256": "ab"}, "/data/r2.fq": {"id": "1:2:3:4", "sha256": "cd"}}}
     );
@@ -335,10 +335,12 @@ test "[unit] - [state]: a directory identity leaves out record directories" {
     defer s.deinit();
     const d = try s.dir("d");
     _ = try s.file("d/f", "x");
+    _ = try s.dir("d/.kanit");
     _ = try s.dir("d/.workz");
 
     const before = try freshIdentity(d);
     defer testing.allocator.free(before);
+    _ = try s.file("d/.kanit/events.jsonl", "{}\n");
     _ = try s.file("d/.workz/events.jsonl", "{}\n");
     const after = try freshIdentity(d);
     defer testing.allocator.free(after);
@@ -427,7 +429,7 @@ test "[property] - [state]: a record is reused only with its key and every outpu
 test "[unit] - [records]: the journal reopens exactly the rules dispatched and not finished" {
     var s = try Scratch.init();
     defer s.deinit();
-    const rec = try s.dir(".workz");
+    const rec = try s.dir(".kanit");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const Case = struct { text: []const u8, open: []const []const u8 };
@@ -441,18 +443,18 @@ test "[unit] - [records]: the journal reopens exactly the rules dispatched and n
         .{ .text = "dispatch\ta\ndispatch\tb\ndone\ta\n", .open = &.{"b"} },
         .{ .text = "dispatch\ta\ndisp", .open = &.{"a"} },
     }) |c| {
-        _ = try s.file(".workz/journal", c.text);
-        const open = try workz.records.Journal.unfinished(testing.allocator, arena.allocator(), rec);
+        _ = try s.file(".kanit/journal", c.text);
+        const open = try kanit.records.Journal.unfinished(testing.allocator, arena.allocator(), rec);
         try testing.expectEqual(c.open.len, open.len);
         for (c.open, open) |want, got| try testing.expectEqualStrings(want, got);
     }
 
-    _ = try s.file(".workz/state.json",
+    _ = try s.file(".kanit/state.json",
         \\{"format_version": 4, "files": {}, "envs": {}, "manifest": {}, "rules": {
         \\"a": {"key": "k", "command": "c", "env": "e", "request": "r", "writes": "w", "inputs": "i", "parents": "p", "engine": "g", "outputs": [], "attempt": "x", "finished": "f"},
         \\"b": {"key": "k", "command": "c", "env": "e", "request": "r", "writes": "w", "inputs": "i", "parents": "p", "engine": "g", "outputs": [], "attempt": "x", "finished": "f"}}}
     );
-    _ = try s.file(".workz/journal", "dispatch\ta\n");
+    _ = try s.file(".kanit/journal", "dispatch\ta\n");
     var st = try state.loadRecorded(testing.allocator, arena.allocator(), rec);
     defer st.deinit();
     try testing.expect(st.data.rules.map.get("a") == null);
@@ -462,14 +464,14 @@ test "[unit] - [records]: the journal reopens exactly the rules dispatched and n
 test "[failure] - [state]: every truncation of a state file and every unknown version is refused" {
     var s = try Scratch.init();
     defer s.deinit();
-    const rec = try s.dir(".workz");
+    const rec = try s.dir(".kanit");
     const full =
         \\{"format_version": 4, "files": {"in.txt": "1:2:3:4"}, "envs": {}, "manifest": {}, "rules": {
         \\"a": {"key": "k", "command": "c", "env": "e", "request": "r", "writes": "w", "inputs": "i", "parents": "p", "engine": "g", "outputs": [{"path": "o.txt", "id": "5:6:7:8"}], "attempt": "x", "finished": "f"}}}
     ;
     var n: usize = 0;
     while (n < full.len) : (n += 1) {
-        _ = try s.file(".workz/state.json", full[0..n]);
+        _ = try s.file(".kanit/state.json", full[0..n]);
         if (state.load(testing.allocator, rec)) |st| {
             var held = st;
             held.deinit();
@@ -477,13 +479,13 @@ test "[failure] - [state]: every truncation of a state file and every unknown ve
             return error.TestUnexpectedResult;
         } else |err| try testing.expect(err == error.CorruptState);
     }
-    _ = try s.file(".workz/state.json", full);
+    _ = try s.file(".kanit/state.json", full);
     var st = try state.load(testing.allocator, rec);
     st.deinit();
     for ([_][]const u8{ "0", "6", "-1" }) |v| {
         const text = try std.fmt.allocPrint(testing.allocator, "{{\"format_version\": {s}, \"files\": {{}}, \"envs\": {{}}, \"manifest\": {{}}, \"rules\": {{}}}}", .{v});
         defer testing.allocator.free(text);
-        _ = try s.file(".workz/state.json", text);
+        _ = try s.file(".kanit/state.json", text);
         try testing.expectError(error.UnsupportedState, state.load(testing.allocator, rec));
     }
 }
@@ -513,8 +515,8 @@ test "[failure] - [workflow]: loading a workflow or a state frees everything whe
     const bad = try s.file("bad.toml", head ++ "[[rules]]\nname = \"a\"\noutput = [\"a\", \"a/b\"]\nshell = \"\"\nmemory = \"lots\"\n");
     try testing.checkAllAllocationFailures(testing.allocator, loadWorkflowOnce, .{ good, s.path });
     try testing.checkAllAllocationFailures(testing.allocator, loadWorkflowOnce, .{ bad, s.path });
-    const rec = try s.dir(".workz");
-    _ = try s.file(".workz/state.json",
+    const rec = try s.dir(".kanit");
+    _ = try s.file(".kanit/state.json",
         \\{"format_version": 4, "files": {"in.txt": "1:2:3:4"}, "envs": {"e": "PATH=/bin\n"}, "manifest": {}, "rules": {
         \\"a": {"key": "k", "command": "c", "env": "e", "request": "r", "writes": "w", "inputs": "i", "parents": "p", "engine": "g", "outputs": [{"path": "o.txt", "id": "5:6:7:8"}], "attempt": "x", "finished": "f"}}}
     );
@@ -524,10 +526,10 @@ test "[failure] - [workflow]: loading a workflow or a state frees everything whe
 test "[unit] - [state]: the state file keeps its bytes for a fixed record" {
     var s = try Scratch.init();
     defer s.deinit();
-    const rec = try s.dir(".workz");
-    _ = try s.file(".workz/state.json",
+    const rec = try s.dir(".kanit");
+    _ = try s.file(".kanit/state.json",
         \\{"format_version": 4, "files": {"in.txt": "1:2:3:4"}, "envs": {"e": "PATH=/bin\n"}, "manifest": {}, "rules": {
-        \\"a": {"key": "k", "command": "c", "env": "e", "request": "threads=1 memory=1M", "writes": "w", "inputs": "i", "parents": "p", "engine": "workz-key 4", "outputs": [{"path": "o.txt", "id": "5:6:7:8", "sha256": null}], "attempt": ".workz/launches/L/attempts/a/001", "finished": "2026-01-01T00:00:00.000Z", "wall_s": 1.5, "input_ids": [{"path": "in.txt", "id": "1:2:3:4"}]}}}
+        \\"a": {"key": "k", "command": "c", "env": "e", "request": "threads=1 memory=1M", "writes": "w", "inputs": "i", "parents": "p", "engine": "workz-key 4", "outputs": [{"path": "o.txt", "id": "5:6:7:8", "sha256": null}], "attempt": ".kanit/launches/L/attempts/a/001", "finished": "2026-01-01T00:00:00.000Z", "wall_s": 1.5, "input_ids": [{"path": "in.txt", "id": "1:2:3:4"}]}}}
     );
     var st = try state.load(testing.allocator, rec);
     defer st.deinit();
@@ -537,7 +539,7 @@ test "[unit] - [state]: the state file keeps its bytes for a fixed record" {
     const saved = try sys.readFile(testing.allocator, try std.fs.path.join(st.allocator(), &.{ rec, "state.json" }), 1 << 20);
     defer testing.allocator.free(saved);
     const golden =
-        \\{"format_version":5,"rules":{"a":{"key":"k","command":"c","env":"e","request":"threads=1 memory=1M","writes":"w","inputs":"i","parents":"p","engine":"workz-key 4","outputs":[{"path":"o.txt","id":"5:6:7:8","sha256":null}],"attempt":".workz/launches/L/attempts/a/001","finished":"2026-01-01T00:00:00.000Z","wall_s":1.5,"input_ids":[{"path":"in.txt","id":"1:2:3:4"}]}},"files":{"in.txt":"1:2:3:4"},"manifest":{},"envs":{"e":"PATH=/bin\n"},"removed":{}}
+        \\{"format_version":5,"rules":{"a":{"key":"k","command":"c","env":"e","request":"threads=1 memory=1M","writes":"w","inputs":"i","parents":"p","engine":"workz-key 4","outputs":[{"path":"o.txt","id":"5:6:7:8","sha256":null}],"attempt":".kanit/launches/L/attempts/a/001","finished":"2026-01-01T00:00:00.000Z","wall_s":1.5,"input_ids":[{"path":"in.txt","id":"1:2:3:4"}]}},"files":{"in.txt":"1:2:3:4"},"manifest":{},"envs":{"e":"PATH=/bin\n"},"removed":{}}
         \\
     ;
     if (!std.mem.eql(u8, golden, saved)) {
@@ -549,14 +551,14 @@ test "[unit] - [state]: the state file keeps its bytes for a fixed record" {
 test "[unit] - [records]: a killed launch's unfinished attempt is the newest one, numbered past 999" {
     var s = try Scratch.init();
     defer s.deinit();
-    const rec = try s.dir(".workz");
-    for ([_][]const u8{ ".workz/launches", ".workz/launches/A", ".workz/launches/A/attempts", ".workz/launches/A/attempts/r", ".workz/launches/A/attempts/r/999", ".workz/launches/A/attempts/r/1000", ".workz/launches/B" }) |d| _ = try s.dir(d);
-    _ = try s.file(".workz/journal", "dispatch\tr\ndispatch\tq\ndone\tq\n");
+    const rec = try s.dir(".kanit");
+    for ([_][]const u8{ ".kanit/launches", ".kanit/launches/A", ".kanit/launches/A/attempts", ".kanit/launches/A/attempts/r", ".kanit/launches/A/attempts/r/999", ".kanit/launches/A/attempts/r/1000", ".kanit/launches/B" }) |d| _ = try s.dir(d);
+    _ = try s.file(".kanit/journal", "dispatch\tr\ndispatch\tq\ndone\tq\n");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    const pending = try workz.records.pendingAttempts(testing.allocator, a, rec, "B");
+    const pending = try kanit.records.pendingAttempts(testing.allocator, a, rec, "B");
 
     try testing.expectEqual(@as(usize, 1), pending.len);
     try testing.expectEqualStrings("r", pending[0].rule);
@@ -567,18 +569,18 @@ test "[unit] - [records]: a killed launch's unfinished attempt is the newest one
 test "[unit] - [records]: logs and reports take attempt 1000 as the one after 999" {
     var s = try Scratch.init();
     defer s.deinit();
-    for ([_][]const u8{ ".workz", ".workz/launches", ".workz/launches/A", ".workz/launches/A/attempts", ".workz/launches/A/attempts/r", ".workz/launches/A/attempts/r/999", ".workz/launches/A/attempts/r/1000" }) |d| _ = try s.dir(d);
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/A", ".kanit/launches/A/attempts", ".kanit/launches/A/attempts/r", ".kanit/launches/A/attempts/r/999", ".kanit/launches/A/attempts/r/1000" }) |d| _ = try s.dir(d);
     const tail = ",\"status\":\"failed\",\"started\":\"2026-01-01T00:00:00.000Z\",\"request\":{\"threads\":1,\"memory_mib\":64}}";
-    _ = try s.file(".workz/launches/A/attempts/r/999/record.json", "{\"rule\":\"r\",\"attempt\":999" ++ tail);
-    _ = try s.file(".workz/launches/A/attempts/r/1000/record.json", "{\"rule\":\"r\",\"attempt\":1000" ++ tail);
+    _ = try s.file(".kanit/launches/A/attempts/r/999/record.json", "{\"rule\":\"r\",\"attempt\":999" ++ tail);
+    _ = try s.file(".kanit/launches/A/attempts/r/1000/record.json", "{\"rule\":\"r\",\"attempt\":1000" ++ tail);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    const dir = (try workz.logs.find(testing.allocator, a, s.path, "r", .{})).?;
+    const dir = (try kanit.logs.find(testing.allocator, a, s.path, "r", .{})).?;
     try testing.expect(std.mem.endsWith(u8, dir, "/attempts/r/1000"));
 
-    const list = try workz.model.attempts(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, ".workz/launches/A" }), null);
+    const list = try kanit.model.attempts(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, ".kanit/launches/A" }), null);
     try testing.expectEqual(@as(usize, 2), list.len);
     try testing.expectEqual(@as(i64, 1000), list[1].attempt);
 }
@@ -703,7 +705,7 @@ test "[unit] - [plan]: a rule whose record still matches is reused" {
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ chain, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -722,14 +724,14 @@ test "[unit] - [plan]: a changed command reruns its rule and the consumers after
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ chain, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
     _ = try record(a, &wf, &g, &st, env_plain);
     var changed = try loadText(&s, head ++ chain_b_changed, &problem);
     defer changed.deinit();
-    var gc = try workz.graph.build(testing.allocator, &changed, &problem);
+    var gc = try kanit.graph.build(testing.allocator, &changed, &problem);
     defer gc.deinit();
 
     try testing.expectEqualStrings("reuse a  (unchanged)\nrun   b  (command changed)\nrun   c  (producer b runs)\n2 to run, 1 to reuse\n", try planText(a, &changed, &gc, &st, env_plain, &.{}, false));
@@ -745,7 +747,7 @@ test "[unit] - [plan]: a rerun request runs the rule and the consumers after it"
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ chain, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -764,7 +766,7 @@ test "[unit] - [plan]: a changed environment variable names it, and the summary 
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ apart, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -784,7 +786,7 @@ test "[unit] - [plan]: a changed input reruns its rule and the rules that follow
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ chain, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -804,7 +806,7 @@ test "[unit] - [plan]: a changed or missing output names the output as the reaso
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ chain, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -827,7 +829,7 @@ test "[unit] - [plan]: an input that no rule makes and no file holds is named" {
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ "[[rules]]\nname = \"count\"\ninput = [\"reads/s9.txt\"]\noutput = [\"c.txt\"]\nshell = \"wc -l reads/s9.txt > c.txt\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -845,7 +847,7 @@ test "[unit] - [plan]: explain names a changed input with the identity it had an
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ chain, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -870,7 +872,7 @@ test "[unit] - [plan]: verify matches recorded outputs and names a selected rule
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ chain, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -947,7 +949,7 @@ test "[failure] - [plan]: an input directory nested past 64 levels stops plannin
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ "[[rules]]\nname = \"r\"\ninput = [\"deep\"]\noutput = [\"r.txt\"]\nshell = \"touch r.txt\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -977,7 +979,7 @@ test "[unit] - [plan]: a regenerated cutoff output with the same bytes keeps its
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, try cutFlow(a, "tr a-z A-Z < in.txt > up.txt", "cutoff = true\n"), &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -1007,7 +1009,7 @@ test "[unit] - [state]: a consumer of a cutoff output keeps its key while the ou
     var problem: workflow.Problem = .{};
     var wf1 = try loadText(&s, try cutFlow(a, "tr a-z A-Z < in.txt > up.txt", "cutoff = true\n"), &problem);
     defer wf1.deinit();
-    var g1 = try workz.graph.build(testing.allocator, &wf1, &problem);
+    var g1 = try kanit.graph.build(testing.allocator, &wf1, &problem);
     defer g1.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -1022,7 +1024,7 @@ test "[unit] - [state]: a consumer of a cutoff output keeps its key while the ou
 
     var wf2 = try loadText(&s, try cutFlow(a, "cat in.txt | tr a-z A-Z > up.txt", "cutoff = true\n"), &problem);
     defer wf2.deinit();
-    var g2 = try workz.graph.build(testing.allocator, &wf2, &problem);
+    var g2 = try kanit.graph.build(testing.allocator, &wf2, &problem);
     defer g2.deinit();
     const run2 = try record(a, &wf2, &g2, &st, env_plain);
     const down_key2 = run2[1].?;
@@ -1053,7 +1055,7 @@ test "[unit] - [state]: a cutoff consumer reruns only when an output it reads ch
         "[[rules]]\nname = \"ra\"\ninput = [\"a.txt\"]\noutput = [\"ra.txt\"]\nshell = \"cat a.txt > ra.txt\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"rb\"\ninput = [\"b.txt\"]\noutput = [\"rb.txt\"]\nshell = \"cat b.txt > rb.txt\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -1085,11 +1087,11 @@ test "[unit] - [state]: turning cutoff on changes a consumer's key once, and the
     var problem: workflow.Problem = .{};
     var off = try loadText(&s, try cutFlow(a, "tr a-z A-Z < in.txt > up.txt", ""), &problem);
     defer off.deinit();
-    var g_off = try workz.graph.build(testing.allocator, &off, &problem);
+    var g_off = try kanit.graph.build(testing.allocator, &off, &problem);
     defer g_off.deinit();
     var on = try loadText(&s, try cutFlow(a, "tr a-z A-Z < in.txt > up.txt", "cutoff = true\n"), &problem);
     defer on.deinit();
-    var g_on = try workz.graph.build(testing.allocator, &on, &problem);
+    var g_on = try kanit.graph.build(testing.allocator, &on, &problem);
     defer g_on.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -1120,7 +1122,7 @@ test "[unit] - [run]: a manifest stamp that matches the file is trusted without 
     defer st.deinit();
     var ids = state.Identities.init(testing.allocator);
     defer ids.deinit();
-    const trusted = try workz.run.checkManifest(testing.allocator, &st, &ids, mpath, false, &notes.writer);
+    const trusted = try kanit.run.checkManifest(testing.allocator, &st, &ids, mpath, false, &notes.writer);
     try testing.expect(trusted.ok);
     try testing.expectEqual(@as(usize, 1), trusted.files);
     try testing.expectEqual(@as(usize, 0), trusted.read);
@@ -1130,7 +1132,7 @@ test "[unit] - [run]: a manifest stamp that matches the file is trusted without 
     defer st2.deinit();
     var ids2 = state.Identities.init(testing.allocator);
     defer ids2.deinit();
-    const stale = try workz.run.checkManifest(testing.allocator, &st2, &ids2, mpath, false, &notes.writer);
+    const stale = try kanit.run.checkManifest(testing.allocator, &st2, &ids2, mpath, false, &notes.writer);
     try testing.expect(!stale.ok);
     try testing.expectEqual(@as(usize, 1), stale.read);
     try testing.expectEqualStrings(try std.fmt.allocPrint(a, "kanit: input does not match its manifest digest: {s}\n", .{path}), notes.written());
@@ -1153,7 +1155,7 @@ test "[failure] - [run]: an input whose digest differs from its manifest entry f
     defer st.deinit();
     var ids = state.Identities.init(testing.allocator);
     defer ids.deinit();
-    const ok = try workz.run.checkManifest(testing.allocator, &st, &ids, good, false, &notes.writer);
+    const ok = try kanit.run.checkManifest(testing.allocator, &st, &ids, good, false, &notes.writer);
     try testing.expect(ok.ok and ok.usable);
     try testing.expectEqual(@as(usize, 1), ok.read);
 
@@ -1162,7 +1164,7 @@ test "[failure] - [run]: an input whose digest differs from its manifest entry f
     var ids2 = state.Identities.init(testing.allocator);
     defer ids2.deinit();
     try testing.expectEqualStrings("", notes.written());
-    const wrong = try workz.run.checkManifest(testing.allocator, &st2, &ids2, bad, false, &notes.writer);
+    const wrong = try kanit.run.checkManifest(testing.allocator, &st2, &ids2, bad, false, &notes.writer);
     try testing.expect(!wrong.ok and wrong.usable);
     try testing.expectEqual(@as(usize, 1), wrong.read);
     try testing.expectEqualStrings(try std.fmt.allocPrint(a, "kanit: input does not match its manifest digest: {s}\n", .{path}), notes.written());
@@ -1184,7 +1186,7 @@ test "[failure] - [run]: an input manifest entry that is a directory fails the c
     var ids = state.Identities.init(testing.allocator);
     defer ids.deinit();
 
-    const res = try workz.run.checkManifest(testing.allocator, &st, &ids, mpath, false, &notes.writer);
+    const res = try kanit.run.checkManifest(testing.allocator, &st, &ids, mpath, false, &notes.writer);
 
     try testing.expect(!res.ok);
     try testing.expectEqual(@as(usize, 0), res.read);
@@ -1206,20 +1208,20 @@ test "[unit] - [plan]: an input manifest is checked as a run checks it, and plan
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ "[[rules]]\nname = \"m\"\ninput = [\"ext.txt\"]\noutput = [\"m.txt\"]\nshell = \"cat ext.txt > m.txt\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
     var ids = state.Identities.init(testing.allocator);
     defer ids.deinit();
-    _ = try workz.run.checkManifest(testing.allocator, &st, &ids, good, false, &notes.writer);
+    _ = try kanit.run.checkManifest(testing.allocator, &st, &ids, good, false, &notes.writer);
     _ = try record(a, &wf, &g, &st, env_plain);
     st.data.manifest.map.getPtr(ext).?.id = "0:0:0:0";
 
     try testing.expectEqualStrings("run   m  (inputs changed)\n1 to run, 0 to reuse\n", try planText(a, &wf, &g, &st, env_plain, &.{}, false));
     var ids2 = state.Identities.init(testing.allocator);
     defer ids2.deinit();
-    const checked = try workz.run.checkManifest(testing.allocator, &st, &ids2, good, false, &notes.writer);
+    const checked = try kanit.run.checkManifest(testing.allocator, &st, &ids2, good, false, &notes.writer);
     try testing.expect(checked.ok);
     try testing.expectEqual(@as(usize, 1), checked.read);
     try testing.expectEqualStrings("reuse m  (unchanged)\n0 to run, 1 to reuse\n", try planText(a, &wf, &g, &st, env_plain, &.{}, false));
@@ -1227,9 +1229,9 @@ test "[unit] - [plan]: an input manifest is checked as a run checks it, and plan
     const bad = try s.file("bad.json", try std.fmt.allocPrint(a, "{{\"{s}\": \"sha256:{s}\"}}", .{ ext, "0" ** 64 }));
     var ids3 = state.Identities.init(testing.allocator);
     defer ids3.deinit();
-    const refused = try workz.run.checkManifest(testing.allocator, &st, &ids3, bad, false, &notes.writer);
+    const refused = try kanit.run.checkManifest(testing.allocator, &st, &ids3, bad, false, &notes.writer);
     try testing.expect(!refused.ok and refused.usable);
-    try testing.expect(!sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".workz", "state.json" })));
+    try testing.expect(!sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit", "state.json" })));
 }
 
 test "[unit] - [plan]: a changed mount source reruns its container rule" {
@@ -1244,7 +1246,7 @@ test "[unit] - [plan]: a changed mount source reruns its container rule" {
     var wf = try loadText(&s, head ++ "[[rules]]\nname = \"m\"\noutput = [\"m.txt\"]\ncontainer = \"img\"\nshell = \"cat os-release > m.txt\"\nmemory = \"1M\"\n" ++
         "mounts = { \"os-release\" = \"/etc/os-release\" }\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -1267,14 +1269,14 @@ test "[unit] - [plan]: a changed service command reruns the rules that join it" 
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ "[shared.seg]\ncontainer = \"img\"\ncommand = \"echo loaded\"\nmemory = \"1G\"\n\n" ++ joins, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
     _ = try record(a, &wf, &g, &st, env_plain);
     var changed = try loadText(&s, head ++ "[shared.seg]\ncontainer = \"img\"\ncommand = \"echo loaded again\"\nmemory = \"1G\"\n\n" ++ joins, &problem);
     defer changed.deinit();
-    var gc = try workz.graph.build(testing.allocator, &changed, &problem);
+    var gc = try kanit.graph.build(testing.allocator, &changed, &problem);
     defer gc.deinit();
 
     try testing.expectEqualStrings("run   u1  (command changed)\nrun   u2  (command changed)\n2 to run, 0 to reuse\n", try planText(a, &changed, &gc, &st, env_plain, &.{}, false));
@@ -1283,9 +1285,9 @@ test "[unit] - [plan]: a changed service command reruns the rules that join it" 
 test "[unit] - [records]: the records directory is made private to its owner" {
     var s = try Scratch.init();
     defer s.deinit();
-    const rec = try s.dir(".workz");
+    const rec = try s.dir(".kanit");
 
-    try workz.records.makeRecordsDir(testing.allocator, rec);
+    try kanit.records.makeRecordsDir(testing.allocator, rec);
 
     const id = (try sys.stat(testing.allocator, rec)).?;
     try testing.expectEqual(@as(u32, 0o700), id.mode & 0o777);
@@ -1426,7 +1428,7 @@ test "[unit] - [plan]: plan shows a row per step, --rules a row per rule by step
         "[[rules]]\nname = \"S1__align\"\ninput = [\"t1\"]\noutput = [\"a1\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"merge\"\ninput = [\"a1\", \"t2\"]\noutput = [\"m\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -1482,7 +1484,7 @@ test "[unit] - [plan]: removed intermediates keep their rules and readers reused
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ marked ++ c_rule, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var st = try state.load(testing.allocator, s.path);
     defer st.deinit();
@@ -1497,7 +1499,7 @@ test "[unit] - [plan]: removed intermediates keep their rules and readers reused
 
     var changed = try loadText(&s, head ++ marked ++ "[[rules]]\nname = \"c\"\ninput = [\"b.txt\"]\noutput = [\"c.txt\"]\nshell = \"cat b.txt b.txt > c.txt\"\nmemory = \"1M\"\n", &problem);
     defer changed.deinit();
-    var gc = try workz.graph.build(testing.allocator, &changed, &problem);
+    var gc = try kanit.graph.build(testing.allocator, &changed, &problem);
     defer gc.deinit();
     try testing.expectEqualStrings("run   a  (removed output needed: a.txt)\nrun   b  (producer a runs)\nrun   c  (producer b runs)\n3 to run, 0 to reuse\n", try planText(a, &changed, &gc, &st, env_plain, &.{}, false));
 }
@@ -1512,9 +1514,9 @@ test "[unit] - [clean]: --intermediates removes a marked output its readers comp
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ marked ++ "[[rules]]\nname = \"c\"\ninput = [\"b.txt\"]\noutput = [\"c.txt\"]\nshell = \"cat b.txt > c.txt\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
-    const rec = try s.dir(".workz");
+    const rec = try s.dir(".kanit");
     {
         var st = try state.load(testing.allocator, rec);
         defer st.deinit();
@@ -1522,12 +1524,12 @@ test "[unit] - [clean]: --intermediates removes a marked output its readers comp
         _ = st.data.rules.map.swapRemove("c");
         try st.save(testing.allocator);
     }
-    _ = try s.file(".workz/lock", "");
+    _ = try s.file(".kanit/lock", "");
     var env = std.process.Environ.Map.init(testing.allocator);
     defer env.deinit();
     try env.put("PATH", try s.dir("no-podman"));
     var out: std.Io.Writer.Allocating = .init(a);
-    const r = try workz.clean.run(testing.allocator, a, s.path, .{ .intermediates = true }, &wf, &env, &out.writer);
+    const r = try kanit.clean.run(testing.allocator, a, s.path, .{ .intermediates = true }, &wf, &env, &out.writer);
 
     try testing.expectEqual(@as(usize, 1), r.intermediates);
     try testing.expectEqual(@as(usize, 1), r.intermediates_kept);
@@ -1548,14 +1550,14 @@ test "[unit] - [records]: records of an earlier kanit move from .workz to .kanit
     const a = arena.allocator();
     const old = try s.dir(".workz");
     _ = try s.file(".workz/state.json", "{\"format_version\": 5, \"files\": {}, \"envs\": {}, \"manifest\": {}, \"removed\": {}, \"rules\": {\"a\": {\"key\": \"k\", \"command\": \"c\", \"env\": \"e\", \"request\": \"r\", \"writes\": \"w\", \"inputs\": \"i\", \"parents\": \"p\", \"engine\": \"g\", \"outputs\": [], \"attempt\": \".workz/launches/L/attempts/a/001\", \"finished\": \"f\"}}}");
-    try testing.expectEqualStrings(old, try workz.records.recordsDir(a, s.path));
+    try testing.expectEqualStrings(old, try kanit.records.recordsDir(a, s.path));
 
-    try workz.records.migrate(testing.allocator, a, s.path);
+    try kanit.records.migrate(testing.allocator, a, s.path);
     const now = try std.fs.path.join(a, &.{ s.path, ".kanit" });
-    try testing.expectEqualStrings(now, try workz.records.recordsDir(a, s.path));
+    try testing.expectEqualStrings(now, try kanit.records.recordsDir(a, s.path));
     const link = (try sys.lstat(testing.allocator, old)).?;
     try testing.expect(!link.isDir());
-    try workz.records.migrate(testing.allocator, a, s.path);
+    try kanit.records.migrate(testing.allocator, a, s.path);
 
     var st = try state.load(testing.allocator, now);
     defer st.deinit();
@@ -1563,7 +1565,7 @@ test "[unit] - [records]: records of an earlier kanit move from .workz to .kanit
 
     try sys.unlink(testing.allocator, old);
     try sys.mkdir(testing.allocator, old);
-    try testing.expectError(error.TwoRecordDirs, workz.records.migrate(testing.allocator, a, s.path));
+    try testing.expectError(error.TwoRecordDirs, kanit.records.migrate(testing.allocator, a, s.path));
     try sys.rmdir(testing.allocator, old);
     try sys.unlink(testing.allocator, try std.fs.path.join(a, &.{ now, "state.json" }));
     try sys.unlink(testing.allocator, try std.fs.path.join(a, &.{ now, "lock" }));
@@ -1586,7 +1588,7 @@ test "[unit] - [clean]: --intermediates removes the scratch of a completed attem
     defer env.deinit();
     try env.put("PATH", try s.dir("no-podman"));
     var out: std.Io.Writer.Allocating = .init(a);
-    const r = try workz.clean.run(testing.allocator, a, s.path, .{ .intermediates = true, .steps = &.{"none"} }, null, &env, &out.writer);
+    const r = try kanit.clean.run(testing.allocator, a, s.path, .{ .intermediates = true, .steps = &.{"none"} }, null, &env, &out.writer);
 
     try testing.expectEqual(@as(usize, 1), r.scratch);
     try testing.expect(std.mem.indexOf(u8, out.written(), "removed scratch of ok attempt 001, ") != null);

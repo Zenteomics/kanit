@@ -2,9 +2,9 @@
 //! view and the summary.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const workflow = workz.workflow;
-const sys = workz.sys;
+const kanit = @import("kanit");
+const workflow = kanit.workflow;
+const sys = kanit.sys;
 const helpers = @import("helpers.zig");
 const Scratch = helpers.Scratch;
 const loadText = helpers.loadText;
@@ -16,9 +16,9 @@ test "event times parse back to the epoch nanoseconds they were written from" {
     var w = std.Io.Writer.fixed(&buf);
     try sys.formatTime(&w, ns);
     try testing.expectEqualStrings("2026-10-23T19:07:26.812Z", w.buffered());
-    try testing.expectEqual(@as(?i128, ns), workz.tracker.parseTime(w.buffered()));
-    try testing.expectEqual(@as(?i128, 0), workz.tracker.parseTime("1970-01-01T00:00:00.000Z"));
-    try testing.expectEqual(@as(?i128, null), workz.tracker.parseTime("garbage"));
+    try testing.expectEqual(@as(?i128, ns), kanit.tracker.parseTime(w.buffered()));
+    try testing.expectEqual(@as(?i128, 0), kanit.tracker.parseTime("1970-01-01T00:00:00.000Z"));
+    try testing.expectEqual(@as(?i128, null), kanit.tracker.parseTime("garbage"));
 }
 
 const ev_start = "{\"v\":1,\"time\":\"2026-01-01T00:00:00.000Z\",\"event\":\"launch_started\",\"selected\":3,\"max_threads\":8,\"max_memory_mib\":4096}\n";
@@ -33,22 +33,22 @@ test "the watch tracker applies only complete lines and keeps reading where it s
     defer s.deinit();
     const cut = ev_rules.len - 30;
     _ = try s.file("events.jsonl", ev_start ++ ev_rules[0..cut]);
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     try testing.expect(try t.update());
     try testing.expectEqual(@as(u32, 3), t.selected);
     try testing.expectEqual(@as(usize, 3), t.rules.items.len);
-    try testing.expectEqual(workz.tracker.Status.running, t.rules.items[2].status);
+    try testing.expectEqual(kanit.tracker.Status.running, t.rules.items[2].status);
     try testing.expect(!try t.update());
     _ = try s.file("events.jsonl", ev_start ++ ev_rules);
     try testing.expect(try t.update());
-    try testing.expectEqual(workz.tracker.Status.failed, t.rules.items[2].status);
+    try testing.expectEqual(kanit.tracker.Status.failed, t.rules.items[2].status);
     try testing.expectEqualStrings("exited with status 3", t.rules.items[2].reason);
     try testing.expectEqualStrings("memory", t.rules.items[1].reason);
 }
 
 test "watch keys decode from raw terminal input" {
-    const tui = workz.tui;
+    const tui = kanit.tui;
     var used: usize = 0;
     try testing.expectEqual(tui.Key.up, tui.decode("\x1b[A", &used).?);
     try testing.expectEqual(@as(usize, 3), used);
@@ -65,7 +65,7 @@ test "watch keys decode from raw terminal input" {
 }
 
 test "the watch selection moves, scrolls and survives filters" {
-    const tui = workz.tui;
+    const tui = kanit.tui;
     var ui: tui.Ui = .{};
     const rows = [_]usize{ 4, 0, 2, 7, 5 };
     ui.key(.down, &rows, 2);
@@ -89,7 +89,7 @@ test "the watch selection moves, scrolls and survives filters" {
 }
 
 test "[regression] - [watch]: S then R act on the same rule after its row moves" {
-    const tui = workz.tui;
+    const tui = kanit.tui;
     var ui: tui.Ui = .{};
     const running = [_]usize{ 0, 1 };
     ui.settle(&running, 10);
@@ -110,14 +110,14 @@ test "[unit] - [watch]: a frame fits the terminal width, cuts long names with a 
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("events.jsonl", ev_start ++ ev_rules);
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
-    var ui: workz.tui.Ui = .{};
+    var ui: kanit.tui.Ui = .{};
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 40, 10, now, false);
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 40, 10, now, false);
     var lines = std.mem.splitSequence(u8, out.written(), "\r\n");
     var n: usize = 0;
     var order: [3]usize = undefined;
@@ -146,7 +146,7 @@ test "[unit] - [watch]: a frame fits the terminal width, cuts long names with a 
 
     ui.mode = .timeline;
     out.clearRetainingCapacity();
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 60, 10, now, false);
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 60, 10, now, false);
     try testing.expect(std.mem.indexOf(u8, out.written(), "!!!!") != null);
 }
 
@@ -156,15 +156,15 @@ test "the watch lists every selected rule and searches and sorts them" {
     const ev = "{\"v\":1,\"time\":\"2026-01-01T00:00:00.000Z\",\"event\":\"launch_started\",\"selected\":3,\"rules\":[\"zeta\",\"alpha_1\",\"alpha_2\"]}\n" ++
         "{\"v\":1,\"time\":\"2026-01-01T00:00:01.000Z\",\"event\":\"task_started\",\"rule\":\"alpha_2\",\"attempt\":1,\"directory\":\"\"}\n";
     _ = try s.file("events.jsonl", ev);
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
     try testing.expectEqual(@as(usize, 3), t.rules.items.len);
-    try testing.expectEqual(workz.tracker.Status.pending, t.rules.items[0].status);
+    try testing.expectEqual(kanit.tracker.Status.pending, t.rules.items[0].status);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    const tui = workz.tui;
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    const tui = kanit.tui;
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
     try testing.expectEqualSlices(usize, &.{ 2, 0, 1 }, try tui.visible(arena.allocator(), &t, .all, .status, "", now));
     try testing.expectEqualSlices(usize, &.{ 1, 2, 0 }, try tui.visible(arena.allocator(), &t, .all, .name, "", now));
     try testing.expectEqualSlices(usize, &.{ 2, 1 }, try tui.visible(arena.allocator(), &t, .all, .status, "alpha", now));
@@ -205,19 +205,19 @@ test "[unit] - [watch]: a tall view opens with the kanit mark over two rows, its
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("events.jsonl", ev_start ++ ev_rules);
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
-    for ([_]struct { marks: *const workz.log.Marks, top: []const u8, low: []const u8 }{
-        .{ .marks = &workz.log.unicode, .top = " \u{25CF}\u{2500}\u{25CF}\u{256E}   ", .low = " \u{25CF}\u{2500}\u{25CF}\u{2534}\u{25CB}  " },
-        .{ .marks = &workz.log.ascii, .top = " o-o.   ", .low = " o-o+o  " },
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    for ([_]struct { marks: *const kanit.log.Marks, top: []const u8, low: []const u8 }{
+        .{ .marks = &kanit.log.unicode, .top = " \u{25CF}\u{2500}\u{25CF}\u{256E}   ", .low = " \u{25CF}\u{2500}\u{25CF}\u{2534}\u{25CB}  " },
+        .{ .marks = &kanit.log.ascii, .top = " o-o.   ", .low = " o-o+o  " },
     }) |c| {
-        var ui: workz.tui.Ui = .{ .marks = c.marks };
+        var ui: kanit.tui.Ui = .{ .marks = c.marks };
         out.clearRetainingCapacity();
-        try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 30, now, false);
+        try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 30, now, false);
         var lines = std.mem.splitSequence(u8, out.written()[3..], "\r\n");
         const top = lines.next().?;
         const low = lines.next().?;
@@ -232,14 +232,14 @@ test "[unit] - [watch]: without color a frame has no SGR sequences, draws bars w
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("events.jsonl", ev_start ++ ev_rules);
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
-    var ui: workz.tui.Ui = .{};
+    var ui: kanit.tui.Ui = .{};
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 120, 20, now, false);
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 120, 20, now, false);
     const frame = out.written();
     var i: usize = 0;
     while (std.mem.indexOfScalarPos(u8, frame, i, 0x1b)) |at| : (i = at + 1) {
@@ -257,7 +257,7 @@ test "[unit] - [watch]: with color a frame keeps its width and shows sampled mem
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("events.jsonl", ev_start ++ ev_rules);
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
     const r = &t.rules.items[0];
@@ -265,13 +265,13 @@ test "[unit] - [watch]: with color a frame keeps its width and shows sampled mem
     r.threads = 3;
     r.live_memory = 202 << 20;
     r.live_cores = 2.9;
-    var ui: workz.tui.Ui = .{ .color = true };
+    var ui: kanit.tui.Ui = .{ .color = true };
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
     for ([_]usize{ 50, 80, 120, 200 }) |width| {
         out.clearRetainingCapacity();
-        try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, width, 20, now, false);
+        try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, width, 20, now, false);
         var lines = std.mem.splitSequence(u8, out.written(), "\r\n");
         while (lines.next()) |line| try testing.expect(visibleColumns(line) <= width);
         if (width >= 120) {
@@ -282,7 +282,7 @@ test "[unit] - [watch]: with color a frame keeps its width and shows sampled mem
 }
 
 test "[unit] - [watch]: X cancels the launch only when pressed again within three seconds" {
-    const tui = workz.tui;
+    const tui = kanit.tui;
     var ui: tui.Ui = .{};
     const rows = [_]usize{0};
     ui.clock_ns = 100 * std.time.ns_per_s;
@@ -298,7 +298,7 @@ test "[unit] - [watch]: X cancels the launch only when pressed again within thre
 }
 
 test "[unit] - [watch]: ? shows the keys and returns to the view it was opened from" {
-    const tui = workz.tui;
+    const tui = kanit.tui;
     var ui: tui.Ui = .{ .mode = .timeline };
     const rows = [_]usize{0};
     ui.key(.{ .char = '?' }, &rows, 5);
@@ -311,7 +311,7 @@ test "[unit] - [watch]: ? shows the keys and returns to the view it was opened f
 }
 
 test "[unit] - [watch]: the selection follows the top row until a key moves it" {
-    const tui = workz.tui;
+    const tui = kanit.tui;
     var ui: tui.Ui = .{};
     ui.settle(&.{ 3, 1, 2 }, 5);
     try testing.expectEqual(@as(?usize, 3), ui.selected);
@@ -329,13 +329,13 @@ test "[unit] - [watch]: the text view of a launch whose engine died says it did 
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("events.jsonl", ev_start ++ ev_rules);
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     t.markUnfinished();
-    try workz.tui.snapshot(testing.allocator, &out.writer, &t, &.{}, 120, false, &workz.log.ascii, 0);
+    try kanit.tui.snapshot(testing.allocator, &out.writer, &t, &.{}, 120, false, &kanit.log.ascii, 0);
     const text = out.written();
     try testing.expect(std.mem.indexOf(u8, text, " unfinished ") != null);
     try testing.expect(std.mem.indexOf(u8, text, "  RUN ") == null);
@@ -377,17 +377,17 @@ test "[unit] - [watch]: the view shows each step's progress and names a blocked 
     var s = try Scratch.init();
     defer s.deinit();
     const launch = try summaryLaunch(&s, summary_events, null);
-    var t = try workz.tracker.Tracker.init(testing.allocator, launch);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, launch);
     defer t.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    const names = workz.names.ofLaunch(testing.allocator, arena.allocator(), launch).?;
+    const names = kanit.names.ofLaunch(testing.allocator, arena.allocator(), launch).?;
     t.names = &names;
     _ = try t.update();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    const links = try workz.tui.loadLinks(testing.allocator, arena.allocator(), launch);
-    try workz.tui.snapshot(testing.allocator, &out.writer, &t, &links, 120, false, &workz.log.ascii, workz.tracker.parseTime("2026-01-01T00:00:06.000Z").?);
+    const links = try kanit.tui.loadLinks(testing.allocator, arena.allocator(), launch);
+    try kanit.tui.snapshot(testing.allocator, &out.writer, &t, &links, 120, false, &kanit.log.ascii, kanit.tracker.parseTime("2026-01-01T00:00:06.000Z").?);
     const text = out.written();
     try testing.expect(std.mem.indexOf(u8, text, "  trim   ################  2/2  +\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "  align  ########--------  1/2  x 1 failed\n") != null);
@@ -408,7 +408,7 @@ test "[unit] - [summary]: an ended launch shows its counts, a sample matrix, its
     const launch = try summaryLaunch(&s, summary_events ++ event("06", "\"event\":\"launch_finished\",\"status\":\"failed\""), "{\"status\":\"failed\",\"elapsed_s\":6.0}");
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.summary.write(testing.allocator, &out.writer, launch, .{});
+    try kanit.summary.write(testing.allocator, &out.writer, launch, .{});
     try testing.expectEqualStrings(
         \\          failed       3 of 5 rules done in 6.0 s: 1 reused, 1 failed, 1 blocked
         \\          samples      trim  align  merge
@@ -431,7 +431,7 @@ test "[unit] - [summary]: a launch whose engine ended without recording its end 
     const launch = try summaryLaunch(&s, summary_events, null);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.summary.write(testing.allocator, &out.writer, launch, .{});
+    try kanit.summary.write(testing.allocator, &out.writer, launch, .{});
     const text = out.written();
     try testing.expect(std.mem.startsWith(u8, text, "          unfinished   3 of 5 rules done in 5.0 s: 1 reused, 1 failed, 1 blocked\n"));
     try testing.expect(std.mem.indexOf(u8, text, "          next         kanit logs align/S2") != null);
@@ -440,13 +440,13 @@ test "[unit] - [summary]: a launch whose engine ended without recording its end 
 test "[failure] - [run]: status --history keeps a row for a launch whose summary cannot be read" {
     var s = try Scratch.init();
     defer s.deinit();
-    for ([_][]const u8{ ".workz", ".workz/launches", ".workz/launches/A", ".workz/launches/B", ".workz/launches/C" }) |d| _ = try s.dir(d);
-    _ = try s.file(".workz/launches/A/summary.json", "{\"status\":\"completed\",\"elapsed_s\":1,\"counts\":{\"completed\":1}}");
-    _ = try s.file(".workz/launches/B/summary.json", "[1, 2]");
-    _ = try s.file(".workz/launches/C/summary.json", "{not json");
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/A", ".kanit/launches/B", ".kanit/launches/C" }) |d| _ = try s.dir(d);
+    _ = try s.file(".kanit/launches/A/summary.json", "{\"status\":\"completed\",\"elapsed_s\":1,\"counts\":{\"completed\":1}}");
+    _ = try s.file(".kanit/launches/B/summary.json", "[1, 2]");
+    _ = try s.file(".kanit/launches/C/summary.json", "{not json");
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.monitor.history(testing.allocator, &out.writer, s.path, 10, false);
+    try kanit.monitor.history(testing.allocator, &out.writer, s.path, 10, false);
     try testing.expectEqualStrings(
         \\LAUNCH                         STATUS         ELAPSED  COMPLETED  REUSED  FAILED  BLOCKED  CANCELLED
         \\C                              unreadable
@@ -456,7 +456,7 @@ test "[failure] - [run]: status --history keeps a row for a launch whose summary
     , out.written());
     var json: std.Io.Writer.Allocating = .init(testing.allocator);
     defer json.deinit();
-    try workz.monitor.history(testing.allocator, &json.writer, s.path, 1, true);
+    try kanit.monitor.history(testing.allocator, &json.writer, s.path, 1, true);
     try testing.expectEqualStrings("[{\"launch\":\"C\",\"status\":\"unreadable\",\"elapsed_s\":null,\"completed\":0,\"reused\":0,\"failed\":0,\"blocked\":0,\"cancelled\":0,\"error\":null}]\n", json.written());
 }
 
@@ -470,7 +470,7 @@ test "[edge] - [run]: program output becomes valid UTF-8 and cuts never split a 
     try testing.expectEqualStrings("caf", sys.utf8Prefix("caf\u{e9}", 4));
     try testing.expectEqualStrings("caf\u{e9}", sys.utf8Prefix("caf\u{e9}", 5));
     const name = "\u{e9}" ** 30;
-    const short = workz.html.middle(a, name, 20);
+    const short = kanit.html.middle(a, name, 20);
     try testing.expect(std.unicode.utf8ValidateSlice(short));
     try testing.expectEqual(@as(usize, 20), try std.unicode.utf8CountCodepoints(short));
 }
@@ -479,12 +479,12 @@ test "[failure] - [watch]: the text view of a running launch whose events cannot
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("events.jsonl", "garbage\n");
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.tui.snapshot(testing.allocator, &out.writer, &t, &.{}, 100, false, &workz.log.ascii, 0);
+    try kanit.tui.snapshot(testing.allocator, &out.writer, &t, &.{}, 100, false, &kanit.log.ascii, 0);
     const text = out.written();
     try testing.expect(std.mem.endsWith(u8, text[0..std.mem.indexOfScalar(u8, text, '\n').?], " running  -"));
     try testing.expect(std.mem.indexOf(u8, text, "1 line of events.jsonl could not be read and is left out") != null);
@@ -494,27 +494,27 @@ test "[unit] - [watch]: a launch whose engine died reads as unfinished in the in
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("events.jsonl", ev_start ++ ev_rules);
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
 
     t.markUnfinished();
 
     try testing.expect(t.finished);
-    try testing.expectEqual(workz.tracker.parseTime("2026-01-01T00:00:04.000Z").?, t.finished_ns);
-    var ui: workz.tui.Ui = .{};
+    try testing.expectEqual(kanit.tracker.parseTime("2026-01-01T00:00:04.000Z").?, t.finished_ns);
+    var ui: kanit.tui.Ui = .{};
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    const hour_later = workz.tracker.parseTime("2026-01-01T01:00:00.000Z").?;
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 12, hour_later, false);
+    const hour_later = kanit.tracker.parseTime("2026-01-01T01:00:00.000Z").?;
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 12, hour_later, false);
     try testing.expect(std.mem.indexOf(u8, out.written(), "unfinished") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "1h") == null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "running") == null);
-    try testing.expectEqual(workz.tracker.Status.cancelled, t.rules.items[0].status);
+    try testing.expectEqual(kanit.tracker.Status.cancelled, t.rules.items[0].status);
 }
 
 test "[edge] - [watch]: an Alt key is no key of the view, and two escapes are two" {
-    const tui = workz.tui;
+    const tui = kanit.tui;
     var used: usize = 0;
     try testing.expectEqual(@as(?tui.Key, null), tui.decode("\x1bq", &used));
     try testing.expectEqual(@as(usize, 2), used);
@@ -527,16 +527,16 @@ test "[failure] - [watch]: the interactive view of a launch with no readable eve
     defer s.deinit();
     const launch = try s.dir("launch");
     _ = try s.file("launch/events.jsonl", "garbage\n");
-    var t = try workz.tracker.Tracker.init(testing.allocator, launch);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, launch);
     defer t.deinit();
     _ = try t.update();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
-    for ([_]workz.tui.Mode{ .table, .timeline }) |mode| {
-        var ui: workz.tui.Ui = .{ .mode = mode };
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    for ([_]kanit.tui.Mode{ .table, .timeline }) |mode| {
+        var ui: kanit.tui.Ui = .{ .mode = mode };
         out.clearRetainingCapacity();
-        try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 12, now, false);
+        try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 12, now, false);
         try testing.expect(std.mem.indexOf(u8, out.written(), " running  - ") != null);
         try testing.expect(std.mem.indexOf(u8, out.written(), "49") == null);
     }
@@ -549,19 +549,19 @@ test "[failure] - [watch]: C1 control characters in a log line or a reason reach
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    const lines = workz.monitor.lastLines(testing.allocator, arena.allocator(), log, 1, 200);
+    const lines = kanit.monitor.lastLines(testing.allocator, arena.allocator(), log, 1, 200);
 
     try testing.expectEqualStrings("red  31mtext\xc2\xa0end \xe2\x82\xac", lines[0]);
 
     _ = try s.file("events.jsonl", ev_start ++ "{\"v\":1,\"time\":\"2026-01-01T00:00:01.000Z\",\"event\":\"task_finished\",\"rule\":\"r\",\"attempt\":1,\"status\":\"failed\",\"reason\":\"bad \\u009b31m news\"}\n");
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
-    var ui: workz.tui.Ui = .{ .mode = .details };
+    var ui: kanit.tui.Ui = .{ .mode = .details };
     ui.selected = 0;
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 14, workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?, false);
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 14, kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?, false);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\xc2\x9b") == null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "31m news") != null);
 }
@@ -574,17 +574,17 @@ test "[unit] - [views]: graph --why prints one path with the file each rule read
         "[[rules]]\nname = \"write\"\noutput = [\"d/x.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"read\"\ninput = [\"d\"]\noutput = [\"n.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const mask = try a.alloc(bool, wf.rules.len);
     @memset(mask, true);
-    const path = try workz.views.whyPath(a, &wf, &g, mask, "write", "read");
+    const path = try kanit.views.whyPath(a, &wf, &g, mask, "write", "read");
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.views.writeWhy(&out.writer, &wf, &g, path);
+    try kanit.views.writeWhy(&out.writer, &wf, &g, path);
     try testing.expectEqualStrings("write\n  -> read  (reads d)\n", out.written());
 }
 
@@ -599,17 +599,17 @@ test "[unit] - [views]: graph --users prints a shared input with the rule that l
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, service_graph, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const mask = try a.alloc(bool, wf.rules.len);
     @memset(mask, true);
-    const v = try workz.views.build(a, &wf, &g, mask, .{ .users = "ix" });
+    const v = try kanit.views.build(a, &wf, &g, mask, .{ .users = "ix" });
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.views.writeText(a, &out.writer, v);
+    try kanit.views.writeText(a, &out.writer, v);
     try testing.expect(std.mem.indexOf(u8, out.written(), "shared ix  service, 64 MiB held once, idx\n  loaded from build\n  used by use\n") != null);
 }
 
@@ -619,19 +619,19 @@ test "[unit] - [views]: graph --layer all as JSON has the edge kinds of a shared
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, service_graph, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const mask = try a.alloc(bool, wf.rules.len);
     @memset(mask, true);
-    const v = try workz.views.build(a, &wf, &g, mask, .{ .layer = .all });
+    const v = try kanit.views.build(a, &wf, &g, mask, .{ .layer = .all });
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.views.writeJson(&out.writer, v);
+    try kanit.views.writeJson(&out.writer, v);
     const want = [_][]const u8{ "consumes", "joins", "loads", "produces", "within" };
-    inline for (std.meta.fields(workz.views.EdgeKind)) |f| {
+    inline for (std.meta.fields(kanit.views.EdgeKind)) |f| {
         var expected = false;
         for (want) |k| expected = expected or std.mem.eql(u8, k, f.name);
         try testing.expectEqual(expected, std.mem.indexOf(u8, out.written(), "\"kind\":\"" ++ f.name ++ "\"") != null);
@@ -658,22 +658,22 @@ test "[unit] - [watch]: enter follows the selected attempt's stderr, and o switc
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     try startedLaunch(&s, arena.allocator());
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
     const rows = [_]usize{ 0, 1 };
-    var ui: workz.tui.Ui = .{};
+    var ui: kanit.tui.Ui = .{};
     ui.settle(&rows, 10);
     ui.key(.enter, &rows, 10);
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 80, 10, now, true);
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 80, 10, now, true);
     try testing.expect(std.mem.indexOf(u8, out.written(), "   attempt 1   RUN   stderr") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "to-stderr") != null);
     ui.key(.{ .char = 'o' }, &rows, 10);
     out.clearRetainingCapacity();
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 80, 10, now, true);
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 80, 10, now, true);
     try testing.expect(std.mem.indexOf(u8, out.written(), "   attempt 1   RUN   stdout") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "to-stdout") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "to-stderr") == null);
@@ -685,17 +685,17 @@ test "[unit] - [watch]: t shows the timeline, with a running rule's bar running 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     try startedLaunch(&s, arena.allocator());
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
     const rows = [_]usize{ 0, 1 };
-    var ui: workz.tui.Ui = .{};
+    var ui: kanit.tui.Ui = .{};
     ui.settle(&rows, 10);
     ui.key(.{ .char = 't' }, &rows, 10);
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 80, 10, now, true);
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 80, 10, now, true);
     const row = lineWith(out.written(), "slow") orelse return error.TestUnexpectedResult;
     const name_at = std.mem.indexOf(u8, row, "slow").? + "slow".len;
     try testing.expect(std.mem.startsWith(u8, std.mem.trimStart(u8, row[name_at..], " "), ">>>"));
@@ -707,18 +707,18 @@ test "[unit] - [watch]: i shows the selected rule's request and its live memory"
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     try startedLaunch(&s, arena.allocator());
-    var t = try workz.tracker.Tracker.init(testing.allocator, s.path);
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
     defer t.deinit();
     _ = try t.update();
     t.rules.items[0].live_memory = 202 << 20;
     const rows = [_]usize{ 0, 1 };
-    var ui: workz.tui.Ui = .{};
+    var ui: kanit.tui.Ui = .{};
     ui.settle(&rows, 10);
     ui.key(.{ .char = 'i' }, &rows, 10);
-    const now = workz.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try workz.tui.draw(testing.allocator, &out.writer, &t, &ui, 80, 12, now, true);
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 80, 12, now, true);
     const request = lineWith(out.written(), "request") orelse return error.TestUnexpectedResult;
     try testing.expect(std.mem.indexOf(u8, request, "1 thread, 64 MiB") != null);
     const memory = lineWith(out.written(), "  memory  ") orelse return error.TestUnexpectedResult;

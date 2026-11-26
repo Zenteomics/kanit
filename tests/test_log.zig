@@ -3,9 +3,9 @@
 //! resource use, and the local time the lines carry.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const log = workz.log;
-const clock = workz.clock;
+const kanit = @import("kanit");
+const log = kanit.log;
+const clock = kanit.clock;
 
 const table = log.Table.of(10, .{ .step = 5, .sample = 2, .tool = 5 }, &.{ 2500, 512, 256 }, 2);
 const plain: log.Style = .{ .table = table };
@@ -84,13 +84,13 @@ test "[unit] - [log]: a terminal narrows the name columns to fit, and cuts a row
     const s: log.Style = .{ .table = f, .cols = 60 };
     const got = try render(log.line, .{ s, "05:00:00", 1, .failed, log.Who{ .step = "align_reads_with_star", .sample = "patient_07_tumor" }, log.Figures{}, "exited with status 2 after a long time of trying" });
     defer testing.allocator.free(got);
-    try testing.expectEqual(@as(usize, 59), workz.names.columns(got) - 1);
+    try testing.expectEqual(@as(usize, 59), kanit.names.columns(got) - 1);
     try testing.expect(std.mem.endsWith(u8, got, "~\n"));
 }
 
 test "[unit] - [log]: wide characters take two columns and combining marks none, so names cut and pad to their column" {
-    try testing.expectEqual(@as(usize, 4), workz.names.columns("患者"));
-    try testing.expectEqual(@as(usize, 1), workz.names.columns("e\u{301}"));
+    try testing.expectEqual(@as(usize, 4), kanit.names.columns("患者"));
+    try testing.expectEqual(@as(usize, 1), kanit.names.columns("e\u{301}"));
     try testing.expectEqualStrings("患", log.cut("患者A", 3));
     var t = log.Table.of(2, .{ .step = 5, .sample = 6 }, &.{64}, 1);
     t.figures = false;
@@ -100,7 +100,7 @@ test "[unit] - [log]: wide characters take two columns and combining marks none,
     const wide_row = try render(log.line, .{ s, "05:00:00", 1, .completed, log.Who{ .step = "trim", .sample = "患者番号七" }, log.Figures{}, "note" });
     defer testing.allocator.free(wide_row);
     try testing.expect(std.mem.indexOf(u8, wide_row, "患者~ ") != null);
-    try testing.expectEqual(workz.names.columns(plain_row), workz.names.columns(wide_row));
+    try testing.expectEqual(kanit.names.columns(plain_row), kanit.names.columns(wide_row));
 }
 
 test "[unit] - [log]: a terminal under six rows keeps only the counts line in the footer" {
@@ -118,9 +118,9 @@ test "[unit] - [log]: a terminal under six rows keeps only the counts line in th
 test "[unit] - [log]: a terminal cuts a hint to its width, and the header's rule counts take the room their thousands need" {
     var narrow = plain;
     narrow.cols = 50;
-    const got = try render(log.hint, .{ narrow, "kanit logs align/S2", ".workz/latest/attempts/S2__align/001/" });
+    const got = try render(log.hint, .{ narrow, "kanit logs align/S2", ".kanit/latest/attempts/S2__align/001/" });
     defer testing.allocator.free(got);
-    try testing.expectEqual(@as(usize, 49), workz.names.columns(got) - 1);
+    try testing.expectEqual(@as(usize, 49), kanit.names.columns(got) - 1);
     const steps = [_]log.StepLine{ .{ .name = "call", .rules = 12000 }, .{ .name = "merge", .rules = 1 } };
     const head = try render(log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "w", .launch = "L", .rules = 12001, .samples = 12000, .steps = &steps, .budget = "b", .isolated = true, .records = "r", .page = false } });
     defer testing.allocator.free(head);
@@ -142,7 +142,7 @@ test "[unit] - [log]: quoted output and hints start at the name column, and a te
     var marked = plain;
     marked.marks = &log.unicode;
     try expectText("                         │ ok\n", log.quote, .{ marked, "ok" });
-    try expectText("                         kanit logs align/S2   .workz/latest/attempts/S2__align/001/\n", log.hint, .{ plain, "kanit logs align/S2", ".workz/latest/attempts/S2__align/001/" });
+    try expectText("                         kanit logs align/S2   .kanit/latest/attempts/S2__align/001/\n", log.hint, .{ plain, "kanit logs align/S2", ".kanit/latest/attempts/S2__align/001/" });
 }
 
 test "[unit] - [log]: the header shows the launch, its budget and records, then one row per step with its tool, version and rules" {
@@ -157,7 +157,7 @@ test "[unit] - [log]: the header shows the launch, its budget and records, then 
         \\kanit 0.7.0   rnaseq   launch 20261108T101855.266-41e7e452
         \\          plan         8 rules: 5 steps for 2 samples
         \\          budget       8 threads, 16 GiB, 8 jobs, isolated
-        \\          records      .workz/latest/   log launch.log   page report.html
+        \\          records      .kanit/latest/   log launch.log   page report.html
         \\
         \\          TOOL      VERSION  STEP    RULES
         \\          fastp     1.4.0    trim        2
@@ -166,7 +166,7 @@ test "[unit] - [log]: the header shows the launch, its budget and records, then 
         \\          samtools  1.21     sort        2
         \\          -         -        matrix      1
         \\
-    , log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "rnaseq", .launch = "20261108T101855.266-41e7e452", .rules = 8, .samples = 2, .steps = &steps, .budget = "8 threads, 16 GiB, 8 jobs", .isolated = true, .records = ".workz/latest/", .page = true } });
+    , log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "rnaseq", .launch = "20261108T101855.266-41e7e452", .rules = 8, .samples = 2, .steps = &steps, .budget = "8 threads, 16 GiB, 8 jobs", .isolated = true, .records = ".kanit/latest/", .page = true } });
 }
 
 test "[unit] - [log]: a header of rules that are their own steps without tools has no step table, and a long one is cut" {
@@ -175,9 +175,9 @@ test "[unit] - [log]: a header of rules that are their own steps without tools h
         \\kanit 0.7.0   w   launch L
         \\          plan         2 rules
         \\          budget       1 threads, 1.0 GiB, 1 jobs, no isolation
-        \\          records      .workz/latest/   log launch.log
+        \\          records      .kanit/latest/   log launch.log
         \\
-    , log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "w", .launch = "L", .rules = 2, .samples = 0, .steps = &solo, .budget = "1 threads, 1.0 GiB, 1 jobs", .isolated = false, .records = ".workz/latest/", .page = false } });
+    , log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "w", .launch = "L", .rules = 2, .samples = 0, .steps = &solo, .budget = "1 threads, 1.0 GiB, 1 jobs", .isolated = false, .records = ".kanit/latest/", .page = false } });
     var many: [50]log.StepLine = undefined;
     var name_buf: [50][8]u8 = undefined;
     for (&many, 0..) |*st, k| st.* = .{ .name = std.fmt.bufPrint(&name_buf[k], "step{d:0>2}", .{k}) catch unreachable, .rules = 20 };
@@ -246,7 +246,7 @@ test "[unit] - [log]: a short terminal folds the steps that are done into one ro
     const got = try render(log.footer, .{ narrow, progress });
     defer testing.allocator.free(got);
     var it = std.mem.splitScalar(u8, got, '\n');
-    while (it.next()) |l| try testing.expect(workz.names.columns(l) <= 49);
+    while (it.next()) |l| try testing.expect(kanit.names.columns(l) <= 49);
 }
 
 test "[unit] - [log]: the heartbeat is an INFO row with the counts, then the step table and the running rules" {
@@ -257,7 +257,7 @@ test "[unit] - [log]: the heartbeat is an INFO row with the counts, then the ste
 }
 
 test "[unit] - [log]: a failure's details name the reason in few words and say what to quote" {
-    const cases = [_]struct { end: workz.schedule.End, text: []const u8, block: log.Block }{
+    const cases = [_]struct { end: kanit.schedule.End, text: []const u8, block: log.Block }{
         .{ .end = .{ .exit_code = 2 }, .text = "exit 2", .block = .stderr },
         .{ .end = .{ .exit_code = 127 }, .text = "exit 127: command not found", .block = .stderr },
         .{ .end = .{ .exit_code = 125, .container = true }, .text = "exit 125: the container engine failed, or the command exited 125", .block = .stderr },

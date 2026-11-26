@@ -2,10 +2,10 @@
 //! the graph.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const workflow = workz.workflow;
-const state = workz.state;
-const sys = workz.sys;
+const kanit = @import("kanit");
+const workflow = kanit.workflow;
+const state = kanit.state;
+const sys = kanit.sys;
 const helpers = @import("helpers.zig");
 const Scratch = helpers.Scratch;
 const loadText = helpers.loadText;
@@ -186,6 +186,7 @@ test "format 1 rejects unknown keys, bad values and unsafe paths" {
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\ncutoff = \"yes\"\n", "cutoff must be true or false");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\ninput = [\"*.bam\"]\n", "explicit local path");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"/tmp/x\"]\nshell = \"true\"\nmemory = \"1M\"\n", "relative path inside the working directory");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\".kanit/x\"]\nshell = \"true\"\nmemory = \"1M\"\n", "engine record directory");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\".workz/x\"]\nshell = \"true\"\nmemory = \"1M\"\n", "engine record directory");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\ndiagnostics = [\"/var/log/x\"]\n", "diagnostics '/var/log/x' must be a relative path");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nversion = \" \"\n", "version must be a command");
@@ -208,15 +209,15 @@ test "graph order puts producers first and detects cycles" {
         "[[rules]]\nname = \"a\"\noutput = [\"a\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"b\"\ninput = [\"a\", \"a\"]\noutput = [\"b\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     try testing.expectEqualSlices(usize, &.{ 1, 2, 0 }, g.order);
     try testing.expectEqualSlices(usize, &.{1}, g.parents[2]);
     var unknown: ?[]const u8 = null;
-    const mask = try workz.graph.select(testing.allocator, &wf, &g, &.{"b"}, &unknown);
+    const mask = try kanit.graph.select(testing.allocator, &wf, &g, &.{"b"}, &unknown);
     defer testing.allocator.free(mask);
     try testing.expectEqualSlices(bool, &.{ false, true, true }, mask);
-    try testing.expectError(error.UnknownTarget, workz.graph.select(testing.allocator, &wf, &g, &.{"zz"}, &unknown));
+    try testing.expectError(error.UnknownTarget, kanit.graph.select(testing.allocator, &wf, &g, &.{"zz"}, &unknown));
 
     var s2 = try Scratch.init();
     defer s2.deinit();
@@ -224,7 +225,7 @@ test "graph order puts producers first and detects cycles" {
         "[[rules]]\nname = \"p\"\ninput = [\"q\"]\noutput = [\"p\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"q\"\ninput = [\"p\"]\noutput = [\"q\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf2.deinit();
-    try testing.expectError(error.Cycle, workz.graph.build(testing.allocator, &wf2, &problem));
+    try testing.expectError(error.Cycle, kanit.graph.build(testing.allocator, &wf2, &problem));
     testing.allocator.free(problem.message);
 }
 
@@ -238,7 +239,7 @@ test "[failure] - [graph]: a cycle error names the rules on the cycle in order" 
         "[[rules]]\nname = \"y\"\ninput = [\"x\"]\noutput = [\"y\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"z\"\ninput = [\"y\"]\noutput = [\"z\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    try testing.expectError(error.Cycle, workz.graph.build(testing.allocator, &wf, &problem));
+    try testing.expectError(error.Cycle, kanit.graph.build(testing.allocator, &wf, &problem));
     defer testing.allocator.free(problem.message);
     try testing.expect(std.mem.indexOf(u8, problem.message, "x -> y -> z -> x") != null or
         std.mem.indexOf(u8, problem.message, "y -> z -> x -> y") != null or
@@ -248,7 +249,7 @@ test "[failure] - [graph]: a cycle error names the rules on the cycle in order" 
 }
 
 test "[unit] - [workflow]: undeclared labels are derived from the rule name and image" {
-    const derive = workz.workflow.deriveLabels;
+    const derive = kanit.workflow.deriveLabels;
     const nf = derive("pool_01_baseline__STAR_ALIGN", null);
     try testing.expectEqualStrings("STAR_ALIGN", nf.step);
     try testing.expectEqualStrings("pool_01_baseline", nf.sample.?);
@@ -333,11 +334,11 @@ test "[failure] - [workflow]: a writable path through a symlinked directory is r
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.dir("real");
-    _ = try s.dir(".workz");
+    _ = try s.dir(".kanit");
     const outside = try s.dir("outside");
     _ = try s.dir("w");
     try s.link("alias", "real");
-    try s.link("rec", ".workz");
+    try s.link("rec", ".kanit");
     try s.link("w/out", outside);
 
     const msg = try problemsIn(&s, head ++ rule1("a", "output = [\"real/o\"]\n") ++
@@ -575,15 +576,15 @@ test "[unit] - [workflow]: a bad output does not hide a conflict with the rule's
 }
 
 test "[unit] - [schema]: every key the parser accepts has a type in the schema" {
-    for (workz.schema.tables) |t| for (t.keys) |name| {
-        if (workz.schema.find(t.types, name) == null) {
+    for (kanit.schema.tables) |t| for (t.keys) |name| {
+        if (kanit.schema.find(t.types, name) == null) {
             std.debug.print("no schema type for key '{s}'\n", .{name});
             return error.TestUnexpectedResult;
         }
     };
     var text: std.Io.Writer.Allocating = .init(testing.allocator);
     defer text.deinit();
-    try workz.schema.write(&text.writer);
+    try kanit.schema.write(&text.writer);
     var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, text.written(), .{});
     defer parsed.deinit();
     try testing.expect(parsed.value.object.get("properties").?.object.get("rules") != null);
@@ -622,8 +623,8 @@ test "[unit] - [prepare]: a template becomes one rule per sample, with labels, g
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
     for ([_][]const u8{
         "name = \"S1__count\"\nstep = \"count\"\nsample = \"S1\"\ninput = [\"reads/a.fq\", \"ref/idx\"]",
         "shell = \"awk '{print $1}' reads/b.fq > counts/S2.txt -t ${WORKZ_THREADS}\"",
@@ -683,8 +684,8 @@ test "[unit] - [prepare]: a step whose enabled is false writes no rules, and a s
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
     try testing.expectEqual(@as(usize, 2), problem.left_out.items.len);
     try testing.expectEqualStrings("starz", problem.left_out.items[0]);
     try testing.expectEqualStrings("extra", problem.left_out.items[1]);
@@ -726,8 +727,8 @@ test "[unit] - [prepare]: two routes of a step share its name, one enabled at a 
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
     try testing.expect(std.mem.indexOf(u8, text, "# Left out, since their enabled is false: another route of align\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "shell = \"alignz > a.bam\"") != null);
     try testing.expect(std.mem.indexOf(u8, text, "aligner:1") == null);
@@ -757,8 +758,8 @@ test "[unit] - [prepare]: mistakes in a template are named" {
         const path = try s.file(try std.fmt.bufPrint(&name_buf, "t{d}.toml", .{k}), c.text);
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var problem: workz.prepare.Problem = .{};
-        try testing.expectError(error.Invalid, workz.prepare.compile(testing.allocator, arena.allocator(), path, "t.toml", &problem));
+        var problem: kanit.prepare.Problem = .{};
+        try testing.expectError(error.Invalid, kanit.prepare.compile(testing.allocator, arena.allocator(), path, "t.toml", &problem));
         if (std.mem.indexOf(u8, problem.message, c.want) == null) {
             std.debug.print("message: {s}\nexpected: {s}\n", .{ problem.message, c.want });
             return error.TestUnexpectedResult;
@@ -775,9 +776,9 @@ test "[regression] - [prepare]: dotted names stay one table, and {threads} follo
         "[[steps]]\nname = \"r\"\noutput = [\"r.txt\"]\nthreads = 1\nresources = { threads = 3 }\nshell = \"echo {threads} > r.txt\"\n");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
+    var problem: kanit.prepare.Problem = .{};
 
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
 
     try testing.expect(std.mem.indexOf(u8, text, "[resource_groups.\"disk.io\"]\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "[resource_groups.disk-2]\n") != null);
@@ -812,9 +813,9 @@ test "[regression] - [prepare]: a shell variable written ${name} stays as writte
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
+    var problem: kanit.prepare.Problem = .{};
 
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
 
     const want = "shell = \"echo ${threads} ${sample} ${ref} $${x} ${WORKZ_THREADS} idx > S1.txt\"";
     if (std.mem.indexOf(u8, text, want) == null) {
@@ -843,9 +844,9 @@ test "[unit] - [prepare]: {name:q} quotes a value for the shell, path by path fo
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
+    var problem: kanit.prepare.Problem = .{};
 
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
 
     for ([_][]const u8{
         "shell = \"tool 'my reads.fq' ref.fa --note 'it'\\\\''s' -t ${WORKZ_THREADS} > S1.txt\"",
@@ -856,7 +857,7 @@ test "[unit] - [prepare]: {name:q} quotes a value for the shell, path by path fo
     };
 
     const outside = try s.file("outside.toml", "[workflow]\nname = \"p\"\n[samples]\nnames = [\"S1\"]\n[[steps]]\nname = \"a\"\nfor_each = \"sample\"\noutput = [\"{sample:q}.txt\"]\nshell = \"true\"\n");
-    try testing.expectError(error.Invalid, workz.prepare.compile(testing.allocator, arena.allocator(), outside, "outside.toml", &problem));
+    try testing.expectError(error.Invalid, kanit.prepare.compile(testing.allocator, arena.allocator(), outside, "outside.toml", &problem));
     try testing.expect(std.mem.indexOf(u8, problem.message, "output names {sample:q}") != null);
 }
 
@@ -878,9 +879,9 @@ test "[unit] - [prepare]: a shell placeholder one typo away from a known name is
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
+    var problem: kanit.prepare.Problem = .{};
 
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
 
     try testing.expect(std.mem.indexOf(u8, text, "awk '{print}' in.txt | tool --name {sampel} > S1.txt") != null);
     try testing.expectEqual(@as(usize, 1), problem.notes.items.len);
@@ -894,7 +895,7 @@ test "[unit] - [prepare]: --check reads rule names that a comment follows" {
     defer text.deinit();
     const old = "[workflow]\nname = \"p\"\n\n[[rules]]\nname = \"S1__count\"   # SAMPLE__STEP\nshell = \"true\"\n";
     const new = "[workflow]\nname = \"p\"\n\n[[rules]]\nname = \"S1__count\"\nshell = \"true\"\n";
-    try testing.expect(try workz.prepare.writeDiff(arena.allocator(), &text.writer, old, new));
+    try testing.expect(try kanit.prepare.writeDiff(arena.allocator(), &text.writer, old, new));
     try testing.expectEqualStrings("change 1: S1__count\n", text.written());
 }
 
@@ -905,7 +906,7 @@ test "[edge] - [prepare]: --check names a change of rule order alone" {
     defer text.deinit();
     const old = "[workflow]\nname = \"p\"\n\n[[rules]]\nname = \"a\"\nshell = \"true\"\n\n[[rules]]\nname = \"b\"\nshell = \"true\"\n";
     const new = "[workflow]\nname = \"p\"\n\n[[rules]]\nname = \"b\"\nshell = \"true\"\n\n[[rules]]\nname = \"a\"\nshell = \"true\"\n";
-    try testing.expect(try workz.prepare.writeDiff(arena.allocator(), &text.writer, old, new));
+    try testing.expect(try kanit.prepare.writeDiff(arena.allocator(), &text.writer, old, new));
     try testing.expectEqualStrings("change: the order of the rules\n", text.written());
 }
 
@@ -993,8 +994,8 @@ test "[unit] - [prepare]: workflow and defaults name params, a sheet may start w
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
     for ([_][]const u8{
         "[workflow]\nname = \"p-v2\"\n",
         "[defaults]\nmemory = \"2G\"\n",
@@ -1025,8 +1026,8 @@ test "[unit] - [prepare]: a sheet column's default fills its empty cells, and a 
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
-    const text = try workz.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
     for ([_][]const u8{
         "shell = \"trim -a AGATC --strand none > S1.txt\"",
         "shell = \"trim -a CTGTC --strand none > S2.txt\"",
@@ -1071,8 +1072,8 @@ test "[unit] - [prepare]: a run file names the run, overrides params and brings 
     );
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var problem: workz.prepare.Problem = .{};
-    const text = try workz.prepare.compileWith(testing.allocator, arena.allocator(), template, "pipeline.toml", .{ .path = run, .shown = "run.toml" }, &problem);
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compileWith(testing.allocator, arena.allocator(), template, "pipeline.toml", .{ .path = run, .shown = "run.toml" }, &problem);
     for ([_][]const u8{
         "from pipeline.toml with run.toml",
         "name = \"run-7\"",
@@ -1086,7 +1087,7 @@ test "[unit] - [prepare]: a run file names the run, overrides params and brings 
     };
     try testing.expect(std.mem.indexOf(u8, text, "T1") == null);
     const odd = try s.file("run/odd.toml", "[steps]\nname = \"x\"\n");
-    try testing.expectError(error.Invalid, workz.prepare.compileWith(testing.allocator, arena.allocator(), template, "pipeline.toml", .{ .path = odd, .shown = "odd.toml" }, &problem));
+    try testing.expectError(error.Invalid, kanit.prepare.compileWith(testing.allocator, arena.allocator(), template, "pipeline.toml", .{ .path = odd, .shown = "odd.toml" }, &problem));
     try testing.expect(std.mem.indexOf(u8, problem.message, "odd.toml: unknown table 'steps'; a run file holds workflow, samples and params") != null);
 }
 
@@ -1107,8 +1108,8 @@ test "[failure] - [prepare]: sheet defaults name columns with string values, nev
         const path = try s.file(try std.fmt.bufPrint(&name_buf, "d{d}.toml", .{k}), c.text);
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var problem: workz.prepare.Problem = .{};
-        try testing.expectError(error.Invalid, workz.prepare.compile(testing.allocator, arena.allocator(), path, "d.toml", &problem));
+        var problem: kanit.prepare.Problem = .{};
+        try testing.expectError(error.Invalid, kanit.prepare.compile(testing.allocator, arena.allocator(), path, "d.toml", &problem));
         if (std.mem.indexOf(u8, problem.message, c.want) == null) {
             std.debug.print("case {d}: want '{s}' in '{s}'\n", .{ k, c.want, problem.message });
             return error.TestUnexpectedResult;
@@ -1135,8 +1136,8 @@ test "[failure] - [prepare]: a template refuses what would be read two ways or n
         const path = try s.file(try std.fmt.bufPrint(&name_buf, "f{d}.toml", .{k}), c.text);
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var problem: workz.prepare.Problem = .{};
-        try testing.expectError(error.Invalid, workz.prepare.compile(testing.allocator, arena.allocator(), path, "f.toml", &problem));
+        var problem: kanit.prepare.Problem = .{};
+        try testing.expectError(error.Invalid, kanit.prepare.compile(testing.allocator, arena.allocator(), path, "f.toml", &problem));
         if (std.mem.indexOf(u8, problem.message, c.want) == null) {
             std.debug.print("message: {s}\nexpected: {s}\n", .{ problem.message, c.want });
             return error.TestUnexpectedResult;
@@ -1174,11 +1175,11 @@ test "[unit] - [graph]: a target selects its dependency closure and no unrelated
         "[[rules]]\nname = \"child\"\ninput = [\"root.txt\"]\noutput = [\"child.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"other\"\noutput = [\"other.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var unknown: ?[]const u8 = null;
 
-    const mask = try workz.graph.select(testing.allocator, &wf, &g, &.{"child"}, &unknown);
+    const mask = try kanit.graph.select(testing.allocator, &wf, &g, &.{"child"}, &unknown);
     defer testing.allocator.free(mask);
 
     try testing.expectEqualSlices(bool, &.{ true, true, false }, mask);
@@ -1272,7 +1273,7 @@ test "[unit] - [lint]: validate notes a resource group that no selected rule use
     @memset(mask, true);
     var out: std.Io.Writer.Allocating = .init(a);
 
-    try workz.lint.notes(a, &out.writer, &wf, mask);
+    try kanit.lint.notes(a, &out.writer, &wf, mask);
 
     try testing.expectEqualStrings("note: resource group disk is used by no selected rule\nnote: rule align_all has no sample, though other rules of step align do; it is left out of the per-sample views\n", out.written());
 }
@@ -1288,13 +1289,13 @@ test "[failure] - [lint]: --inputs names each input that is missing and each dan
     var wf = try loadText(&s, head ++ "[[rules]]\nname = \"align_s1\"\ninput = [\"reads/s1.fq\"]\noutput = [\"a1\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"d\"\ninput = [\"dangling\"]\noutput = [\"d.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     const mask = try a.alloc(bool, wf.rules.len);
     @memset(mask, true);
     var out: std.Io.Writer.Allocating = .init(a);
 
-    const missing = try workz.lint.missingInputs(testing.allocator, &out.writer, &wf, &g, mask);
+    const missing = try kanit.lint.missingInputs(testing.allocator, &out.writer, &wf, &g, mask);
 
     try testing.expectEqual(@as(usize, 2), missing);
     try testing.expectEqualStrings("missing input of rule align_s1: reads/s1.fq\nmissing input of rule d: dangling (a symlink to gone, which does not exist)\n2 missing inputs: create them, or fix the paths\n", out.written());

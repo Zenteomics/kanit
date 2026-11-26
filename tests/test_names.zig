@@ -3,9 +3,9 @@
 //! samples, column widths and the lookup commands use.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const workflow = workz.workflow;
-const names = workz.names;
+const kanit = @import("kanit");
+const workflow = kanit.workflow;
+const names = kanit.names;
 const helpers = @import("helpers.zig");
 const Scratch = helpers.Scratch;
 
@@ -118,19 +118,19 @@ test "[unit] - [names]: --rerun-rule and --target take STEP/SAMPLE for the rule 
     defer testing.allocator.free(problem.message);
     var wf = try helpers.loadText(&s, pipeline, &problem);
     defer wf.deinit();
-    var g = try workz.graph.build(testing.allocator, &wf, &problem);
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var err: std.Io.Writer.Allocating = .init(testing.allocator);
     defer err.deinit();
-    const p: workz.cli.Parser = .{ .a = arena.allocator(), .err = &err.writer, .name = "run" };
+    const p: kanit.cli.Parser = .{ .a = arena.allocator(), .err = &err.writer, .name = "run" };
     var reruns = [_][]const u8{ "align/S2", "matrix" };
-    try testing.expectEqual(@as(?workz.cli.Exit, null), try p.knownRules(&wf, &reruns));
+    try testing.expectEqual(@as(?kanit.cli.Exit, null), try p.knownRules(&wf, &reruns));
     try testing.expectEqualStrings("S2__align", reruns[0]);
     try testing.expectEqualStrings("matrix", reruns[1]);
     var unknown: ?[]const u8 = null;
-    const mask = try workz.graph.select(testing.allocator, &wf, &g, &.{"align/S1"}, &unknown);
+    const mask = try kanit.graph.select(testing.allocator, &wf, &g, &.{"align/S1"}, &unknown);
     defer testing.allocator.free(mask);
     try testing.expectEqualSlices(bool, &.{ true, false, true, false, false, false }, mask);
 }

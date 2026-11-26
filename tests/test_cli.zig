@@ -3,9 +3,9 @@
 //! workflow.
 const std = @import("std");
 const testing = std.testing;
-const workz = @import("kanit");
-const cli = workz.cli;
-const workflow = workz.workflow;
+const kanit = @import("kanit");
+const cli = kanit.cli;
+const workflow = kanit.workflow;
 const helpers = @import("helpers.zig");
 
 const Outcome = struct {
