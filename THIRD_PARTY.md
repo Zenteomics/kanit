@@ -1,6 +1,6 @@
 # Third-party notices
 
-workz links the following library into its binary.
+kanit links the following library into its binary.
 
 ## z-toml 0.4.1
 

@@ -15,6 +15,11 @@ kanit's report and live view take the Zenteomics look: the kanit mark, its color
 - `run`'s footer and `status` draw running rules in yellow, as `watch` does, and the summary of `run` and `status` names the outcome in its color rather than on a colored block.
 - A large report opens and reloads faster: on screen, the browser lays out the rows of the attempts table only when the table scrolls into view, and a reload still returns to the same place.
 
+### Fixed
+
+- Bash completion offers launch IDs for `--launch` and `report --compare` in a working directory whose records are in `.kanit/`.
+- The starter files of `kanit init` and `kanit init --template` name `.kanit/` as the directory to add to `.gitignore`.
+
 ## [0.8.0] - 2026-11-15
 
 The run log becomes one aligned table by tool, step and sample, and `run`, `status` and `watch` share its columns and summary. Large workflows run in about a quarter less time and a third less memory, one pipeline template can hold two routes of a step, and kanit removes a run's intermediate files on request and goes on resuming without them. The rename to kanit reaches the records, the variables and the Zig module, without losing a record or rerunning a rule.

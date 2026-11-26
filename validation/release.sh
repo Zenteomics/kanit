@@ -90,7 +90,7 @@ leaks report --format html -o page.html
 leaks report --bottlenecks
 leaks report --suggest
 leaks report --methods
-leaks report --compare "$(ls .workz/launches | head -1)"
+leaks report --compare "$(ls .kanit/launches | head -1)"
 leaks logs report
 leaks verify --content
 leaks clean --keep 1 --dry-run
@@ -111,12 +111,12 @@ cd "$m/corpus" || exit 2
 "$release" init --template > /dev/null
 mkdir data && seq 5 > data/S1.txt && seq 3 > data/S2.txt
 "$release" run --no-isolation -q > /dev/null
-launch=$(ls -d .workz/launches/* 2> /dev/null | tail -1)
+launch=$(ls -d .kanit/launches/* 2> /dev/null | tail -1)
 [ -n "$launch" ] || { echo "the mutation corpus has no launch: $release run failed in $m/corpus" >&2; exit 1; }
 record=$(ls "$launch"/attempts/*/001/record.json | head -1)
-printf 'dispatch\tS1__count\ndone\tS1__count\ndispatch\treport\n' > .workz/journal
+printf 'dispatch\tS1__count\ndone\tS1__count\ndispatch\treport\n' > .kanit/journal
 printf '{"%s": "sha256:%s"}\n' "$PWD/data/S1.txt" "$(sha256sum data/S1.txt | cut -d" " -f1)" > manifest.json
-targets=(workflow.toml pipeline.toml samples.tsv .workz/state.json .workz/journal "$launch/events.jsonl" "$record" "$launch/launch.json" "$launch/summary.json" "$launch/versions.json" manifest.json)
+targets=(workflow.toml pipeline.toml samples.tsv .kanit/state.json .kanit/journal "$launch/events.jsonl" "$record" "$launch/launch.json" "$launch/summary.json" "$launch/versions.json" manifest.json)
 mkdir "$m/clean"
 for t in "${targets[@]}"; do [ -f "$t" ] || { echo "the mutation corpus lacks $t" >&2; exit 1; }; done
 for t in "${targets[@]}"; do cp "$t" "$m/clean/$(echo "$t" | tr / _)"; done
@@ -157,7 +157,7 @@ commands_for() {
   case $1 in
     workflow.toml) echo "validate workflow.toml|plan workflow.toml" ;;
     pipeline.toml|samples.tsv) echo "prepare --check pipeline.toml" ;;
-    .workz/state.json|.workz/journal) echo "plan|verify|clean --keep 1 --dry-run" ;;
+    .kanit/state.json|.kanit/journal) echo "plan|verify|clean --keep 1 --dry-run" ;;
     */events.jsonl) echo "status|report --bottlenecks|report --format html|watch --once" ;;
     */record.json) echo "report|report --suggest|report --format html" ;;
     */launch.json) echo "status|report --format html|report --methods" ;;
@@ -192,8 +192,8 @@ for i in $(seq "$controls"); do
   mutate line.txt
   timeout 60 "$release" run wf.toml --no-isolation --rerun -q > /dev/null 2> run.err &
   engine=$!
-  for _ in $(seq 50); do grep -qs task_started "$(ls -d .workz/launches/* 2> /dev/null | tail -1)/events.jsonl" && break; sleep 0.1; done
-  cat line.txt >> "$(ls -d .workz/launches/* | tail -1)/control"
+  for _ in $(seq 50); do grep -qs task_started "$(ls -d .kanit/launches/* 2> /dev/null | tail -1)/events.jsonl" && break; sleep 0.1; done
+  cat line.txt >> "$(ls -d .kanit/launches/* | tail -1)/control"
   wait $engine
   rc=$?
   case $rc in
@@ -246,12 +246,13 @@ left=0
 for _ in $(seq 50); do
   left=0
   for p in "${engines[@]}" $(cat pids.txt 2> /dev/null); do [ -d "/proc/$p" ] && ! grep -q '^State:.*Z' "/proc/$p/status" 2> /dev/null && left=$((left + 1)); done
-  for cg in $(jq -r 'select(.event == "launch_started") | .cgroup // empty' .workz/launches/*/events.jsonl 2> /dev/null); do [ -d "$cg" ] && left=$((left + 1)); done
+  for cg in $(jq -r 'select(.event == "launch_started") | .cgroup // empty' .kanit/launches/*/events.jsonl 2> /dev/null); do [ -d "$cg" ] && left=$((left + 1)); done
   [ $left = 0 ] && break
   sleep 0.1
 done
+events=$(ls .kanit/launches/*/events.jsonl 2> /dev/null | wc -l)
 result "kills" "$kills" -
-check "after $kills killed launches, the next completes every rule with the right bytes, verify accepts them, and no engine, task or cgroup is left" '[ $lrc = 0 ] && [ $vrc = 0 ] && [ $complete = 1 ] && [ $left = 0 ]'
+check "after $kills killed launches, the next completes every rule with the right bytes, verify accepts them, and no engine, task or cgroup is left" '[ $lrc = 0 ] && [ $vrc = 0 ] && [ $complete = 1 ] && [ $events -gt 0 ] && [ $left = 0 ]'
 
 echo
 echo "$pass passed, $failed failed (seed $seed; results in $out/results.tsv)"
