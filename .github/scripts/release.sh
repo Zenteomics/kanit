@@ -9,7 +9,8 @@
 #                               kanit-VERSION-x86_64-linux.tar.gz to OUT_DIR, then unpack it and run
 #                               the unpacked binary on a two-rule workflow without Zig on PATH
 #
-# Work directories are made under RUNNER_TEMP, or /var/tmp, and left in place.
+# The build and the smoke run use a work directory inside OUT_DIR, so removing OUT_DIR
+# removes everything a run wrote.
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -48,7 +49,8 @@ notes() {
 
 package() {
     local output="$1" work name stage binary info
-    work=$(mktemp -d "${RUNNER_TEMP:-/var/tmp}/kanit-release.XXXXXX")
+    mkdir -p "$output"
+    work=$(mktemp -d "$output/work.XXXXXX")
     name="kanit-$version-x86_64-linux"
     zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-linux --prefix "$work/install"
 
@@ -98,7 +100,6 @@ TOML
         [[ "$(cat second.txt)" == first ]] || die "the smoke workflow did not produce second.txt"
         "$binary" status > /dev/null
     )
-    mkdir -p "$output"
     cp "$work/$name.tar.gz" "$output/"
     printf 'tested %s\n' "$output/$name.tar.gz"
 }
