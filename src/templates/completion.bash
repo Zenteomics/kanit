@@ -41,10 +41,10 @@ _kanit() {
             return ;;
         --layer) COMPREPLY=($(compgen -W "rules files resources all" -- "$cur")); return ;;
         --by) COMPREPLY=($(compgen -W "step" -- "$cur")); return ;;
-        --launch) COMPREPLY=($(compgen -W "$(ls "$wd/.workz/launches" 2> /dev/null)" -- "$cur")); return ;;
+        --launch) COMPREPLY=($(compgen -W "$(ls "$wd/.kanit/launches" 2> /dev/null || ls "$wd/.workz/launches" 2> /dev/null)" -- "$cur")); return ;;
         --compare)
             compopt -o filenames 2> /dev/null
-            mapfile -t COMPREPLY < <(compgen -W "$(ls "$wd/.workz/launches" 2> /dev/null)" -- "$cur"; compgen -d -- "$cur")
+            mapfile -t COMPREPLY < <(compgen -W "$(ls "$wd/.kanit/launches" 2> /dev/null || ls "$wd/.workz/launches" 2> /dev/null)" -- "$cur"; compgen -d -- "$cur")
             return ;;
     esac
     local opts="-h --help -d --workdir"
