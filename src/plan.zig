@@ -1,4 +1,6 @@
 //! `plan`, `explain` and `verify`: the run's reuse decision, without running.
+//! A removed output that a running rule reads is rebuilt first: its producer
+//! runs again before the reader.
 const std = @import("std");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
@@ -32,8 +34,6 @@ pub const Context = struct {
     pass_env: []const []const u8 = &.{},
     extras: []const []const u8 = &.{},
     names: naming.Names,
-    /// Producers that run again to rebuild a removed output a running rule
-    /// reads, with that output.
     rebuild: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
 
     pub fn init(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, st: *state.State, ids: *state.Identities, env_text: []const u8, environ: *const std.process.Environ.Map) !Context {
@@ -66,8 +66,6 @@ pub const Context = struct {
         }
     }
 
-    /// Marks the producers of removed outputs that a running rule reads, so
-    /// they run first and rebuild them; true when it marked one.
     fn needsRebuild(self: *Context, mask: []const bool, ds: []const Decision) !bool {
         var more = false;
         for (self.wf.rules, 0..) |r, i| {

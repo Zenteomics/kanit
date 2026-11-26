@@ -337,7 +337,6 @@ pub fn visible(a: Allocator, t: *const Tracker, f: Filter, sort: Sort, query: []
     return out.items;
 }
 
-/// The bytes of `s` that fit in `cols` columns.
 pub fn fit(s: []const u8, cols: usize) usize {
     var n: usize = 0;
     var i: usize = 0;
@@ -444,7 +443,6 @@ const Line = struct {
         self.text(s[tailStart(s, keep - head)..]);
     }
 
-    /// Writes `mark` `n` times in `fg`.
     fn marks(self: *Line, n: usize, fg: []const u8, mark: []const u8) void {
         if (n == 0) return;
         self.sgr(fg);
@@ -456,9 +454,6 @@ const Line = struct {
         self.sgr(reset);
     }
 
-    /// A bar of `width` marks, the parts in their colors and the rest dim,
-    /// as the run log draws its steps. Without color only the first part
-    /// is drawn full, and the counts beside the bar say the rest.
     fn bar(self: *Line, m: *const log.Marks, width: usize, total: f64, parts: []const Part) void {
         var cells_of: [8]usize = @splat(0);
         var taken: usize = 0;
@@ -482,8 +477,6 @@ const Frame = struct {
     cols: usize,
     rows: usize,
     color: bool,
-    /// Lines end in newlines, without cursor movement or erasing, for a
-    /// snapshot.
     plain: bool = false,
     line: usize = 0,
 
@@ -507,8 +500,6 @@ const Frame = struct {
         self.line += 1;
     }
 
-    /// Puts a line already written in the run log's styles, cut to the
-    /// width with the `more` mark.
     fn putRaw(self: *Frame, s: log.Style, text: []const u8) !void {
         var l = self.begin();
         var b: std.Io.Writer = .fixed(&l.buf);
@@ -546,9 +537,6 @@ fn tickLabel(buf: []u8, s: u64) []const u8 {
     return r catch "";
 }
 
-/// A rule's state as the view shows it: a tag in the run log's style and
-/// its color. `WAIT` covers a rule whose producers have yet to end and one
-/// that waits for room in the budget; its note says which.
 const State = struct { tag: []const u8, tint: []const u8 };
 
 fn state(s: Status) State {
@@ -582,19 +570,11 @@ fn size(buf: []u8, bytes: u64) []const u8 {
     return w.buffered();
 }
 
-/// The rule's step and sample word, or its name when the launch's names
-/// are not known.
 fn wordOf(t: *const Tracker, name: []const u8) []const u8 {
     const i = t.index.get(name) orelse return name;
     return t.rules.items[i].shown;
 }
 
-/// The run log's table for the view's rows: the same columns, as wide as
-/// the launch's rules need, held to their largest request (else the
-/// budget's) and the budget's thread count so that they never move while
-/// the launch runs. A row is the selection mark and the tag, then the log's
-/// name columns and figures; on a terminal the names narrow to fit, and the
-/// figures stay while the note keeps a dozen columns.
 fn styleOf(t: *const Tracker, ui: *const Ui, cols: usize) log.Style {
     var w: naming.Widths = .{ .step = 0, .sample = 0 };
     for (t.rules.items) |r| {
@@ -638,8 +618,6 @@ fn drawHeader(f: *Frame, t: *const Tracker, ui: *const Ui, end_ns: i128) !void {
     const right = run_state.len + elapsed.len + 4;
     var l = f.begin();
     if (!f.plain and f.rows >= 24 and f.cols >= 60) {
-        // The kanit mark over two rows: two finished tasks feed two
-        // running ones, which join into the task that waits for them.
         const uni = std.mem.eql(u8, ui.marks.full, log.unicode.full);
         l.text(" ");
         l.sgr(bold);
@@ -805,7 +783,6 @@ fn gaugeLabel(l: *Line, name: []const u8) void {
     l.sgr(reset);
 }
 
-/// How far each step is, from the rules the launch selected.
 fn progressOf(a: Allocator, t: *const Tracker, now_ns: i128) !?log.Progress {
     const n = t.names orelse return null;
     if (n.steps.len == 0) return null;
@@ -849,8 +826,6 @@ fn progressOf(a: Allocator, t: *const Tracker, now_ns: i128) !?log.Progress {
     };
 }
 
-/// The table of the steps, under the rule table's tool and step columns,
-/// at most `room` rows; returns the rows written.
 fn drawSteps(a: Allocator, f: *Frame, t: *const Tracker, s: log.Style, room: usize, now_ns: i128) !usize {
     const p = (try progressOf(a, t, now_ns)) orelse return 0;
     if (!p.grouped) return 0;
@@ -890,9 +865,6 @@ fn drawTable(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *co
     }
 }
 
-/// One rule's row: the selection mark, its tag, the run log's name columns
-/// and figures, and a note. A selected row is drawn in
-/// reverse video, without the colors of its cells.
 fn ruleRow(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, links: *const Links, s0: log.Style, ri: usize, selected: bool, now_ns: i128, live: bool) !void {
     const r = &t.rules.items[ri];
     const st = state(r.status);
@@ -930,9 +902,6 @@ fn figuresOf(r: *const RuleView, now_ns: i128) log.Figures {
     return f;
 }
 
-/// What a row says after its figures: the attempt of a rule tried more
-/// than once, the last line a running rule wrote, what a waiting rule
-/// waits for, and why a rule failed, was blocked or was stopped.
 fn note(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, links: *const Links, s: log.Style, r: *const RuleView, now_ns: i128, live: bool) !void {
     var buf: [32]u8 = undefined;
     switch (r.status) {
@@ -973,8 +942,6 @@ fn firstUnfinished(t: *const Tracker, links: *const Links, name: []const u8) ?[]
 
 const Cause = struct { word: []const u8, what: []const u8 };
 
-/// The failure at the root of a blocked rule's chain, as the run log
-/// names it.
 fn cause(t: *const Tracker, links: *const Links, name: []const u8, depth: usize) ?Cause {
     if (depth > 64) return null;
     const parents = links.after.get(name) orelse return null;
@@ -1024,9 +991,6 @@ pub fn draw(gpa: Allocator, w: *std.Io.Writer, t: *const Tracker, ui: *Ui, cols:
     try f.finish();
 }
 
-/// Writes the view once as text: the header, the steps and every rule,
-/// for `watch --once` and a watch whose output is not a terminal. `links`
-/// are the launch's, loaded once by the caller (`Late`).
 pub fn snapshot(gpa: Allocator, w: *std.Io.Writer, t: *Tracker, links: *const Links, cols: usize, color: bool, marks: *const log.Marks, now_ns: i128) !void {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -1121,8 +1085,6 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
                 .running, .retrying => ">",
                 else => "=",
             };
-            // A bar is a heavy line in its state's color, as the gauges
-            // above it are; without color its letter says the state.
             l.marks(@min(stop_at, axis_w) - x, fg, if (l.color) ui.marks.full else ch);
         }
         try f.put(&l);
@@ -1585,12 +1547,6 @@ pub fn run(gpa: Allocator, t: *Tracker, late: *Late, interval_ms: u64, color: bo
     return true;
 }
 
-/// The launch's facts, names and the links between its rules, which a view
-/// loads once. A view that started before its launch wrote its records
-/// reads them again on later refreshes: the facts until `launch.json` is
-/// there, then the names and links for at most `max_tries` refreshes,
-/// since a launch recorded by an older engine or with an unreadable
-/// workflow never has them. A failed attempt keeps nothing.
 pub const Late = struct {
     arena: ?std.heap.ArenaAllocator = null,
     names: naming.Names = undefined,
@@ -1633,8 +1589,6 @@ pub fn loadLinks(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Links {
 
 pub const Loaded = struct { names: ?naming.Names = null, links: Links = .{} };
 
-/// The launch's names and the links between its rules, from one read of its
-/// recorded workflow; none when the workflow cannot be read.
 pub fn loadLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Loaded {
     var out: Loaded = .{};
     var links: Links = .{};

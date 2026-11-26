@@ -24,8 +24,6 @@ pub const Flat = struct {
         return null;
     }
 
-    /// The scalar field `key` as `std.json` gives it; an array reads as
-    /// absent here and through `strings`.
     pub fn get(self: *const Flat, key: []const u8) ?Value {
         return switch (self.find(key) orelse return null) {
             .string => |s| .{ .string = s },
@@ -36,14 +34,11 @@ pub const Flat = struct {
         };
     }
 
-    /// Whether `key` holds an array.
     pub fn isArray(self: *const Flat, key: []const u8) bool {
         const v = self.find(key) orelse return false;
         return v == .array;
     }
 
-    /// The strings of the array `key`, skipping its other items, as a walk
-    /// of `std.json`'s array of it would.
     pub fn strings(self: *const Flat, key: []const u8) Strings {
         const v = self.find(key) orelse return .{ .text = "" };
         return switch (v) {
@@ -53,7 +48,6 @@ pub const Flat = struct {
     }
 };
 
-/// The string items of an array `read` accepted.
 pub const Strings = struct {
     text: []const u8,
     at: usize = 0,
@@ -75,8 +69,6 @@ pub const Strings = struct {
     }
 };
 
-/// Reads the line into `f` as a flat object, in place, since a `Flat` is
-/// too large to copy per line; false when `std.json` must read it.
 pub fn read(f: *Flat, line: []const u8) bool {
     f.len = 0;
     var i = space(line, 0);
@@ -118,8 +110,6 @@ fn space(line: []const u8, from: usize) usize {
     return i;
 }
 
-/// A string at `i.*`, without its quotes, when it has no escape and no
-/// control character and is UTF-8; `i.*` moves past it.
 fn string(line: []const u8, i: *usize) ?[]const u8 {
     if (i.* >= line.len or line[i.*] != '"') return null;
     const start = i.* + 1;
@@ -138,8 +128,6 @@ fn string(line: []const u8, i: *usize) ?[]const u8 {
     return null;
 }
 
-/// A number at `i.*` as JSON writes one: `-`, an integer part without a
-/// leading zero, a fraction and an exponent; `i.*` moves past it.
 fn number(line: []const u8, i: *usize) ?[]const u8 {
     const start = i.*;
     var j = start;
@@ -167,8 +155,6 @@ fn number(line: []const u8, i: *usize) ?[]const u8 {
     return line[start..j];
 }
 
-/// An array at `i.*` whose items are strings without escapes, numbers,
-/// booleans or null, with its brackets; `i.*` moves past it.
 fn array(line: []const u8, i: *usize) ?[]const u8 {
     const start = i.*;
     var j = space(line, start + 1);

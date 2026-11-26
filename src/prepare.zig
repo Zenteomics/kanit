@@ -8,6 +8,10 @@
 //! labels on every rule, checked by the same parser as any other; the engine
 //! itself expands nothing. A step whose `enabled` is false writes no rules,
 //! so one template can hold two routes of a step, chosen by a param.
+//! A step's `enabled` takes params, not sample-sheet columns, since a step
+//! writes rules for every sample or none; two routes may share a step name
+//! while one of them is enabled. Steps are written before the shared inputs,
+//! which depend on the steps enabled.
 const std = @import("std");
 const toml = @import("toml");
 const sys = @import("sys.zig");
@@ -32,7 +36,6 @@ pub const Sheet = struct {
 pub const Problem = struct {
     message: []const u8 = "",
     notes: std.ArrayList([]const u8) = .empty,
-    /// The steps whose `enabled` was false, in template order.
     left_out: std.ArrayList([]const u8) = .empty,
 };
 
@@ -369,9 +372,6 @@ fn paths(a: Allocator, problem: *Problem, step: []const u8, key: []const u8, v: 
     return out;
 }
 
-/// A step's `enabled`: a boolean, or a string that is `true` or `false` once
-/// its params are filled. A step without it is enabled. It takes params, not
-/// sample-sheet columns, since a step writes rules for every sample or none.
 fn enabled(a: Allocator, problem: *Problem, step: *const toml.Table, name: []const u8, sheet: ?Sheet, params: *const std.StringArrayHashMapUnmanaged([]const u8)) Error!bool {
     const v = step.get("enabled") orelse return true;
     const text = switch (v) {
@@ -388,7 +388,6 @@ fn enabled(a: Allocator, problem: *Problem, step: *const toml.Table, name: []con
     return fail(a, problem, "step {s}: enabled is '{s}'; it takes true or false", .{ name, filled });
 }
 
-/// Adds the shared inputs a step's `resources` names to `names`.
 fn sharedNames(a: Allocator, resources: ?toml.Value, names: *std.StringHashMapUnmanaged(void)) !void {
     const r = resources orelse return;
     if (r != .table) return;
@@ -537,8 +536,6 @@ pub fn compileWith(gpa: Allocator, a: Allocator, path: []const u8, shown: []cons
     try addParams(a, problem, doc.get("params"), shown, sheet, &params);
     if (run_doc) |d| try addParams(a, problem, d.get("params"), run.?.shown, sheet, &params);
 
-    // The steps come first: the shared inputs written depend on which steps
-    // are enabled.
     const steps_v = doc.get("steps") orelse return fail(a, problem, "{s} declares no [[steps]]", .{shown});
     if (steps_v != .array) return fail(a, problem, "{s}: steps must be an array of tables, [[steps]]", .{shown});
     var names: std.StringHashMapUnmanaged(void) = .empty;
@@ -565,7 +562,6 @@ pub fn compileWith(gpa: Allocator, a: Allocator, path: []const u8, shown: []cons
             try sharedNames(a, step.get("resources"), &only_left_out);
             continue;
         }
-        // Two routes of a step may share its name, one enabled at a time.
         if ((try names.fetchPut(a, name, {})) != null) return fail(a, problem, "{s}: two enabled steps are named {s}", .{ shown, name });
         const scope: Scope = .{ .sheet = sheet, .row = null, .params = &params, .place = try std.fmt.allocPrint(a, "step {s}", .{name}), .step = name };
         if (step.get("for_each")) |fe| {

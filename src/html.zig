@@ -19,7 +19,7 @@ const eql = std.mem.eql;
 const duration = units.duration;
 const size = units.size;
 
-pub const REFRESH_SECONDS: u32 = 15;
+pub const refresh_seconds: u32 = 15;
 
 fn boundName(w: *std.Io.Writer, b: model.Bound) !void {
     var buf: [256]u8 = undefined;
@@ -106,12 +106,8 @@ const dark_theme =
     \\--done:#f4eed7;--run:#f7a41d;--fail:#ee3e76;--fail-ink:#151515;--cancel:#60584e
 ;
 
-/// The kanit icon as a data URI: the page's favicon and the mark beside its
-/// name, so the page still loads nothing from elsewhere.
 const icon_uri = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 160'><rect x='3' y='3' width='154' height='154' rx='27' fill='%23151515' stroke='%23f7a41d' stroke-width='3'/><path d='M40 50H80M40 90H80M40 50L80 90M80 50H100L120 70M80 90H100L120 70' fill='none' stroke='%238a8372' stroke-width='3' stroke-linejoin='round'/><g fill='%23f4eed7'><circle cx='40' cy='50' r='9'/><circle cx='40' cy='90' r='9'/><path d='M46.75 127.3H74.65L66.7 136.8H46.75A4.75 4.75 0 0 1 46.75 127.3Z'/><path d='M93.6 127.3H113.25A4.75 4.75 0 0 1 113.25 136.8H85.65Z'/></g><g fill='%23f7a41d'><circle cx='80' cy='50' r='9'/><circle cx='80' cy='90' r='9'/></g><circle cx='120' cy='70' r='8' fill='%23151515' stroke='%23f4eed7' stroke-width='3'/><g fill='%23f7a41d' transform='translate(72.5 125.1) scale(0.1)'><polygon points='56,22 62,36 37,44'/><polygon points='56,22 111,22 111,44 37,44 56,32'/><polygon points='116,95 97,117 90,104'/><polygon points='116,95 100,104 97,117 42,117 42,95'/><polygon points='150,0 52,117 3,140 101,22'/></g></svg>";
 
-/// Where the mark and the footer lead: the project, its guide, the page's
-/// own reference and the practice behind it.
 const repo_url = "https://github.com/zenteomics/kanit";
 const links = [_][2][]const u8{
     .{ repo_url, "kanit on GitHub" },
@@ -205,7 +201,7 @@ pub fn writeLaunch(a: Allocator, w: *std.Io.Writer, l: *const model.Launch) !voi
     const p: Page = .{ .a = temp, .w = w, .l = l, .groups = try groups(temp, l) };
 
     try w.writeAll("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
-    if (!l.finished) try w.print("<meta http-equiv=\"refresh\" content=\"{d}\">\n", .{REFRESH_SECONDS});
+    if (!l.finished) try w.print("<meta http-equiv=\"refresh\" content=\"{d}\">\n", .{refresh_seconds});
     try w.writeAll("<title>");
     try escape(w, l.name);
     try w.writeAll(" - kanit launch ");
@@ -232,7 +228,7 @@ pub fn writeLaunch(a: Allocator, w: *std.Io.Writer, l: *const model.Launch) !voi
     try w.print(" from <span class=\"mono\">{s}/launches/", .{std.fs.path.basename(std.fs.path.dirname(std.fs.path.dirname(l.dir) orelse "") orelse ".kanit")});
     try escape(w, l.id);
     try w.writeAll("</span>");
-    if (!l.finished) try w.print(" &middot; this page reloads every {d} s while the launch runs", .{REFRESH_SECONDS});
+    if (!l.finished) try w.print(" &middot; this page reloads every {d} s while the launch runs", .{refresh_seconds});
     try w.writeAll(" &middot; no scripts, nothing loaded from elsewhere<br>");
     for (links, 0..) |k, i| try w.print("{s}<a href=\"{s}\">{s}</a>", .{ if (i == 0) "" else " &middot; ", k[0], k[1] });
     try w.writeAll("</footer>\n</main></div></body></html>\n");

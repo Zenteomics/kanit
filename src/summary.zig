@@ -119,8 +119,6 @@ fn label(w: *Writer, s: logging.Style, name: []const u8) !void {
     try w.splatByteAll(' ', word_width + 2 -| names.columns(name));
 }
 
-/// Writes a name in a column of `width`, cut with the `more` mark when it
-/// is longer.
 fn nameCell(w: *Writer, s: logging.Style, text: []const u8, width: usize) !void {
     if (names.columns(text) <= width or width == 0) return pad(w, text, width);
     const head = logging.cut(text, width - 1);
@@ -128,8 +126,6 @@ fn nameCell(w: *Writer, s: logging.Style, text: []const u8, width: usize) !void 
     try w.splatByteAll(' ', width - 1 - names.columns(head));
 }
 
-/// The width of a column of names: the longest, held to `most` on a
-/// terminal, where longer names are cut.
 fn nameWidth(s: logging.Style, longest: usize, most: usize) usize {
     return if (s.cols > 0) @min(longest, most) else longest;
 }
@@ -157,10 +153,6 @@ const Row = struct {
     index: ?usize,
 };
 
-/// What a summary is drawn from: the launch's events, its `summary.json`
-/// and its recorded workflow. Reading them is most of a summary's cost, so
-/// `run`, which draws one for `launch.log` and one for standard output,
-/// reads them once.
 pub const Source = struct {
     gpa: Allocator,
     arena: std.heap.ArenaAllocator,
@@ -171,7 +163,6 @@ pub const Source = struct {
     snap: ?Snapshot,
     live: bool,
 
-    /// Reads the launch in place; `deinit` frees it.
     pub fn load(self: *Source, gpa: Allocator, launch_dir: []const u8) !void {
         self.gpa = gpa;
         self.launch_dir = launch_dir;
@@ -204,7 +195,6 @@ pub fn write(gpa: Allocator, w: *Writer, launch_dir: []const u8, style: logging.
     try render(&src, w, style);
 }
 
-/// Draws the summary of a launch read by `Source.load`.
 pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     const gpa = src.gpa;
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -257,7 +247,6 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     // --- Outcome ---
     try w.splatByteAll(' ', label_column);
     if (style.color) {
-        // The outcome word in its color, as `watch` shows the state.
         const tone = if (std.mem.eql(u8, outcome, "completed")) "\x1b[32;1m" else if (std.mem.eql(u8, outcome, "running")) "\x1b[33;1m" else if (std.mem.eql(u8, outcome, "interrupted") or std.mem.eql(u8, outcome, "stopped")) "\x1b[35;1m" else "\x1b[31;1m";
         try w.print("{s}{s}\x1b[0m", .{ tone, outcome });
     } else try w.writeAll(outcome);
@@ -646,8 +635,6 @@ fn toolsLine(gpa: Allocator, a: Allocator, w: *Writer, style: logging.Style, lau
     try flow.end();
 }
 
-/// Items after a label, three spaces apart, going on under the label when
-/// the next item would pass the width.
 const Flow = struct {
     w: *Writer,
     style: logging.Style,

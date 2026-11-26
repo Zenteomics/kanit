@@ -31,8 +31,6 @@ pub const record_version = 1;
 
 pub const launch_record_max: usize = 256 << 20;
 
-/// The records directory of a working directory: `.kanit/`, or `.workz/`
-/// where an earlier kanit kept its records and no launch has moved them yet.
 pub fn recordsDir(a: Allocator, root: []const u8) ![]const u8 {
     const current = try std.fs.path.join(a, &.{ root, ".kanit" });
     if (sys.exists(a, current)) return current;
@@ -41,11 +39,6 @@ pub fn recordsDir(a: Allocator, root: []const u8) ![]const u8 {
     return current;
 }
 
-/// Moves the records of an earlier kanit from `.workz/` to `.kanit/`, under
-/// their lock, in one rename, and leaves `.workz` as a symlink to `.kanit`,
-/// so earlier kanit binaries and the absolute paths recorded in launches
-/// still find them. Nothing happens once moved, or when there are none;
-/// two record directories are refused rather than merged.
 pub fn migrate(gpa: Allocator, a: Allocator, root: []const u8) !void {
     const earlier = try std.fs.path.join(a, &.{ root, ".workz" });
     const st = (try sys.lstat(gpa, earlier)) orelse return;

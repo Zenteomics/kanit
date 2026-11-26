@@ -44,8 +44,6 @@ pub const Status = enum {
     }
 };
 
-/// An event line's fields, read from the flat line or from its JSON tree
-/// with the same rules (`fields.zig`).
 const Fields = union(enum) {
     flat: *const flat.Flat,
     tree: std.json.Value,
@@ -73,12 +71,10 @@ const Fields = union(enum) {
         return fields.number(self.get(key));
     }
 
-    /// An array version is newer too, as `fields.newer` reads one.
     fn newer(self: Fields, known: i64) bool {
         return self.isArray("v") or fields.newerOf(self.get("v"), known);
     }
 
-    /// Whether `key` holds an array, and its string items in order.
     fn isArray(self: Fields, key: []const u8) bool {
         return switch (self) {
             .flat => |f| f.isArray(key),
@@ -117,7 +113,6 @@ pub const RuleView = struct {
     tool: []const u8 = "",
     step: []const u8 = "",
     sample: []const u8 = "",
-    /// The rule's step in the launch's names, when they are known.
     step_index: ?u32 = null,
     status: Status = .waiting,
     attempt: u32 = 0,
@@ -130,8 +125,6 @@ pub const RuleView = struct {
     reason: []const u8 = "",
     memory_peak: ?u64 = null,
     cpu_s: ?f64 = null,
-    /// The ended attempt's time from its start to its exit, as the run log
-    /// shows it; the event times around it also cover setup and records.
     wall_s: ?f64 = null,
     threads: u32 = 0,
     memory_mib: u64 = 0,
@@ -180,8 +173,6 @@ pub const Tracker = struct {
 
     launch: []const u8 = "",
     workdir_name: []const u8 = "",
-    /// The workflow's name, for the views' titles, and whether the launch
-    /// held its rules to their requests.
     workflow_name: []const u8 = "",
     isolated: bool = true,
     launch_read: bool = false,
@@ -223,10 +214,6 @@ pub const Tracker = struct {
         return t;
     }
 
-    /// Reads the launch's `launch.json`, which a launch writes just after
-    /// its directory; a view that started first reads it again until it
-    /// exists. The file is parsed in a scratch arena and only its fields
-    /// are kept, so a failed read keeps nothing. Returns whether it was read.
     pub fn readLaunch(self: *Tracker) bool {
         var scratch = std.heap.ArenaAllocator.init(self.gpa);
         defer scratch.deinit();
@@ -248,7 +235,6 @@ pub const Tracker = struct {
         return true;
     }
 
-    /// Takes the launch's names, and names the rules already seen by them.
     pub fn applyNames(self: *Tracker, n: *const naming.Names) void {
         self.names = n;
         for (self.rules.items) |*r| if (n.find(r.name)) |k| {

@@ -500,8 +500,6 @@ fn writeWaits(w: *std.Io.Writer, l: *const model.Launch) !void {
     }
 }
 
-/// A table's name column is as wide as its longest name, from its header's
-/// width up to `name_max`; a longer name is shortened in its middle.
 const name_max = 30;
 
 fn widen(width: *usize, name: []const u8) void {

@@ -305,17 +305,14 @@ test "[regression] - [report]: a container step whose page cache filled its limi
         \\{"time":"2026-01-01T00:00:00.000Z","event":"launch_started","max_threads":4,"max_memory_mib":16384}
         \\
     );
-    // At its 6144 MiB limit, 1067 times, with 4928 MiB of anonymous memory.
     _ = try s.file("launch/attempts/fusion/001/record.json",
         \\{"rule":"fusion","attempt":1,"status":"completed","reason":"","wall_s":47.0,"cpu_s":46.0,"request":{"threads":1,"memory_mib":6144,"container":"img"},
         \\"rusage":{"maxrss_kib":51028},"cgroup":{"memory_peak":6442450944,"anon_peak":5167382528,"memory_max_events":1067,"oom_kill":0,"file":688914432}}
     );
-    // Shorter than one sample: no anonymous figure, so the cgroup peak.
     _ = try s.file("launch/attempts/strand/001/record.json",
         \\{"rule":"strand","attempt":1,"status":"completed","reason":"","wall_s":2.0,"cpu_s":1.5,"request":{"threads":1,"memory_mib":2048,"container":"img"},
         \\"rusage":{"maxrss_kib":51028},"cgroup":{"memory_peak":96468992,"anon_peak":null,"oom_kill":0}}
     );
-    // A process killed for memory: the peak shows that the limit was reached.
     _ = try s.file("launch/attempts/split/001/record.json",
         \\{"rule":"split","attempt":1,"status":"completed","reason":"","wall_s":30.0,"cpu_s":29.0,"request":{"threads":1,"memory_mib":2048,"container":"img"},
         \\"rusage":{"maxrss_kib":51028},"cgroup":{"memory_peak":2147483648,"anon_peak":1048576000,"oom_kill":1}}

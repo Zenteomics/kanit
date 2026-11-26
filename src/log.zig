@@ -47,9 +47,6 @@ pub fn utf8Locale(locale: []const u8) bool {
     return std.mem.indexOf(u8, lower, "utf-8") != null or std.mem.indexOf(u8, lower, "utf8") != null;
 }
 
-/// What a row of the run log reports, shown as its tag. The first six are
-/// a rule's events; shared inputs, control commands and the progress
-/// heartbeat are `INFO`, and problems that do not stop the launch `WARN`.
 pub const Word = enum {
     started,
     completed,
@@ -89,7 +86,6 @@ pub const Word = enum {
     }
 };
 
-/// The width of the labels of the header and the summary.
 pub const label_width = 11;
 pub const status_width = 6;
 const time_width = 8;
@@ -113,8 +109,6 @@ pub const Table = struct {
         t.step = @max(4, widths.step);
         t.sample = if (widths.sample > 0) @max(6, widths.sample) else 0;
         t.tool = if (widths.tool > 0) @max(4, widths.tool) else 0;
-        // `units.size` writes 8 columns for 1000 to 1023 MiB and for 10.0
-        // to 99.9 GiB, 7 below; a rule's peak stays within its request.
         for (requests) |mib| if (mib >= 1000) {
             t.memory = 8;
         };
@@ -123,8 +117,6 @@ pub const Table = struct {
         return t;
     }
 
-    /// The widths for a launch without isolation, where nothing holds a
-    /// rule's memory or cores to its request.
     pub fn unbounded(t: Table) Table {
         var u = t;
         u.memory = 8;
@@ -132,8 +124,6 @@ pub const Table = struct {
         return u;
     }
 
-    /// The table narrowed to fit a terminal of `cols` columns: the name
-    /// columns give up their width, the widest first, down to a minimum.
     pub fn fitted(t: Table, cols: usize) Table {
         var f = t;
         while (f.width() + 1 > cols) {
@@ -152,12 +142,10 @@ pub const Table = struct {
         return t.cores + 3 + t.threads;
     }
 
-    /// Where the status tag and an event's sentence start.
     pub fn statusColumn(t: Table) usize {
         return time_width + gap.len + t.done + gap.len;
     }
 
-    /// Where the rule's names start, and its quoted output and hints.
     pub fn nameColumn(t: Table) usize {
         return t.statusColumn() + status_width + gap.len;
     }
@@ -184,7 +172,6 @@ pub const Style = struct {
     marks: *const Marks = &ascii,
     table: Table = .{},
     cols: usize = 0,
-    /// The terminal's height, which bounds the footer; 0 off a terminal.
     rows: usize = 0,
 
     pub fn blockColumn(s: Style) usize {
@@ -209,8 +196,6 @@ pub fn pad(w: *Writer, text: []const u8, width: usize) !void {
     try w.splatByteAll(' ', width -| names.columns(text));
 }
 
-/// Writes `text` in a column of `width`, cut with the `more` mark when it
-/// is longer, so the columns after it stay in place.
 fn fit(w: *Writer, s: Style, text: []const u8, width: usize) !void {
     const n = names.columns(text);
     if (n <= width) return pad(w, text, width);
@@ -220,7 +205,6 @@ fn fit(w: *Writer, s: Style, text: []const u8, width: usize) !void {
     try w.splatByteAll(' ', width - 1 - names.columns(head));
 }
 
-/// The longest start of `text` that takes at most `cols` columns.
 pub fn cut(text: []const u8, cols: usize) []const u8 {
     var n: usize = 0;
     var i: usize = 0;
@@ -247,7 +231,6 @@ pub const Figures = struct {
     threads: ?u32 = null,
 };
 
-/// One row of the run log.
 pub fn line(w: *Writer, s: Style, time: []const u8, done: usize, word: Word, who: Who, f: Figures, note: []const u8) !void {
     var buf: [8192]u8 = undefined;
     var b: Writer = .fixed(&buf);
@@ -262,8 +245,6 @@ pub fn line(w: *Writer, s: Style, time: []const u8, done: usize, word: Word, who
     } else try w.print("{s}\n", .{text});
 }
 
-/// Writes each line of `text`, cut with the `more` mark where it is wider
-/// than the terminal.
 fn fitLines(w: *Writer, s: Style, text: []const u8) !void {
     var it = std.mem.splitScalar(u8, text, '\n');
     var first = true;
@@ -277,7 +258,6 @@ fn fitLines(w: *Writer, s: Style, text: []const u8) !void {
     }
 }
 
-/// The columns `text` takes on a terminal, without its escape sequences.
 pub fn visible(text: []const u8) usize {
     var n: usize = 0;
     var i: usize = 0;
@@ -315,8 +295,6 @@ fn row(w: *Writer, s: Style, time: []const u8, done: usize, word: Word, who: Who
     try w.writeAll(note);
 }
 
-/// The columns that name a rule: its tool, step and sample, each followed
-/// by the gap. `watch` writes its rows with them too.
 pub fn whoCells(w: *Writer, s: Style, who: Who) !void {
     const t = s.table;
     if (t.tool > 0) {
@@ -333,8 +311,6 @@ pub fn whoCells(w: *Writer, s: Style, who: Who) !void {
     }
 }
 
-/// The time, memory and CPU columns, each followed by the gap; memory and
-/// CPU only when the table keeps its figures.
 pub fn figureCells(w: *Writer, s: Style, f: Figures) !void {
     const t = s.table;
     var tb: [32]u8 = undefined;
@@ -364,7 +340,6 @@ pub fn figureCells(w: *Writer, s: Style, f: Figures) !void {
     try w.writeAll(gap);
 }
 
-/// The header of `whoCells`.
 pub fn whoHeader(w: *Writer, s: Style) !void {
     const t = s.table;
     if (t.tool > 0) {
@@ -379,7 +354,6 @@ pub fn whoHeader(w: *Writer, s: Style) !void {
     }
 }
 
-/// The header of `figureCells`.
 pub fn figureHeader(w: *Writer, s: Style) !void {
     const t = s.table;
     try right(w, "TOOK", took_width);
@@ -408,8 +382,6 @@ pub fn columnHeader(w: *Writer, s: Style) !void {
 pub fn quote(w: *Writer, s: Style, text: []const u8) !void {
     const col = s.blockColumn();
     try w.splatByteAll(' ', col);
-    // The mark, a space, the text and a mark where it was cut fit in all
-    // but the terminal's last column.
     const room = if (s.cols > col + 4) s.cols - col - 4 else 0;
     const shown = if (s.cols == 0) text else cut(text, room);
     const whole = shown.len == text.len;
@@ -647,8 +619,6 @@ pub fn counts(w: *Writer, s: Style, p: Progress) !void {
     try units.duration(w, p.elapsed_s);
 }
 
-/// A bar of `cells`: done in green, running in yellow, failed, blocked and
-/// stopped in red, the rest empty.
 fn meter(w: *Writer, s: Style, total_: usize, done: usize, running: usize, bad: usize, cells: usize) !void {
     const total = @max(total_, 1);
     const parts = [_]struct { n: usize, code: []const u8 }{
@@ -677,8 +647,6 @@ pub fn bar(w: *Writer, s: Style, p: Progress) !void {
     try meter(w, s, p.selected, p.done, p.running, p.failed + p.blocked + p.cancelled, bar_width);
 }
 
-/// One step of the step table: its tool and name in the columns of the
-/// rows above, a bar, the rules done of its rules, and how the others are.
 fn stepRow(w: *Writer, s: Style, st: StepProgress, count_w: usize) !void {
     const t = s.table;
     if (t.tool > 0) {
@@ -714,8 +682,6 @@ fn countWidth(p: Progress) usize {
     return 2 * digits(most) + 1;
 }
 
-/// Writes `text` cut to `cols` visible columns, skipping escape sequences,
-/// so that no line on a terminal wraps.
 pub fn clipped(w: *Writer, s: Style, text: []const u8, cols: usize) !void {
     var n: usize = 0;
     var i: usize = 0;
@@ -737,9 +703,6 @@ pub fn clipped(w: *Writer, s: Style, text: []const u8, cols: usize) !void {
     }
 }
 
-/// The step table, at most `room` rows: every step when they fit, else the
-/// steps still running or with failures and one row counting the rest.
-/// Each row ends with a newline and is cut to `width` when it is set.
 pub fn stepTable(w: *Writer, s: Style, p: Progress, indent: usize, room: usize, width: ?usize) !usize {
     const count_w = countWidth(p);
     const all = p.steps.len <= room;
@@ -789,16 +752,11 @@ fn runningItems(w: *Writer, s: Style, list: []const Running, total: usize, room:
     if (shown < total) try w.print("   +{d}", .{total - shown});
 }
 
-/// The footer below the rows on a terminal: a blank line, the step table,
-/// then a line of the counts, the elapsed time and the running rules. Without steps
-/// the line opens with a bar of all the rules.
 pub fn footer(w: *Writer, s: Style, p: Progress) !usize {
     const width = if (s.cols > 1) s.cols - 1 else 79;
     const steps = p.grouped and p.steps.len > 0;
     const row_w = s.table.tool + gap.len + s.table.step + gap.len + step_bar_width + gap.len + countWidth(p) + 24;
     const indent = if (steps and s.table.nameColumn() + row_w <= width) s.table.nameColumn() else 0;
-    // A blank line and the step table take at most half the terminal, and
-    // none of a terminal under six rows, which keeps only the counts.
     var lines: usize = 0;
     if (steps and (s.rows == 0 or s.rows >= 6)) {
         try w.writeAll("\n");
@@ -820,8 +778,6 @@ pub fn footer(w: *Writer, s: Style, p: Progress) !usize {
     return lines + 1;
 }
 
-/// The heartbeat off a terminal: an `INFO` row with the counts, then the
-/// step table and the running rules under the rule's names.
 pub fn heartbeat(w: *Writer, s: Style, time: []const u8, done: usize, p: Progress) !void {
     const indent = s.table.nameColumn();
     var cb: [256]u8 = undefined;
@@ -901,8 +857,6 @@ pub const Sink = struct {
     level: Level,
     terminal: bool,
     owned: bool = false,
-    /// Whether the column header was written; a quiet sink writes it
-    /// before its first row.
     headed: bool = false,
     pending: std.ArrayList(u8) = .empty,
     last_flush_ns: i128 = 0,
@@ -927,8 +881,6 @@ pub const Log = struct {
     showing: [2]bool = .{ false, false },
     day: ?clock.Civil = null,
     footer_lines: usize = 0,
-    /// The columns each footer line took, to count the rows it takes after
-    /// the terminal was resized.
     footer_widths: std.ArrayList(usize) = .empty,
     footer_ns: i128 = 0,
     footer_dirty: bool = true,

@@ -25,8 +25,6 @@ pub fn float(v: Value, key: []const u8) ?f64 {
     return number(get(v, key));
 }
 
-/// The rules of `str`, `int` and `newer` for a field already found, so a
-/// record read without a JSON tree reads its fields the same way.
 pub fn strOf(x: ?Value) ?[]const u8 {
     const y = x orelse return null;
     return if (y == .string) y.string else null;

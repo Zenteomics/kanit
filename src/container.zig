@@ -4,6 +4,11 @@
 //! run's shared containers cgroup; with the cgroupfs manager and the attempt
 //! cgroup as parent, the container alone lives in the attempt's cgroup, so
 //! its limits, OOM group and counters cover the tool. Images are never pulled.
+//! The attempt's `scratch/` is the last volume and read-write, so a read-only
+//! mount of the records cannot cover it. A digest list Podman prints as `null`,
+//! or one that does not parse, reads as empty: the image ID alone still names
+//! the image. `clean` also removes the containers earlier versions labelled
+//! `workz.`.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -28,14 +33,8 @@ pub const Unresolved = struct {
     }
 };
 
-/// One line of `podman image inspect --format '{{.Id}} {{json .RepoDigests}}'`:
-/// the image ID, and the image's digests in the registries it came from, as
-/// `REPOSITORY@sha256:...`. A locally built image lists its own `localhost/`
-/// name, which no registry serves; the reader of a record tells them apart.
 pub const Inspected = struct { id: []const u8, digests: []const []const u8 };
 
-/// Null for a line without an ID. A digest list Podman prints as `null`, or
-/// that does not parse, reads as empty: the ID alone still names the image.
 pub fn parseInspect(a: Allocator, line: []const u8) ?Inspected {
     const text = std.mem.trim(u8, line, " \n");
     const space = std.mem.indexOfScalar(u8, text, ' ') orelse text.len;
@@ -46,8 +45,6 @@ pub fn parseInspect(a: Allocator, line: []const u8) ?Inspected {
     return .{ .id = id, .digests = digests };
 }
 
-/// The image ID of each reference, from one `podman image inspect` each;
-/// `digests`, when given, also receives each reference's registry digests.
 pub fn resolveImages(gpa: Allocator, a: Allocator, podman: []const u8, refs: []const []const u8, envp: *const process.Vec, devnull: sys.Fd, unresolved: *?Unresolved, digests: ?*std.StringHashMapUnmanaged([]const []const u8)) !std.StringHashMapUnmanaged([]const u8) {
     var ids: std.StringHashMapUnmanaged([]const u8) = .empty;
     for (refs) |ref| {
@@ -94,7 +91,6 @@ pub fn removeLeftovers(gpa: Allocator, a: Allocator, podman: []const u8, root: [
 }
 
 pub fn listLeftovers(gpa: Allocator, a: Allocator, podman: []const u8, root: []const u8, envp: *const process.Vec, devnull: sys.Fd) ![]const []const u8 {
-    // Containers of earlier kanit carry the `workz.` labels.
     var ids: std.ArrayList([]const u8) = .empty;
     for ([_][]const u8{ "kanit", "workz" }) |prefix| {
         var status: u32 = 0;
@@ -119,9 +115,6 @@ pub fn removeAsync(a: Allocator, podman: []const u8, name: []const u8, envp: *co
 
 pub const Mount = struct { dir: []const u8, write: bool };
 
-/// The volumes of a rule's container. `scratch`, the attempt's working
-/// space in its records, comes last and read-write, so a read-only mount of
-/// the records cannot cover it.
 pub fn mounts(a: Allocator, root: []const u8, r: *const workflow.Rule, extra_ro: []const []const u8, scratch: ?[]const u8) ![]Mount {
     var ro: std.ArrayList([]const u8) = .empty;
     try ro.append(a, root);

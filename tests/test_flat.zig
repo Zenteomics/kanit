@@ -51,7 +51,6 @@ fn same(x: ?Value, y: ?Value) bool {
     };
 }
 
-/// Fails when `read` accepts a line that `std.json` reads differently.
 fn agree(line: []const u8) !bool {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

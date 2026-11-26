@@ -8,6 +8,10 @@
 //! `--intermediates` it removes the outputs the workflow marks
 //! `intermediate` once their rule and every rule reading them completed,
 //! and records each in the state, so later plans keep those rules done.
+//! The state records each removal before the file goes: a mark on a file that
+//! is still there reads as the file, while a file gone without its mark would
+//! make the next launch run its rule again. `--intermediates` also removes the
+//! `scratch/` of every completed attempt; a failed or stopped attempt keeps it.
 const std = @import("std");
 const units = @import("units.zig");
 const linux = std.os.linux;
@@ -23,7 +27,6 @@ pub const Options = struct {
     keep: ?usize = null,
     previous: bool = false,
     intermediates: bool = false,
-    /// With `intermediates`: steps every recorded output of which goes.
     steps: []const []const u8 = &.{},
     dry_run: bool = false,
 };
@@ -60,7 +63,6 @@ pub fn removeAt(gpa: Allocator, parent: sys.Fd, name: [:0]const u8, dry: bool, d
     return total;
 }
 
-/// `wf` is the workflow whose marks `--intermediates` follows.
 pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*const workflow.Workflow, environ: *const std.process.Environ.Map, w: *std.Io.Writer) !Result {
     var result: Result = .{};
     try records.migrate(gpa, a, root);
@@ -130,13 +132,6 @@ pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*
     return result;
 }
 
-/// Removes the intermediates: the outputs the workflow marks `intermediate`,
-/// and every recorded output of the steps `--step` names, whose rule's
-/// recorded attempt wrote them as they are now. Without a workflow file the
-/// records name everything: a rule's step comes from the workflow its launch
-/// recorded, and what rules read from their recorded input identities. Each
-/// removal is recorded in the state with its identity; a file kept is named
-/// with the reason.
 fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []const u8, wf: ?*const workflow.Workflow, steps: []const []const u8, dry: bool, result: *Result, w: *std.Io.Writer) !void {
     var st = try state.load(gpa, rec);
     defer st.deinit();
@@ -146,7 +141,6 @@ fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []co
     defer recorded.deinit();
     const eql = std.mem.eql;
 
-    // What may go, with the rule that wrote it.
     var marked: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
     if (wf) |f| for (f.rules) |r| for (r.intermediate_abs) |p| try marked.put(a, p, r.name);
     if (steps.len > 0) for (st.data.rules.map.keys(), st.data.rules.map.values()) |name, e| {
@@ -157,7 +151,6 @@ fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []co
         };
     };
 
-    // What rules read, and which shared inputs map.
     var reads: std.StringHashMapUnmanaged(void) = .empty;
     var pending: std.StringHashMapUnmanaged([]const u8) = .empty;
     var shared: std.ArrayList([]const u8) = .empty;
@@ -209,9 +202,6 @@ fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []co
         }
         try chosen.append(a, .{ .path = p, .shown = shown, .id = id, .size = sx.size });
     }
-    // The state records each removal before the file goes: a mark on a file
-    // that stays reads as the file itself, a file gone without its mark
-    // would make the next launch run its rule again.
     if (!dry and chosen.items.len > 0) {
         const sa = st.allocator();
         for (chosen.items) |c| try st.data.removed.map.put(sa, try sa.dupe(u8, c.path), try sa.dupe(u8, c.id));
@@ -231,9 +221,6 @@ fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []co
     }
 }
 
-/// The workflows launches recorded, read once each: they name the step of a
-/// rule the state recorded, when no workflow file is given or it lacks the
-/// rule.
 const Recorded = struct {
     gpa: Allocator,
     root: []const u8,
@@ -246,7 +233,6 @@ const Recorded = struct {
 
     fn stepOf(self: *Recorded, a: Allocator, wf: ?*const workflow.Workflow, name: []const u8, attempt: []const u8) !?[]const u8 {
         if (wf) |f| if (f.ruleIndex(name)) |i| return f.rules[i].labels.step;
-        // An attempt directory is LAUNCH/attempts/RULE/NNN.
         const launch = std.fs.path.dirname(std.fs.path.dirname(std.fs.path.dirname(attempt) orelse return null) orelse return null) orelse return null;
         const got = try self.flows.getOrPut(self.gpa, launch);
         if (!got.found_existing) {
@@ -277,8 +263,6 @@ fn namesIn(a: Allocator, fd: sys.Fd) ![]const [:0]const u8 {
     return names.items;
 }
 
-/// Removes the `scratch/` directory of every completed attempt, in every
-/// launch; a failed or stopped attempt keeps its scratch for diagnosis.
 fn removeScratch(gpa: Allocator, a: Allocator, rec: []const u8, dry: bool, result: *Result, w: *std.Io.Writer) !void {
     const launches_fd = openDir(gpa, try std.fs.path.join(a, &.{ rec, "launches" })) catch return;
     defer sys.close(launches_fd);
@@ -304,7 +288,6 @@ fn removeScratch(gpa: Allocator, a: Allocator, rec: []const u8, dry: bool, resul
                         continue;
                     },
                 };
-                // An empty scratch is the engine's own; it goes unnamed.
                 if (bytes == 0) continue;
                 result.scratch += 1;
                 result.scratch_bytes += bytes;

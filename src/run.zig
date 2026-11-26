@@ -7,6 +7,14 @@
 //! (the critical-path rank), then by the time they became ready, then by
 //! file order; every rule whose CPU, memory, group, shared-input and job
 //! requests fit starts.
+//!
+//! Rules get each variable under its `KANIT_` name and, until those names are
+//! removed, its earlier `WORKZ_` name; `KANIT_SCRATCH` has only its own.
+//! Version commands run before the first rule, at most four at a time, and a
+//! container's answer recorded for the same image ID is reused, since an
+//! image's tools cannot change while its ID stays the same. The first
+//! interrupt stops the running rules, one within the next second is ignored,
+//! and a later one kills them.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -68,7 +76,6 @@ const Status = schedule.Status;
 const after_failure = "cancelled: the launch stopped after a failure";
 const after_interrupt = "cancelled: the launch was interrupted";
 
-/// How the selected rules of one step or one sample stand.
 const Group = struct {
     selected: u32 = 0,
     completed: u32 = 0,
@@ -339,7 +346,6 @@ const Engine = struct {
     containers_cg: ?cgroup.Group = null,
     images: std.StringHashMapUnmanaged([]const u8) = .empty,
     image_digests: std.StringHashMapUnmanaged([]const []const u8) = .empty,
-    /// Rules that run again to rebuild a removed output a running rule reads.
     rebuild: []const bool = &.{},
     extras: []const []const u8 = &.{},
     sigfd: sys.Fd,
@@ -1108,9 +1114,6 @@ const Engine = struct {
         return process.Vec.init(a, list.items);
     }
 
-    /// A rule's variables, each under its `KANIT_` name and, until those
-    /// names are removed, its earlier `WORKZ_` name; `KANIT_SCRATCH` has only
-    /// its own.
     fn ruleVars(a: Allocator, r: *const workflow.Rule, dir: []const u8) ![9][]const u8 {
         const named = try std.fmt.allocPrint(a, "RULE={s}", .{r.name});
         const attempt = try std.fmt.allocPrint(a, "ATTEMPT_DIR={s}", .{dir});
@@ -2015,7 +2018,7 @@ const Engine = struct {
             return;
         };
         const now = sys.monoNs();
-        self.next_page_ns = now + @max(@as(i128, html.REFRESH_SECONDS) * std.time.ns_per_s, (now - t0) * 20);
+        self.next_page_ns = now + @max(@as(i128, html.refresh_seconds) * std.time.ns_per_s, (now - t0) * 20);
     }
 
     fn saveState(self: *Engine, force: bool) !void {
@@ -2068,11 +2071,6 @@ const Engine = struct {
         return true;
     }
 
-    /// Runs the version commands of the selected rules before the first
-    /// rule, at most four at a time, for the launch header. Commands still
-    /// running at the deadline or at a signal go on beside the rules and are
-    /// reaped with them; the summary reads their answers from
-    /// `versions.json`. An interrupt is raised again for the main loop.
     fn measureVersions(self: *Engine) !void {
         for (self.mask, 0..) |on, i| if (on) {
             _ = try self.addVersion(i);
@@ -2133,10 +2131,6 @@ const Engine = struct {
         }
     }
 
-    /// Takes, for each container version command, the answer an earlier
-    /// launch recorded for the same image ID and command: an image's tools
-    /// cannot change while its ID stays the same, so a launch of reused
-    /// rules starts no container to ask again. Host commands always run.
     fn recordedAnswers(self: *Engine) void {
         var open: usize = 0;
         for (self.versions.items) |v| open += @intFromBool(v.image != null);
@@ -2359,8 +2353,6 @@ const Engine = struct {
         }
     }
 
-    /// Acts on the interrupts in `seen`: the first stops the running rules,
-    /// one within the next second is ignored, and a later one kills them.
     fn signals(self: *Engine, seen: u64) void {
         if (!(process.has(seen, .INT) or process.has(seen, .TERM) or process.has(seen, .HUP))) return;
         const now = sys.monoNs();
@@ -2548,15 +2540,10 @@ fn protectScope(gpa: Allocator, a: Allocator, tree: cgroup.Tree, mib: u64, path_
     return true;
 }
 
-/// An attempt's working space, `$KANIT_SCRATCH`: an empty directory in its
-/// attempt directory, which `clean --intermediates` removes once the attempt
-/// completed.
 pub fn scratchOf(a: Allocator, attempt_dir: []const u8) ![]const u8 {
     return std.fs.path.join(a, &.{ attempt_dir, "scratch" });
 }
 
-/// The memory an attempt used, measured as the reports measure it
-/// (`model.Attempt.usedMib`).
 fn usedMib(r: *const workflow.Rule, t: *const Task, counters: ?cgroup.Counters, reaped: process.Reaped) ?f64 {
     const mib = 1048576.0;
     if (counters) |c| if (c.memory_peak) |p| {

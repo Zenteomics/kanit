@@ -1,5 +1,7 @@
 //! Workflow file format 1: parsing with z-toml, strict key checks, and the
 //! path, alias and resource rules every workflow must satisfy before a run.
+//! The outputs a rule marks `intermediate` may be removed by `clean`; the mark
+//! is not part of the rule key.
 const std = @import("std");
 const toml = @import("toml");
 const sys = @import("sys.zig");
@@ -27,7 +29,6 @@ pub const Rule = struct {
     benchmark_abs: ?[]const u8,
     diagnostics: []const []const u8 = &.{},
     diagnostics_abs: []const []const u8 = &.{},
-    /// The outputs `clean --intermediates` may remove; not part of the key.
     intermediate_abs: []const []const u8 = &.{},
     version: ?[]const u8 = null,
     retries: ?u32,
@@ -301,8 +302,6 @@ const Parser = struct {
         };
     }
 
-    /// `intermediate`: true for every output, false for none, or a list of
-    /// the rule's own outputs.
     fn intermediate(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, name: []const u8, root: []const u8, output: []const []const u8) ![]const []const u8 {
         const v = table.get("intermediate") orelse return &.{};
         const outs = try absAll(self.arena, root, output);

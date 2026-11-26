@@ -5,6 +5,13 @@
 //! search path, the resource request, the written paths, the identities of the
 //! inputs, the keys of the producing rules and the engine identity. File
 //! contents are read only for the input manifest and explicit verification.
+//!
+//! Outputs that `clean --intermediates` removed are listed in `removed` with
+//! the identity they had: an absent file listed there reads as that identity,
+//! so its producer stays done and its readers keep their keys, while a file
+//! that exists reads as itself. Neither records directory is ever part of an
+//! input, and attempt paths recorded under `.workz/` are read and saved under
+//! `.kanit/`.
 const std = @import("std");
 const sys = @import("sys.zig");
 const records = @import("records.zig");
@@ -61,8 +68,6 @@ pub const Data = struct {
     files: std.json.ArrayHashMap([]const u8) = .{},
     manifest: std.json.ArrayHashMap(ManifestEntry) = .{},
     envs: std.json.ArrayHashMap([]const u8) = .{},
-    /// Outputs `clean --intermediates` removed, with the identity recorded
-    /// when they were removed; an entry goes when its rule runs again.
     removed: std.json.ArrayHashMap([]const u8) = .{},
 };
 
@@ -178,9 +183,6 @@ pub fn load(gpa: Allocator, rec: []const u8) !State {
     return s;
 }
 
-/// Attempt paths recorded under `.workz/` name the same launches once the
-/// records moved to `.kanit/`; they are read, and saved, under the new name,
-/// so commands that match them against the records directory find them.
 fn renameAttempts(s: *State, rec: []const u8) !void {
     if (!std.mem.eql(u8, std.fs.path.basename(rec), ".kanit")) return;
     const a = s.arena.allocator();
@@ -310,9 +312,6 @@ pub const Identities = struct {
     problem: []const u8 = "",
     env_text: []const u8 = "",
     env_key: []const u8 = "",
-    /// The state's removed outputs: an absent file listed here reads as its
-    /// recorded identity, so its producer stays done and its readers' keys
-    /// stay the same. A file that exists reads as itself.
     removed: ?*const std.json.ArrayHashMap([]const u8) = null,
 
     pub fn init(gpa: Allocator) Identities {
@@ -388,7 +387,6 @@ fn walk(gpa: Allocator, dir: []const u8, base_len: usize, lines: *std.ArrayList(
     while (try entries.next()) |e| {
         const child = try std.fs.path.join(gpa, &.{ dir, e.name });
         defer gpa.free(child);
-        // The records, under either name, are never part of an input.
         if (std.mem.eql(u8, e.name, ".kanit") or std.mem.eql(u8, e.name, ".workz")) continue;
         const is_dir = e.kind == 4 or (e.kind == 0 and ((try sys.lstat(gpa, child)) orelse continue).isDir());
         if (is_dir) {

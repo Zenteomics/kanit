@@ -258,7 +258,6 @@ pub fn rename(gpa: Allocator, from: []const u8, to: []const u8) !void {
     _ = try check(linux.renameat(linux.AT.FDCWD, a, linux.AT.FDCWD, b));
 }
 
-/// Makes `path` a symlink to `target`.
 pub fn symlink(gpa: Allocator, target: []const u8, path: []const u8) !void {
     const t = try z(gpa, target);
     defer gpa.free(t);
