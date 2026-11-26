@@ -8,8 +8,8 @@
 #   kanit graph --by step             the steps and what feeds them
 #   kanit run
 #
-# kanit keeps every attempt's output and records in .workz/ beside the
-# workflow; add .workz/ to the project's .gitignore.
+# kanit keeps every attempt's output and records in .kanit/ beside the
+# workflow; add .kanit/ to the project's .gitignore.
 #
 # {name} takes a column of the sample sheet, a [params] value or {step}; in
 # `shell`, {input} and {output} are the rule's own, and {threads} becomes

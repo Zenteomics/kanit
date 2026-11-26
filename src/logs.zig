@@ -1,6 +1,6 @@
 //! `kanit logs RULE`: the standard output and error of a rule's attempt,
 //! and the diagnostics a failed attempt kept, found without browsing
-//! `.workz/launches`. By default the newest attempt
+//! `.kanit/launches`. By default the newest attempt
 //! in the newest launch that ran the rule, else the attempt recorded in
 //! `state.json`; without a rule, the failed attempts of the newest launch.
 //! Each stream opens with a line naming the rule, the attempt, how it ended

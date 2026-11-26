@@ -18,6 +18,7 @@ kanit's report and live view take the Zenteomics look: the kanit mark, its color
 ### Fixed
 
 - Bash completion offers launch IDs for `--launch` and `report --compare` in a working directory whose records are in `.kanit/`.
+- The starter files of `kanit init` and `kanit init --template` name `.kanit/` as the directory to add to `.gitignore`.
 
 ## [0.8.0] - 2026-11-15
 

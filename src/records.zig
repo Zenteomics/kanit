@@ -1,21 +1,26 @@
-//! Launch and attempt records under `<workdir>/.workz/`.
+//! Launch and attempt records under `<workdir>/.kanit/`. The first `run` or
+//! `clean` of a working directory whose records an earlier kanit kept in
+//! `.workz/` moves them here and leaves `.workz` as a link (`migrate`).
 //!
 //! Layout:
-//!   .workz/lock                      held with flock for the whole run
-//!   .workz/state.json                resume state (state.zig)
-//!   .workz/journal                   dispatch and done markers between state saves
-//!   .workz/launches/<id>/workflow    snapshot of the workflow file
-//!   .workz/launches/<id>/launch.json options, engine identity, shared sizes
-//!   .workz/launches/<id>/events.jsonl typed events, append-only
-//!   .workz/launches/<id>/summary.json final counts and status
-//!   .workz/launches/<id>/report.html  the launch's page (html.zig), redrawn while it runs
-//!   .workz/launches/<id>/versions.json the output of each tool's version command,
+//!   .kanit/lock                      held with flock for the whole run
+//!   .kanit/state.json                resume state (state.zig)
+//!   .kanit/state.log                 each completed rule, until state.json is rewritten
+//!   .kanit/journal                   dispatch and done markers between state saves
+//!   .kanit/latest                    link to the newest launch
+//!   .kanit/launches/<id>/workflow    snapshot of the workflow file
+//!   .kanit/launches/<id>/launch.json options, engine identity, shared sizes
+//!   .kanit/launches/<id>/events.jsonl typed events, append-only
+//!   .kanit/launches/<id>/summary.json final counts and status
+//!   .kanit/launches/<id>/report.html  the launch's page (html.zig), redrawn while it runs
+//!   .kanit/launches/<id>/versions.json the output of each tool's version command,
 //!       with versions/ holding each one's whole output
-//!   .workz/launches/<id>/control      commands for the running launch
-//!   .workz/launches/<id>/shared/      service scripts, logs and stop pipes
-//!   .workz/launches/<id>/attempts/<rule>/<NNN>/ command.sh, request.json,
+//!   .kanit/launches/<id>/control      commands for the running launch
+//!   .kanit/launches/<id>/shared/      service scripts, logs and stop pipes
+//!   .kanit/launches/<id>/attempts/<rule>/<NNN>/ command.sh, request.json,
 //!       stdout.log, stderr.log, record.json (written last), previous/,
-//!       diagnostics/ (the tails a failed attempt kept)
+//!       failed/ (what a failed attempt left at its outputs), diagnostics/
+//!       (the tails a failed attempt kept), scratch/ ($KANIT_SCRATCH)
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");

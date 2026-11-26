@@ -10,8 +10,8 @@
 #   kanit run workflow.toml
 #   kanit watch
 #
-# kanit keeps every attempt's output and records in .workz/ beside this
-# file; add .workz/ to the project's .gitignore.
+# kanit keeps every attempt's output and records in .kanit/ beside this
+# file; add .kanit/ to the project's .gitignore.
 
 [workflow]
 name = "example"

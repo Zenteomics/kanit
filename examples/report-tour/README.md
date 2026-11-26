@@ -4,19 +4,19 @@ Two tiny text inputs and three rules demonstrate run files, quoted paths, rule l
 
 ## Run
 
-Use a built kanit binary, Bash, GNU coreutils, and the systemd user manager and cgroup v2 required by an isolated run. The script uses `zig-out/bin/kanit` by default; `WORKZ` can name another binary. It does not build or install anything.
+Use a built kanit binary, Bash, GNU coreutils, and the systemd user manager and cgroup v2 required by an isolated run. The script uses `zig-out/bin/kanit` by default; `KANIT` can name another binary. It does not build or install anything.
 
 From the repository root, choose a new output directory under an existing parent:
 
 ```sh
-tour=$(mktemp -d /var/tmp/workz-tour.XXXXXX)
+tour=$(mktemp -d /var/tmp/kanit-tour.XXXXXX)
 timeout 30s bash examples/report-tour/run.sh "$tour/run"
 ```
 
 The default tour has no deliberate waits. For a live view and two resource samples, add `--live`:
 
 ```sh
-live_tour=$(mktemp -d /var/tmp/workz-tour.XXXXXX)
+live_tour=$(mktemp -d /var/tmp/kanit-tour.XXXXXX)
 timeout 30s bash examples/report-tour/run.sh "$live_tour/run" --live
 ```
 
@@ -47,6 +47,6 @@ Running rules have a steady outline, and print renders every section. CPU and me
 - `pipeline.toml`, `samples.tsv`, `run.toml` and `workflow.toml`: the authoring inputs and explicit graph.
 - `report.txt`: the successful output, including after the forced failure.
 - `reports/`: HTML pages, launch summaries, sizing suggestions, the failure log and history.
-- `.workz/`: full launch and attempt records, including the failed attempt's partial output.
+- `.kanit/`: full launch and attempt records, including the failed attempt's partial output.
 
-You can inspect an output directory with `kanit status -d DIR --history`, `kanit logs -d DIR report` and `kanit report -d DIR --format html`. The existing `.workz/` records and generated HTML retain the version and behavior of the binary that wrote them; use a fresh binary and new directory when checking a changed report.
+You can inspect an output directory with `kanit status -d DIR --history`, `kanit logs -d DIR report` and `kanit report -d DIR --format html`. The existing `.kanit/` records and generated HTML retain the version and behavior of the binary that wrote them; use a fresh binary and new directory when checking a changed report.
