@@ -409,7 +409,7 @@ fn writeRule(a: Allocator, w: *std.Io.Writer, problem: *Problem, step: *const to
         var s = scope;
         s.input = try paths(a, problem, name, "input", values.get("input"));
         s.output = try paths(a, problem, name, "output", values.get("output"));
-        s.threads = "${WORKZ_THREADS}";
+        s.threads = "${KANIT_THREADS}";
         try values.put(a, "shell", try ruleValue(a, problem, s, "shell", sh));
     }
     const sample: ?[]const u8 = if (scope.row) |row| row[scope.sheet.?.column("sample").?] else null;

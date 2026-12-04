@@ -627,7 +627,7 @@ test "[unit] - [prepare]: a template becomes one rule per sample, with labels, g
     const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
     for ([_][]const u8{
         "name = \"S1__count\"\nstep = \"count\"\nsample = \"S1\"\ninput = [\"reads/a.fq\", \"ref/idx\"]",
-        "shell = \"awk '{print $1}' reads/b.fq > counts/S2.txt -t ${WORKZ_THREADS}\"",
+        "shell = \"awk '{print $1}' reads/b.fq > counts/S2.txt -t ${KANIT_THREADS}\"",
         "input = [\"counts/S1.txt\", \"counts/S2.txt\"]",
         "shell = \"cat counts/S1.txt counts/S2.txt > all.txt\"",
     }) |want| if (std.mem.indexOf(u8, text, want) == null) {
@@ -783,8 +783,8 @@ test "[regression] - [prepare]: dotted names stay one table, and {threads} follo
     try testing.expect(std.mem.indexOf(u8, text, "[resource_groups.\"disk.io\"]\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "[resource_groups.disk-2]\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "[shared.\"ref.index\"]\n") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "shell = \"echo ${WORKZ_THREADS} > d.txt\"") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "shell = \"echo ${WORKZ_THREADS} > r.txt\"") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "shell = \"echo ${KANIT_THREADS} > d.txt\"") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "shell = \"echo ${KANIT_THREADS} > r.txt\"") != null);
     var wproblem: workflow.Problem = .{};
     defer testing.allocator.free(wproblem.message);
     var wf = try loadText(&s, text, &wproblem);
@@ -817,7 +817,7 @@ test "[regression] - [prepare]: a shell variable written ${name} stays as writte
 
     const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
 
-    const want = "shell = \"echo ${threads} ${sample} ${ref} $${x} ${WORKZ_THREADS} idx > S1.txt\"";
+    const want = "shell = \"echo ${threads} ${sample} ${ref} $${x} ${KANIT_THREADS} idx > S1.txt\"";
     if (std.mem.indexOf(u8, text, want) == null) {
         std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ want, text });
         return error.TestUnexpectedResult;
@@ -849,8 +849,8 @@ test "[unit] - [prepare]: {name:q} quotes a value for the shell, path by path fo
     const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
 
     for ([_][]const u8{
-        "shell = \"tool 'my reads.fq' ref.fa --note 'it'\\\\''s' -t ${WORKZ_THREADS} > S1.txt\"",
-        "shell = \"tool reads/b.fq ref.fa --note '$(id)' -t ${WORKZ_THREADS} > S2.txt\"",
+        "shell = \"tool 'my reads.fq' ref.fa --note 'it'\\\\''s' -t ${KANIT_THREADS} > S1.txt\"",
+        "shell = \"tool reads/b.fq ref.fa --note '$(id)' -t ${KANIT_THREADS} > S2.txt\"",
     }) |want| if (std.mem.indexOf(u8, text, want) == null) {
         std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ want, text });
         return error.TestUnexpectedResult;

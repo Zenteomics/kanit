@@ -8,8 +8,14 @@ All notable changes to kanit are documented in this file. Versions up to 0.6.0 w
 
 kanit's report and live view take the Zenteomics look: the kanit mark, its colors and its type.
 
+Two changes need action:
+
+- **Expect rules that use `{threads}` to run once after you prepare again.** `prepare` writes `${KANIT_THREADS}` for `{threads}`, which changes their commands.
+- **Read the `KANIT_` variables, not the `WORKZ_` ones.** The release after this one removes the `WORKZ_` names.
+
 ### Changed
 
+- `kanit prepare` writes `${KANIT_THREADS}` for `{threads}`.
 - The HTML report draws in the Zenteomics colors, light and dark, sets its text in Inter and JetBrains Mono where they are installed, and outlines running rules in amber; the kanit icon and the engine's version head the page, link to the project and serve as its favicon, and the footer links to the project, its guide, the page's reference and Zenteomics.
 - `watch` opens with the kanit mark over two rows beside the workflow's name, with the engine and the launch under it; a terminal under 24 rows keeps one title line. Running rules, the gauges' use and running timeline bars are yellow, waiting rules plain, timeline bars are heavy lines, and the keys at the foot are bold rather than reversed.
 - `run`'s footer and `status` draw running rules in yellow, as `watch` does, and the summary of `run` and `status` names the outcome in its color rather than on a colored block.
