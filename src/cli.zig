@@ -211,6 +211,7 @@ pub const commands = [_]Command{
             .{ .flag = "-j, --jobs N", .desc = "at most N rules at once (default: --max-threads)" },
             .{ .flag = "-k, --keep-going", .desc = "keep running independent rules after a failure" },
             .{ .flag = "-r, --retry N", .desc = "retries of rules that set none, 0 to 3 (default: 0)" },
+            .{ .flag = "--retry-on LIST", .desc = "failures to retry, such as memory,exit (default: all)" },
             .{ .flag = "--timeout DURATION", .desc = "time limit of rules that set none, such as 2h" },
             .{ .flag = "--rerun", .desc = "run every selected rule, even when reusable" },
             .{ .flag = "--rerun-rule RULE", .desc = "run RULE even when reusable (repeatable)" },
@@ -663,6 +664,13 @@ fn zeroDuration(text: []const u8) bool {
     return true;
 }
 
+fn retryOn(text: []const u8) ?workflow.RetryOn {
+    var set = workflow.RetryOn.initEmpty();
+    var it = std.mem.splitScalar(u8, text, ',');
+    while (it.next()) |word| set.insert(std.meta.stringToEnum(workflow.Retry, word) orelse return null);
+    return set;
+}
+
 fn positiveCount(p: Parser, arg: []const u8, v: []const u8) ?u32 {
     const n = std.fmt.parseInt(u32, v, 10) catch 0;
     if (n == 0) {
@@ -931,7 +939,7 @@ pub const Run = struct {
             o.color = false;
             return 1;
         }
-        const takes_value = for ([_][]const u8{ "-j", "--jobs", "--max-threads", "--max-memory", "-r", "--retry", "--timeout", "--grace", "--input-manifest", "--slice", "--pass-env", "--threads", "--rerun-rule" }) |name| {
+        const takes_value = for ([_][]const u8{ "-j", "--jobs", "--max-threads", "--max-memory", "-r", "--retry", "--retry-on", "--timeout", "--grace", "--input-manifest", "--slice", "--pass-env", "--threads", "--rerun-rule" }) |name| {
             if (eq(u8, arg, name)) break true;
         } else false;
         if (!takes_value) return 0;
@@ -945,6 +953,8 @@ pub const Run = struct {
         } else if (eq(u8, arg, "-r") or eq(u8, arg, "--retry")) {
             o.retry = std.fmt.parseInt(u32, v, 10) catch return p.invalid(arg, v, "use 0 to 3");
             if (o.retry > 3) return p.invalid(arg, v, "use 0 to 3");
+        } else if (eq(u8, arg, "--retry-on")) {
+            o.retry_on = retryOn(v) orelse return p.invalid(arg, v, "use a comma-separated list of memory, timeout, signal, exit and output");
         } else if (eq(u8, arg, "--timeout")) {
             o.timeout_s = workflow.parseDuration(v) orelse return p.invalid(arg, v, "use a duration such as 90s, 30m or 2h");
         } else if (eq(u8, arg, "--grace")) {

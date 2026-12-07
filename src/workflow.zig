@@ -11,6 +11,9 @@ pub const format_version: i64 = 1;
 
 pub const GroupUse = struct { name: []const u8, count: u32 };
 
+pub const Retry = enum { memory, timeout, signal, exit, output };
+pub const RetryOn = std.EnumSet(Retry);
+
 pub const Rule = struct {
     line: u32,
     name: []const u8,
@@ -32,6 +35,7 @@ pub const Rule = struct {
     intermediate_abs: []const []const u8 = &.{},
     version: ?[]const u8 = null,
     retries: ?u32,
+    retry_on: ?RetryOn = null,
     timeout_s: ?u64,
     cutoff: bool,
     container: ?[]const u8,
@@ -213,7 +217,7 @@ pub const workflow_keys = [_][]const u8{ "name", "version", "description", "auth
 pub const default_keys = [_][]const u8{ "threads", "memory" };
 pub const group_keys = [_][]const u8{"max"};
 pub const shared_keys = [_][]const u8{ "path", "container", "command", "memory", "timeout", "retries", "mounts" };
-pub const rule_keys = [_][]const u8{ "name", "input", "output", "shell", "threads", "memory", "resources", "priority", "log", "benchmark", "retries", "timeout", "cutoff", "container", "mounts", "workdir", "links", "step", "category", "tool", "sample", "diagnostics", "version", "intermediate" };
+pub const rule_keys = [_][]const u8{ "name", "input", "output", "shell", "threads", "memory", "resources", "priority", "log", "benchmark", "retries", "retry_on", "timeout", "cutoff", "container", "mounts", "workdir", "links", "step", "category", "tool", "sample", "diagnostics", "version", "intermediate" };
 pub const resource_keys = [_][]const u8{ "threads", "memory", "groups", "shared" };
 
 const Parser = struct {
@@ -331,6 +335,18 @@ const Parser = struct {
             else => return self.failKey(at, key, "{s}.{s} must be an array of strings", .{ where, key }),
         };
         return out;
+    }
+
+    fn retryOn(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, name: []const u8) !?RetryOn {
+        if (table.get("retry_on") == null) return null;
+        var set = RetryOn.initEmpty();
+        for (try self.strings(table, "retry_on", at, name)) |word| {
+            const kind = std.meta.stringToEnum(Retry, word) orelse
+                return self.failKey(at, "retry_on", "rule {s}: retry_on takes memory, timeout, signal, exit and output, not '{s}'", .{ name, word });
+            if (set.contains(kind)) return self.failKey(at, "retry_on", "rule {s} lists '{s}' twice in retry_on", .{ name, word });
+            set.insert(kind);
+        }
+        return set;
     }
 
     fn imageMounts(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, what: []const u8, name: []const u8, root: []const u8) ![]const ImageMount {
@@ -791,6 +807,7 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
         if (n < 0 or n > 3) return p.failKey(&at, "retries", "rule {s}: retries must be between 0 and 3", .{name});
         break :blk @intCast(n);
     } else null;
+    const retry_on = try p.retryOn(r, &at, name);
     const timeout_s: ?u64 = if (try p.str(r, "timeout", &at, name)) |text|
         parseDuration(text) orelse return p.failKey(&at, "timeout", "rule {s}: invalid timeout '{s}' (use for example \"90s\", \"30m\", \"2h\")", .{ name, text })
     else
@@ -861,6 +878,7 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
         .intermediate_abs = try p.intermediate(r, &at, name, root, output),
         .version = version,
         .retries = retries,
+        .retry_on = retry_on,
         .timeout_s = timeout_s,
         .cutoff = (try p.boolean(r, "cutoff", &at, name)) orelse false,
         .container = container,

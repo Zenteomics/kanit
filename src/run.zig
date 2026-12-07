@@ -47,6 +47,7 @@ pub const Options = struct {
     max_memory_mib: ?u64 = null,
     keep_going: bool = false,
     retry: u32 = 0,
+    retry_on: workflow.RetryOn = workflow.RetryOn.initFull(),
     timeout_s: ?u64 = null,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
@@ -971,7 +972,7 @@ const Engine = struct {
     fn failToStart(self: *Engine, i: usize, reason: []const u8) void {
         self.restorePrevious(i) catch {};
         const t = &self.tasks[i];
-        if (schedule.retried(t.attempts, t.max_attempts, false, self.stopping, false)) {
+        if (schedule.retried(t.attempts, t.max_attempts, false, self.stopping, false, schedule.covers(self.rule(i).retry_on orelse self.opts.retry_on, null))) {
             const r = self.rule(i);
             self.writeUnstartedRecord(i, t.attempts, .failed, reason);
             if (t.cg) |cg| cgroup.remove(self.gpa, cg) catch self.leftover_cgroups.append(self.gpa, cg.path) catch {};
@@ -1467,6 +1468,7 @@ const Engine = struct {
 
         var ok = false;
         var reason: []const u8 = "";
+        var kind: ?workflow.Retry = null;
         var said: []const u8 = "";
         var quote = false;
         const code = reaped.exitCode();
@@ -1487,6 +1489,7 @@ const Engine = struct {
         };
         if (try schedule.failure(self.a, end)) |f| {
             reason = f.reason;
+            kind = f.kind;
             if (f.quote_stderr) {
                 said = try self.errorLine(t.dir);
                 quote = true;
@@ -1498,6 +1501,7 @@ const Engine = struct {
                 const id = try sys.lstat(self.gpa, o);
                 if (id == null or !id.?.isReg()) {
                     ok = false;
+                    kind = .output;
                     reason = if (id == null)
                         try std.fmt.allocPrint(self.a, "exited 0 without output {s}", .{written})
                     else
@@ -1508,6 +1512,7 @@ const Engine = struct {
         }
         self.writeSideFiles(r, t, ok, wall_s, reaped, counters) catch |err| {
             ok = false;
+            kind = .output;
             reason = try std.fmt.allocPrint(self.a, "cannot write its log or benchmark file: {s}", .{sys.errorText(err)});
         };
         t.diagnostics = if (!ok and !t.cancelled) self.keepDiagnostics(r, t.dir) catch &.{} else &.{};
@@ -1611,7 +1616,7 @@ const Engine = struct {
                 self.say(.warning, i, .{});
             },
         };
-        if (schedule.retried(t.attempts, t.max_attempts, t.cancelled, self.stopping, t.lost_service != null)) {
+        if (schedule.retried(t.attempts, t.max_attempts, t.cancelled, self.stopping, t.lost_service != null, schedule.covers(r.retry_on orelse self.opts.retry_on, kind))) {
             self.setStatus(i, .ready);
             self.listReady(i);
             self.releaseShared(i);

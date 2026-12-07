@@ -150,6 +150,7 @@ An entry with `container` is a service:
 | `memory`       | size        | `[defaults]`           | the memory request                   |
 | `priority`     | integer     | 0                      | higher starts first                  |
 | `retries`      | integer     | `--retry`, else 0      | extra attempts, 0 to 3               |
+| `retry_on`     | strings     | `--retry-on`, else all | failures its retries cover           |
 | `timeout`      | duration    | `--timeout`, else none | limit per attempt                    |
 | `log`          | path        | none                   | copy of stdout and stderr            |
 | `benchmark`    | path        | none                   | JSON summary of a completed attempt  |

@@ -45,6 +45,7 @@ const rule_types = [_]Key{
     .{ .name = "log", .type = .string, .help = "copy of stdout and stderr" },
     .{ .name = "benchmark", .type = .string, .help = "JSON summary of a completed attempt" },
     .{ .name = "retries", .type = .integer, .help = "extra attempts, 0 to 3" },
+    .{ .name = "retry_on", .type = .strings, .help = "failures its retries cover: memory, timeout, signal, exit, output" },
     .{ .name = "timeout", .type = .string, .help = "limit per attempt, such as \"2h\"" },
     .{ .name = "cutoff", .type = .boolean, .help = "key consumers on output bytes" },
     .{ .name = "container", .type = .string, .help = "run in this local image" },

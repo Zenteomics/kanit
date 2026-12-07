@@ -5,6 +5,7 @@ const std = @import("std");
 const testing = std.testing;
 const kanit = @import("kanit");
 const schedule = kanit.schedule;
+const workflow = kanit.workflow;
 const Status = schedule.Status;
 
 const T = struct { status: Status };
@@ -113,37 +114,52 @@ test "[unit] - [scheduler]: an attempt's failure names its first cause" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const Case = struct { end: schedule.End, reason: ?[]const u8, quote: bool = false };
+    const Case = struct { end: schedule.End, reason: ?[]const u8, quote: bool = false, kind: ?workflow.Retry = null };
     const cases = [_]Case{
         .{ .end = .{ .exit_code = 0 }, .reason = null },
-        .{ .end = .{ .exit_code = 3 }, .reason = "exited with status 3", .quote = true },
-        .{ .end = .{ .signal = 9 }, .reason = "killed by signal 9" },
+        .{ .end = .{ .exit_code = 3 }, .reason = "exited with status 3", .quote = true, .kind = .exit },
+        .{ .end = .{ .signal = 9 }, .reason = "killed by signal 9", .kind = .signal },
         .{ .end = .{}, .reason = "" },
-        .{ .end = .{ .exit_code = 0, .timed_out = true, .timeout_s = 90 }, .reason = "timed out after 90 s" },
-        .{ .end = .{ .signal = 9, .oom_kills = 1, .memory_mib = 512 }, .reason = "out of memory: could not stay within its 512 MiB request" },
+        .{ .end = .{ .exit_code = 0, .timed_out = true, .timeout_s = 90 }, .reason = "timed out after 90 s", .kind = .timeout },
+        .{ .end = .{ .signal = 9, .oom_kills = 1, .memory_mib = 512 }, .reason = "out of memory: could not stay within its 512 MiB request", .kind = .memory },
         .{ .end = .{ .signal = 15, .cancelled = true, .stop_why = "cancelled: the launch was interrupted", .timed_out = true }, .reason = "cancelled: the launch was interrupted" },
         .{ .end = .{ .exit_code = 0, .cancelled = true, .lost_service = "its service index failed" }, .reason = "its service index failed" },
-        .{ .end = .{ .exit_code = 125, .container = true, .last_line = "Error: no such image" }, .reason = "status 125: the container engine failed, or the command exited 125: Error: no such image" },
-        .{ .end = .{ .exit_code = 127, .container = true, .last_line = "sh: tool: not found" }, .reason = "the command could not run in the container (status 127): sh: tool: not found" },
-        .{ .end = .{ .exit_code = 127 }, .reason = "exited with status 127", .quote = true },
-        .{ .end = .{ .exit_code = 1, .container = true }, .reason = "exited with status 1", .quote = true },
+        .{ .end = .{ .exit_code = 125, .container = true, .last_line = "Error: no such image" }, .reason = "status 125: the container engine failed, or the command exited 125: Error: no such image", .kind = .exit },
+        .{ .end = .{ .exit_code = 127, .container = true, .last_line = "sh: tool: not found" }, .reason = "the command could not run in the container (status 127): sh: tool: not found", .kind = .exit },
+        .{ .end = .{ .exit_code = 127 }, .reason = "exited with status 127", .quote = true, .kind = .exit },
+        .{ .end = .{ .exit_code = 1, .container = true }, .reason = "exited with status 1", .quote = true, .kind = .exit },
     };
     for (cases) |c| {
         const got = try schedule.failure(a, c.end);
         if (c.reason) |want| {
             try testing.expectEqualStrings(want, got.?.reason);
             try testing.expectEqual(c.quote, got.?.quote_stderr);
+            try testing.expectEqual(c.kind, got.?.kind);
         } else try testing.expectEqual(@as(?schedule.Failure, null), got);
     }
 }
 
-test "[unit] - [scheduler]: a failed attempt runs again only with attempts left and nothing stopping it" {
-    try testing.expect(schedule.retried(1, 2, false, false, false));
-    try testing.expect(!schedule.retried(2, 2, false, false, false));
-    try testing.expect(!schedule.retried(1, 2, true, false, false));
-    try testing.expect(!schedule.retried(1, 2, false, true, false));
-    try testing.expect(!schedule.retried(1, 2, false, false, true));
-    try testing.expect(!schedule.retried(1, 1, false, false, false));
+test "[unit] - [scheduler]: a failed attempt runs again only with attempts left, nothing stopping it, and its failure covered" {
+    try testing.expect(schedule.retried(1, 2, false, false, false, true));
+    try testing.expect(!schedule.retried(2, 2, false, false, false, true));
+    try testing.expect(!schedule.retried(1, 2, true, false, false, true));
+    try testing.expect(!schedule.retried(1, 2, false, true, false, true));
+    try testing.expect(!schedule.retried(1, 2, false, false, true, true));
+    try testing.expect(!schedule.retried(1, 1, false, false, false, true));
+    try testing.expect(!schedule.retried(1, 2, false, false, false, false));
+}
+
+test "[unit] - [scheduler]: retries cover the failures retry_on names, and every failure without it" {
+    const all = workflow.RetryOn.initFull();
+    var memory_only = workflow.RetryOn.initEmpty();
+    memory_only.insert(.memory);
+    for (std.enums.values(workflow.Retry)) |k| {
+        try testing.expect(schedule.covers(all, k));
+        try testing.expectEqual(k == .memory, schedule.covers(memory_only, k));
+    }
+    try testing.expect(schedule.covers(all, null));
+    try testing.expect(!schedule.covers(memory_only, null));
+    try testing.expect(!schedule.covers(workflow.RetryOn.initEmpty(), .exit));
 }
 
 test "[unit] - [scheduler]: a timeout terminates at the deadline and kills after the grace period" {

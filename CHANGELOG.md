@@ -13,6 +13,10 @@ Two changes need action:
 - **Expect rules that use `{threads}` to run once after you prepare again.** `prepare` writes `${KANIT_THREADS}` for `{threads}`, which changes their commands.
 - **Read the `KANIT_` variables, not the `WORKZ_` ones.** The release after this one removes the `WORKZ_` names.
 
+### Added
+
+- A rule's `retry_on`, or `run --retry-on`, names the failures its retries cover: `memory`, `timeout`, `signal`, `exit` and `output`; without either, every failure is retried, as before.
+
 ### Changed
 
 - `kanit prepare` writes `${KANIT_THREADS}` for `{threads}`.
