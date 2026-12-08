@@ -120,6 +120,7 @@ const Task = struct {
     status: Status = .pending,
     attempts: u32 = 0,
     max_attempts: u32 = 1,
+    memory_mib: u64 = 0,
     key: ?state.Key = null,
     pid: linux.pid_t = 0,
     cg: ?cgroup.Group = null,
@@ -399,7 +400,7 @@ const Engine = struct {
         return .{
             .took_s = wall_s,
             .used_mib = usedMib(r, &self.tasks[i], counters, reaped),
-            .request_mib = r.memory_mib,
+            .request_mib = self.tasks[i].memory_mib,
             .cores = if (wall_s >= 0.1) cpu / wall_s else null,
             .threads = r.threads,
         };
@@ -407,7 +408,7 @@ const Engine = struct {
 
     fn request(self: *Engine, i: usize) logging.Figures {
         const r = self.rule(i);
-        return .{ .request_mib = r.memory_mib, .threads = r.threads };
+        return .{ .request_mib = self.tasks[i].memory_mib, .threads = r.threads };
     }
 
     fn quoteStderr(self: *Engine, dir: []const u8, n: usize) bool {
@@ -671,14 +672,18 @@ const Engine = struct {
 
     // --- Admission ---
 
+    fn reservedOf(self: *Engine, i: usize) u64 {
+        return self.tasks[i].memory_mib + if (self.rule(i).container != null) container_client_mib else 0;
+    }
+
     fn need(self: *Engine, i: usize) schedule.Need {
         const r = self.rule(i);
-        return .{ .threads = r.threads, .memory_mib = reservedMib(r), .groups = self.group_needs[i] };
+        return .{ .threads = r.threads, .memory_mib = self.reservedOf(i), .groups = self.group_needs[i] };
     }
 
     fn neverFits(self: *Engine, i: usize) ?[]const u8 {
         const r = self.rule(i);
-        var mib = reservedMib(r);
+        var mib = self.reservedOf(i);
         for (r.shared_index) |hi| mib += self.holders[hi].reserve_mib;
         if (!schedule.neverFits(self.budget, r.threads, mib)) return null;
         return std.fmt.allocPrint(self.a, "it needs {d} threads and {d} MiB; the run allows {d} threads and {d} MiB", .{ r.threads, mib, self.budget.threads, self.budget.memory_mib }) catch "it needs more than the run allows";
@@ -710,7 +715,7 @@ const Engine = struct {
         }
         t.wait_reason = reason;
         t.wait_since = sys.monoNs();
-        if (reason) |why| self.events.emit("task_waiting", .{ .rule = self.rule(i).name, .reason = why, .threads = self.rule(i).threads, .memory_mib = self.rule(i).memory_mib });
+        if (reason) |why| self.events.emit("task_waiting", .{ .rule = self.rule(i).name, .reason = why, .threads = self.rule(i).threads, .memory_mib = self.tasks[i].memory_mib });
     }
 
     fn endWait(self: *Engine, i: usize) !void {
@@ -854,7 +859,7 @@ const Engine = struct {
             .attempt = t.attempts,
             .shell = r.shell,
             .threads = r.threads,
-            .memory_mib = r.memory_mib,
+            .memory_mib = t.memory_mib,
             .groups = r.groups,
             .shared = r.shared,
             .input = r.input,
@@ -889,7 +894,7 @@ const Engine = struct {
         t.cg = null;
         if (self.tree) |tree| {
             const name = try std.fmt.allocPrint(sa, "task-{d}-{d}", .{ i, t.attempts });
-            t.cg = try cgroup.create(self.gpa, self.a, tree, name, .{ .memory_bytes = r.memory_mib * 1024 * 1024, .threads = r.threads, .oom_group = true });
+            t.cg = try cgroup.create(self.gpa, self.a, tree, name, .{ .memory_bytes = t.memory_mib * 1024 * 1024, .threads = r.threads, .oom_group = true });
             procs = try (if (r.container != null) self.containers_cg.? else t.cg.?).openProcs();
         }
         defer if (procs >= 0) sys.close(procs);
@@ -908,7 +913,7 @@ const Engine = struct {
                 .launch = self.launch_id,
                 .cgroup_parent = if (t.cg) |cg| cg.path["/sys/fs/cgroup".len..] else null,
                 .mounts = try container.mounts(sa, self.wf.root, r, extra_ro.items, try scratchOf(sa, t.dir)),
-                .env = try self.containerEnv(sa, &try ruleVars(sa, r, t.dir)),
+                .env = try self.containerEnv(sa, &try ruleVars(sa, r, t.dir, t.memory_mib)),
                 .ipc_service = self.serviceOf(r),
                 .image_mounts = r.mounts,
                 .workdir = r.workdir_abs,
@@ -926,7 +931,7 @@ const Engine = struct {
                 .cgroup_procs = procs,
             };
         } else {
-            const env = try self.taskEnv(sa, r, t.dir);
+            const env = try self.taskEnv(sa, r, t.dir, t.memory_mib);
             const argv = try process.Vec.init(sa, &.{ "bash", "-euo", "pipefail", script });
             spec = .{
                 .path = self.bash.ptr,
@@ -955,7 +960,7 @@ const Engine = struct {
         t.started_real = sys.realNs();
         t.engine_rss_kib = engineMaxRssKib();
         t.deadline_ns = schedule.deadline(t.started_ns, self.timeoutOf(r));
-        self.events.emit("task_started", .{ .rule = r.name, .attempt = t.attempts, .pid = t.pid, .cgroup = if (t.cg) |cg| cg.path else null, .directory = t.dir, .threads = r.threads, .memory_mib = r.memory_mib, .waited_s = t.queued_s, .shared = r.shared });
+        self.events.emit("task_started", .{ .rule = r.name, .attempt = t.attempts, .pid = t.pid, .cgroup = if (t.cg) |cg| cg.path else null, .directory = t.dir, .threads = r.threads, .memory_mib = t.memory_mib, .waited_s = t.queued_s, .shared = r.shared });
         const w = self.log.text();
         if (t.max_attempts > 1) w.print("attempt {d} of {d}", .{ t.attempts, t.max_attempts }) catch {};
         if (t.queued_s >= 1) {
@@ -1008,7 +1013,7 @@ const Engine = struct {
             .started = @as(?[]const u8, null),
             .finished = records.timeText(self.a, sys.realNs()) catch "",
             .wall_s = @as(f64, 0),
-            .request = .{ .threads = r.threads, .memory_mib = r.memory_mib, .reserved_mib = reservedMib(r), .groups = r.groups, .shared = r.shared, .container = r.container },
+            .request = .{ .threads = r.threads, .memory_mib = self.tasks[i].memory_mib, .reserved_mib = self.reservedOf(i), .groups = r.groups, .shared = r.shared, .container = r.container },
             .labels = r.labels,
             .outputs = &[_]state.Output{},
             .key = if (t.key) |k| k.key else null,
@@ -1108,18 +1113,18 @@ const Engine = struct {
         return list.items;
     }
 
-    fn taskEnv(self: *Engine, a: Allocator, r: *const workflow.Rule, dir: []const u8) !process.Vec {
+    fn taskEnv(self: *Engine, a: Allocator, r: *const workflow.Rule, dir: []const u8, memory_mib: u64) !process.Vec {
         var list: std.ArrayList([]const u8) = .empty;
         for (self.envp.items) |e| try list.append(a, std.mem.span(e.?));
-        try list.appendSlice(a, &try ruleVars(a, r, dir));
+        try list.appendSlice(a, &try ruleVars(a, r, dir, memory_mib));
         return process.Vec.init(a, list.items);
     }
 
-    fn ruleVars(a: Allocator, r: *const workflow.Rule, dir: []const u8) ![9][]const u8 {
+    fn ruleVars(a: Allocator, r: *const workflow.Rule, dir: []const u8, memory_mib: u64) ![9][]const u8 {
         const named = try std.fmt.allocPrint(a, "RULE={s}", .{r.name});
         const attempt = try std.fmt.allocPrint(a, "ATTEMPT_DIR={s}", .{dir});
         const threads = try std.fmt.allocPrint(a, "THREADS={d}", .{r.threads});
-        const memory = try std.fmt.allocPrint(a, "MEMORY_MIB={d}", .{r.memory_mib});
+        const memory = try std.fmt.allocPrint(a, "MEMORY_MIB={d}", .{memory_mib});
         return .{
             try std.mem.concat(a, u8, &.{ "KANIT_", named }),
             try std.mem.concat(a, u8, &.{ "KANIT_", attempt }),
@@ -1481,7 +1486,7 @@ const Engine = struct {
             .timed_out = t.timed_out,
             .timeout_s = self.timeoutOf(r) orelse 0,
             .oom_kills = if (counters) |c| c.oom_kill else 0,
-            .memory_mib = r.memory_mib,
+            .memory_mib = t.memory_mib,
             .exit_code = code,
             .signal = sig,
             .container = r.container != null,
@@ -1555,7 +1560,7 @@ const Engine = struct {
                 .engine_maxrss_kib = t.engine_rss_kib,
             },
             .cgroup = counters,
-            .request = .{ .threads = r.threads, .memory_mib = r.memory_mib, .reserved_mib = reservedMib(r), .groups = r.groups, .shared = r.shared, .container = r.container },
+            .request = .{ .threads = r.threads, .memory_mib = self.tasks[i].memory_mib, .reserved_mib = self.reservedOf(i), .groups = r.groups, .shared = r.shared, .container = r.container },
             .image = if (r.container) |img| self.images.get(img) else null,
             .image_digests = if (r.container) |img| self.image_digests.get(img) else null,
             .version = r.version,
@@ -1616,7 +1621,16 @@ const Engine = struct {
                 self.say(.warning, i, .{});
             },
         };
-        if (schedule.retried(t.attempts, t.max_attempts, t.cancelled, self.stopping, t.lost_service != null, schedule.covers(r.retry_on orelse self.opts.retry_on, kind))) {
+        var covered = schedule.covers(r.retry_on orelse self.opts.retry_on, kind);
+        var grown: ?u64 = null;
+        if (covered and if (kind) |k| k == .memory else false) {
+            const cap = r.memory_max_mib orelse self.budget.memory_mib -| if (r.container != null) container_client_mib else 0;
+            grown = schedule.grownMemory(t.memory_mib, cap);
+            covered = grown != null;
+        }
+        if (schedule.retried(t.attempts, t.max_attempts, t.cancelled, self.stopping, t.lost_service != null, covered)) {
+            const ended = self.figures(i, wall_s, counters, reaped);
+            if (grown) |g| t.memory_mib = g;
             self.setStatus(i, .ready);
             self.listReady(i);
             self.releaseShared(i);
@@ -1626,12 +1640,16 @@ const Engine = struct {
             t.ready_ns = sys.monoNs();
             t.waits = .empty;
             t.wait_reason = null;
-            self.events.emit("task_retry", .{ .rule = r.name, .next_attempt = t.attempts + 1 });
+            self.events.emit("task_retry", .{ .rule = r.name, .next_attempt = t.attempts + 1, .memory_mib = t.memory_mib });
             const w = self.log.text();
             const block = logging.ending(w, end) catch .none;
             if (self.log.detail.written().len == 0) w.writeAll(brief) catch {};
             w.print(", attempt {d} of {d}", .{ t.attempts, t.max_attempts }) catch {};
-            self.say(.retrying, i, self.figures(i, wall_s, counters, reaped));
+            if (grown) |g| {
+                w.writeAll(", next with ") catch {};
+                units.size(w, @floatFromInt(g)) catch {};
+            }
+            self.say(.retrying, i, ended);
             if (block == .stderr) _ = self.quoteStderr(t.dir, 1);
             return;
         }
@@ -1685,7 +1703,7 @@ const Engine = struct {
                 .cpu_seconds = taskCpu(counters, reaped),
                 .max_rss_mb = @as(f64, @floatFromInt(reaped.usage.maxrss)) / 1024.0,
                 .memory_peak_mb = if (counters) |c| if (c.memory_peak) |p| @as(f64, @floatFromInt(p)) / 1048576.0 else null else null,
-                .memory_limit_mb = r.memory_mib,
+                .memory_limit_mb = t.memory_mib,
                 .retries = t.attempts - 1,
             });
         };
@@ -3024,6 +3042,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         t.* = .{};
         if (!mask[i]) t.status = .excluded;
         t.max_attempts = 1 + (wf.rules[i].retries orelse opts.retry);
+        t.memory_mib = wf.rules[i].memory_mib;
     }
     engine.tally.steps = try a.alloc(Group, engine.names.steps.len);
     @memset(engine.tally.steps, .{});

@@ -507,6 +507,15 @@ new retry-on
 "$kanit" run wf.toml "${iso[@]}" -k -q --json > s.json 2> err.txt
 check "retries cover every failure by default, and only the failures retry_on names when it is set" '[ "$(status_of s.json completed)" = 1 ] && [ -f once.txt ] && [ "$(ls -d "$(last_launch)"/attempts/once/* | wc -l)" = 2 ] && [ "$(ls -d "$(last_launch)"/attempts/memory-only/* | wc -l)" = 1 ]'
 
+new memory-retry
+{ header memory-retry
+  rule grows '[]' '["grown.txt"]' '"dd if=/dev/zero of=/dev/null bs=80M count=1 2> /dev/null && echo $KANIT_MEMORY_MIB > grown.txt"' 'retries = 1'
+  rule capped '[]' '["capped.txt"]' '"dd if=/dev/zero of=/dev/null bs=80M count=1 2> /dev/null && echo ok > capped.txt"' $'retries = 2\nmemory_max = "64M"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -k -q --json > s.json 2> err.txt
+g="$(last_launch)/attempts/grows"
+check "an attempt killed for memory runs again with twice the memory, and not past memory_max" '[ "$(status_of s.json completed)" = 1 ] && [ "$(cat grown.txt)" = 128 ] && [ "$(jq .memory_mib "$g/002/request.json")" = 128 ] && [ "$(ls -d "$(last_launch)"/attempts/capped/* | wc -l)" = 1 ] && jq -e "select(.event == \"task_retry\" and .rule == \"grows\") | .memory_mib == 128" "$(last_launch)/events.jsonl" > /dev/null'
+
 new outputs
 { header outputs
   rule quiet '[]' '["never.txt"]' '"true"'

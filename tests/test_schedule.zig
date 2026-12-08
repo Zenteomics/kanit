@@ -316,3 +316,10 @@ test "[property] - [scheduler]: random graphs never exceed the budget, never sta
         };
     }
 }
+
+test "[unit] - [scheduler]: a retry after an out-of-memory kill doubles the memory, held to the cap" {
+    try testing.expectEqual(@as(?u64, 1024), schedule.grownMemory(512, 4096));
+    try testing.expectEqual(@as(?u64, 3000), schedule.grownMemory(2048, 3000));
+    try testing.expectEqual(@as(?u64, null), schedule.grownMemory(3000, 3000));
+    try testing.expectEqual(@as(?u64, null), schedule.grownMemory(4096, 2048));
+}

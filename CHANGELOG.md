@@ -16,6 +16,7 @@ Two changes need action:
 ### Added
 
 - A rule's `retry_on`, or `run --retry-on`, names the failures its retries cover: `memory`, `timeout`, `signal`, `exit` and `output`; without either, every failure is retried, as before.
+- An attempt killed for memory runs again with twice its memory, up to the rule's `memory_max` or the run's memory budget; its `request.json` and the `task_retry` event name the new size.
 
 ### Changed
 
