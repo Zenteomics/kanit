@@ -40,11 +40,13 @@ const rule_types = [_]Key{
     .{ .name = "shell", .type = .string, .help = "the command, required" },
     .{ .name = "threads", .type = .integer, .help = "threads, 1 to 4096" },
     .{ .name = "memory", .type = .string, .help = "memory, such as \"8G\"" },
+    .{ .name = "memory_max", .type = .string, .help = "most memory a retry after an out-of-memory kill gets" },
     .{ .name = "resources", .type = .resources, .help = "threads, memory, groups and shared inputs" },
     .{ .name = "priority", .type = .integer, .help = "higher starts first" },
     .{ .name = "log", .type = .string, .help = "copy of stdout and stderr" },
     .{ .name = "benchmark", .type = .string, .help = "JSON summary of a completed attempt" },
     .{ .name = "retries", .type = .integer, .help = "extra attempts, 0 to 3" },
+    .{ .name = "retry_on", .type = .strings, .help = "failures its retries cover: memory, timeout, signal, exit, output" },
     .{ .name = "timeout", .type = .string, .help = "limit per attempt, such as \"2h\"" },
     .{ .name = "cutoff", .type = .boolean, .help = "key consumers on output bytes" },
     .{ .name = "container", .type = .string, .help = "run in this local image" },
@@ -62,6 +64,7 @@ const rule_types = [_]Key{
 const resource_types = [_]Key{
     .{ .name = "threads", .type = .integer, .help = "threads, 1 to 4096" },
     .{ .name = "memory", .type = .string, .help = "memory, such as \"8G\"" },
+    .{ .name = "memory_max", .type = .string, .help = "most memory a retry after an out-of-memory kill gets" },
     .{ .name = "groups", .type = .integer_table, .help = "resource group = units" },
     .{ .name = "shared", .type = .strings, .help = "shared inputs it uses" },
 };

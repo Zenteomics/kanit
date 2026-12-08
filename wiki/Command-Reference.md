@@ -120,6 +120,7 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 | `-j`, `--jobs`       | N          | `--max-threads`   | most rules running at once                 |
 | `-k`, `--keep-going` |            | off               | run independent rules after a failure      |
 | `-r`, `--retry`      | N          | 0                 | retries of rules that set none, 0 to 3     |
+| `--retry-on`         | LIST       | all               | failures retried: `memory,timeout,signal,exit,output` |
 | `--timeout`          | DURATION   | none              | limit of rules that set none, such as `2h` |
 | `--rerun`            |            | off               | run every selected rule                    |
 | `--rerun-rule`       | RULE       |                   | run RULE even if reusable; repeatable      |

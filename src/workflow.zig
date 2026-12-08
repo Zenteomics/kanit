@@ -11,6 +11,9 @@ pub const format_version: i64 = 1;
 
 pub const GroupUse = struct { name: []const u8, count: u32 };
 
+pub const Retry = enum { memory, timeout, signal, exit, output };
+pub const RetryOn = std.EnumSet(Retry);
+
 pub const Rule = struct {
     line: u32,
     name: []const u8,
@@ -22,6 +25,7 @@ pub const Rule = struct {
     threads: u32,
     memory_mib: u64,
     memory_text: []const u8,
+    memory_max_mib: ?u64 = null,
     priority: i64,
     log: ?[]const u8,
     log_abs: ?[]const u8,
@@ -32,6 +36,7 @@ pub const Rule = struct {
     intermediate_abs: []const []const u8 = &.{},
     version: ?[]const u8 = null,
     retries: ?u32,
+    retry_on: ?RetryOn = null,
     timeout_s: ?u64,
     cutoff: bool,
     container: ?[]const u8,
@@ -213,8 +218,8 @@ pub const workflow_keys = [_][]const u8{ "name", "version", "description", "auth
 pub const default_keys = [_][]const u8{ "threads", "memory" };
 pub const group_keys = [_][]const u8{"max"};
 pub const shared_keys = [_][]const u8{ "path", "container", "command", "memory", "timeout", "retries", "mounts" };
-pub const rule_keys = [_][]const u8{ "name", "input", "output", "shell", "threads", "memory", "resources", "priority", "log", "benchmark", "retries", "timeout", "cutoff", "container", "mounts", "workdir", "links", "step", "category", "tool", "sample", "diagnostics", "version", "intermediate" };
-pub const resource_keys = [_][]const u8{ "threads", "memory", "groups", "shared" };
+pub const rule_keys = [_][]const u8{ "name", "input", "output", "shell", "threads", "memory", "memory_max", "resources", "priority", "log", "benchmark", "retries", "retry_on", "timeout", "cutoff", "container", "mounts", "workdir", "links", "step", "category", "tool", "sample", "diagnostics", "version", "intermediate" };
+pub const resource_keys = [_][]const u8{ "threads", "memory", "memory_max", "groups", "shared" };
 
 const Parser = struct {
     gpa: Allocator,
@@ -331,6 +336,18 @@ const Parser = struct {
             else => return self.failKey(at, key, "{s}.{s} must be an array of strings", .{ where, key }),
         };
         return out;
+    }
+
+    fn retryOn(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, name: []const u8) !?RetryOn {
+        if (table.get("retry_on") == null) return null;
+        var set = RetryOn.initEmpty();
+        for (try self.strings(table, "retry_on", at, name)) |word| {
+            const kind = std.meta.stringToEnum(Retry, word) orelse
+                return self.failKey(at, "retry_on", "rule {s}: retry_on takes memory, timeout, signal, exit and output, not '{s}'", .{ name, word });
+            if (set.contains(kind)) return self.failKey(at, "retry_on", "rule {s} lists '{s}' twice in retry_on", .{ name, word });
+            set.insert(kind);
+        }
+        return set;
     }
 
     fn imageMounts(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, what: []const u8, name: []const u8, root: []const u8) ![]const ImageMount {
@@ -741,6 +758,7 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
 
     var threads: ?i64 = try p.int(r, "threads", &at, name);
     var memory: ?[]const u8 = try p.str(r, "memory", &at, name);
+    var memory_max: ?[]const u8 = try p.str(r, "memory_max", &at, name);
     var group_uses: std.ArrayList(GroupUse) = .empty;
     var shared_uses: []const []const u8 = &.{};
     if (r.get("resources")) |resv| {
@@ -752,6 +770,7 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
         try p.keysNoted(res, &resource_keys, &res_at, "rule resources");
         if (try p.int(res, "threads", &res_at, name)) |t| threads = t;
         if (try p.str(res, "memory", &res_at, name)) |m| memory = m;
+        if (try p.str(res, "memory_max", &res_at, name)) |m| memory_max = m;
         shared_uses = try p.strings(res, "shared", &res_at, name);
         for (shared_uses, 0..) |s, k| for (shared_uses[0..k]) |earlier| if (std.mem.eql(u8, s, earlier))
             return p.failKey(&res_at, "shared", "rule {s} lists shared input '{s}' twice", .{ name, s });
@@ -785,12 +804,18 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
     if (t < 1 or t > 4096) return p.fail(&at, "rule {s}: threads must be between 1 and 4096", .{name});
     const mtext = memory orelse return p.fail(&at, "rule {s} must declare memory", .{name});
     const mib = parseMemoryMib(mtext) orelse return p.fail(&at, "rule {s}: invalid memory '{s}'", .{ name, mtext });
+    const memory_max_mib: ?u64 = if (memory_max) |text| blk: {
+        const v = parseMemoryMib(text) orelse return p.failKey(&at, "memory_max", "rule {s}: invalid memory_max '{s}'", .{ name, text });
+        if (v < mib) return p.failKey(&at, "memory_max", "rule {s}: memory_max {s} is below its memory {s}", .{ name, text, mtext });
+        break :blk v;
+    } else null;
     const priority = (try p.int(r, "priority", &at, name)) orelse 0;
     if (priority < -1_000_000 or priority > 1_000_000) return p.failKey(&at, "priority", "rule {s}: priority must be between -1000000 and 1000000", .{name});
     const retries: ?u32 = if (try p.int(r, "retries", &at, name)) |n| blk: {
         if (n < 0 or n > 3) return p.failKey(&at, "retries", "rule {s}: retries must be between 0 and 3", .{name});
         break :blk @intCast(n);
     } else null;
+    const retry_on = try p.retryOn(r, &at, name);
     const timeout_s: ?u64 = if (try p.str(r, "timeout", &at, name)) |text|
         parseDuration(text) orelse return p.failKey(&at, "timeout", "rule {s}: invalid timeout '{s}' (use for example \"90s\", \"30m\", \"2h\")", .{ name, text })
     else
@@ -851,6 +876,7 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
         .threads = @intCast(t),
         .memory_mib = mib,
         .memory_text = mtext,
+        .memory_max_mib = memory_max_mib,
         .priority = priority,
         .log = log,
         .log_abs = if (log) |l| try sys.absolute(arena, root, l) else null,
@@ -861,6 +887,7 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
         .intermediate_abs = try p.intermediate(r, &at, name, root, output),
         .version = version,
         .retries = retries,
+        .retry_on = retry_on,
         .timeout_s = timeout_s,
         .cutoff = (try p.boolean(r, "cutoff", &at, name)) orelse false,
         .container = container,

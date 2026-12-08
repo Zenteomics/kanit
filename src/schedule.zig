@@ -6,6 +6,7 @@
 //! give the same decision. The engine in `run.zig` applies the decisions.
 const std = @import("std");
 const model = @import("model.zig");
+const workflow = @import("workflow.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Status = enum { pending, ready, staging, running, completed, reused, failed, blocked, cancelled, not_started, excluded };
@@ -141,25 +142,36 @@ pub const End = struct {
 pub const Failure = struct {
     reason: []const u8,
     quote_stderr: bool = false,
+    kind: ?workflow.Retry = null,
 };
 
 pub fn failure(a: Allocator, e: End) !?Failure {
     if (e.lost_service) |why| return .{ .reason = why };
     if (e.cancelled) return .{ .reason = e.stop_why };
-    if (e.timed_out) return .{ .reason = try std.fmt.allocPrint(a, "timed out after {d} s", .{e.timeout_s}) };
-    if (e.oom_kills > 0) return .{ .reason = try std.fmt.allocPrint(a, "out of memory: could not stay within its {d} MiB request", .{e.memory_mib}) };
+    if (e.timed_out) return .{ .reason = try std.fmt.allocPrint(a, "timed out after {d} s", .{e.timeout_s}), .kind = .timeout };
+    if (e.oom_kills > 0) return .{ .reason = try std.fmt.allocPrint(a, "out of memory: could not stay within its {d} MiB request", .{e.memory_mib}), .kind = .memory };
     if (e.exit_code) |c| {
         if (c == 0) return null;
-        if (e.container and c == 125) return .{ .reason = try std.fmt.allocPrint(a, "status 125: the container engine failed, or the command exited 125: {s}", .{e.last_line}) };
-        if (e.container and (c == 126 or c == 127)) return .{ .reason = try std.fmt.allocPrint(a, "the command could not run in the container (status {d}): {s}", .{ c, e.last_line }) };
-        return .{ .reason = try std.fmt.allocPrint(a, "exited with status {d}", .{c}), .quote_stderr = true };
+        if (e.container and c == 125) return .{ .reason = try std.fmt.allocPrint(a, "status 125: the container engine failed, or the command exited 125: {s}", .{e.last_line}), .kind = .exit };
+        if (e.container and (c == 126 or c == 127)) return .{ .reason = try std.fmt.allocPrint(a, "the command could not run in the container (status {d}): {s}", .{ c, e.last_line }), .kind = .exit };
+        return .{ .reason = try std.fmt.allocPrint(a, "exited with status {d}", .{c}), .quote_stderr = true, .kind = .exit };
     }
-    if (e.signal) |s| return .{ .reason = try std.fmt.allocPrint(a, "killed by signal {d}", .{s}) };
+    if (e.signal) |s| return .{ .reason = try std.fmt.allocPrint(a, "killed by signal {d}", .{s}), .kind = .signal };
     return .{ .reason = "" };
 }
 
-pub fn retried(attempts: u32, max_attempts: u32, cancelled: bool, stopping: bool, lost_service: bool) bool {
-    return !cancelled and !stopping and !lost_service and attempts < max_attempts;
+pub fn covers(on: workflow.RetryOn, kind: ?workflow.Retry) bool {
+    const k = kind orelse return on.eql(workflow.RetryOn.initFull());
+    return on.contains(k);
+}
+
+pub fn retried(attempts: u32, max_attempts: u32, cancelled: bool, stopping: bool, lost_service: bool, covered: bool) bool {
+    return covered and !cancelled and !stopping and !lost_service and attempts < max_attempts;
+}
+
+pub fn grownMemory(current_mib: u64, cap_mib: u64) ?u64 {
+    if (current_mib >= cap_mib) return null;
+    return @min(current_mib * 2, cap_mib);
 }
 
 pub const container_stop_ns: i128 = 10 * std.time.ns_per_s;

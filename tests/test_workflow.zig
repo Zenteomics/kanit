@@ -87,11 +87,13 @@ test "[unit] - [workflow]: format 1 accepts every rule field and every table" {
         \\diagnostics = ["out/a/Log.out"]
         \\version = "tool --version"
         \\retries = 2
+        \\retry_on = ["memory", "timeout"]
         \\timeout = "1h30m"
         \\cutoff = true
         \\[rules.resources]
         \\threads = 4
         \\memory = "512M"
+        \\memory_max = "2G"
         \\groups = { disk = 1 }
         \\shared = ["ref"]
         \\
@@ -105,8 +107,12 @@ test "[unit] - [workflow]: format 1 accepts every rule field and every table" {
     const r = wf.rules[0];
     try testing.expectEqual(@as(u32, 4), r.threads);
     try testing.expectEqual(@as(u64, 512), r.memory_mib);
+    try testing.expectEqual(@as(?u64, 2048), r.memory_max_mib);
+    try testing.expectEqual(@as(?u64, null), wf.rules[1].memory_max_mib);
     try testing.expectEqual(@as(i64, -5), r.priority);
     try testing.expectEqual(@as(?u32, 2), r.retries);
+    try testing.expect(r.retry_on.?.contains(.memory) and r.retry_on.?.contains(.timeout) and !r.retry_on.?.contains(.exit));
+    try testing.expectEqual(@as(?kanit.workflow.RetryOn, null), wf.rules[1].retry_on);
     try testing.expectEqual(@as(?u64, 5400), r.timeout_s);
     try testing.expect(r.cutoff);
     try testing.expect(!wf.rules[1].cutoff);
@@ -182,6 +188,10 @@ test "format 1 rejects unknown keys, bad values and unsafe paths" {
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = []\nshell = \"true\"\nmemory = \"1M\"\n", "must declare output");
     try expectInvalid(head ++ "[[rules]]\nname = \"-x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\n", "invalid rule name");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nretries = 9\n", "retries must be between 0 and 3");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nretry_on = [\"disk\"]\n", "retry_on takes memory, timeout, signal, exit and output, not 'disk'");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nretry_on = [\"exit\", \"exit\"]\n", "lists 'exit' twice in retry_on");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1G\"\nmemory_max = \"512M\"\n", "memory_max 512M is below its memory 1G");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1G\"\nmemory_max = \"lots\"\n", "invalid memory_max 'lots'");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\ntimeout = \"soon\"\n", "invalid timeout");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\ncutoff = \"yes\"\n", "cutoff must be true or false");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\ninput = [\"*.bam\"]\n", "explicit local path");
