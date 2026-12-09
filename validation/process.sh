@@ -895,6 +895,13 @@ fi
 # --- Admission ---
 
 if want admission; then
+new disk-floor
+{ header disk-floor; rule small '[]' '["s.txt"]' '"echo ok > s.txt"'; } > wf.toml
+"$kanit" run wf.toml "${iso[@]}" --min-free-disk 1024T -q --json > s.json 2> err.txt
+rc=$?
+"$kanit" run wf.toml "${iso[@]}" --min-free-disk 0 -q --json > s0.json 2> err0.txt
+check "a floor above the free space holds every rule and stops the launch with the space and the floor, and 0 turns the floor off" '[ $rc = 1 ] && jq -r .error s.json | grep -q "waits for disk with nothing running" && [ "$(status_of s0.json completed)" = 1 ] && [ -f s.txt ]'
+
 new groups
 { printf '[workflow]\nname = "groups"\nversion = "1"\n\n[resource_groups.disk]\nmax = 1\n\n'
   for i in 1 2 3; do

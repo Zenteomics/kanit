@@ -258,6 +258,32 @@ pub fn rename(gpa: Allocator, from: []const u8, to: []const u8) !void {
     _ = try check(linux.renameat(linux.AT.FDCWD, a, linux.AT.FDCWD, b));
 }
 
+pub const Space = struct { free_mib: u64, total_mib: u64 };
+
+const StatFs = extern struct {
+    type: c_long,
+    bsize: c_long,
+    blocks: c_ulong,
+    bfree: c_ulong,
+    bavail: c_ulong,
+    files: c_ulong,
+    ffree: c_ulong,
+    fsid: [2]c_int,
+    namelen: c_long,
+    frsize: c_long,
+    flags: c_long,
+    spare: [4]c_long,
+};
+
+pub fn space(gpa: Allocator, path: []const u8) !Space {
+    const p = try z(gpa, path);
+    defer gpa.free(p);
+    var st: StatFs = undefined;
+    _ = try check(linux.syscall2(.statfs, @intFromPtr(p.ptr), @intFromPtr(&st)));
+    const unit: u64 = @intCast(if (st.frsize > 0) st.frsize else st.bsize);
+    return .{ .free_mib = st.bavail * unit / (1024 * 1024), .total_mib = st.blocks * unit / (1024 * 1024) };
+}
+
 pub fn symlink(gpa: Allocator, target: []const u8, path: []const u8) !void {
     const t = try z(gpa, target);
     defer gpa.free(t);

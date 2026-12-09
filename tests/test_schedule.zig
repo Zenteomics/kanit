@@ -323,3 +323,17 @@ test "[unit] - [scheduler]: a retry after an out-of-memory kill doubles the memo
     try testing.expectEqual(@as(?u64, null), schedule.grownMemory(3000, 3000));
     try testing.expectEqual(@as(?u64, null), schedule.grownMemory(4096, 2048));
 }
+
+test "[unit] - [scheduler]: the disk floor is the smaller of 10 GiB and 5% of the file system" {
+    try testing.expectEqual(@as(u64, 10 * 1024), schedule.diskFloor(2 * 1024 * 1024));
+    try testing.expectEqual(@as(u64, 1024), schedule.diskFloor(20 * 1024));
+    try testing.expectEqual(@as(u64, 0), schedule.diskFloor(0));
+}
+
+test "[unit] - [scheduler]: a rule waits for disk while free space, less reservations, stays under the floor plus its request" {
+    try testing.expect(!schedule.diskBlocks(20_000, 0, 10_000, 0));
+    try testing.expect(schedule.diskBlocks(9_000, 0, 10_000, 0));
+    try testing.expect(schedule.diskBlocks(20_000, 5_000, 10_000, 6_000));
+    try testing.expect(!schedule.diskBlocks(20_000, 5_000, 10_000, 5_000));
+    try testing.expect(schedule.diskBlocks(1_000, 5_000, 0, 1));
+}

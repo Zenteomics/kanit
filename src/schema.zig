@@ -41,6 +41,7 @@ const rule_types = [_]Key{
     .{ .name = "threads", .type = .integer, .help = "threads, 1 to 4096" },
     .{ .name = "memory", .type = .string, .help = "memory, such as \"8G\"" },
     .{ .name = "memory_max", .type = .string, .help = "most memory a retry after an out-of-memory kill gets" },
+    .{ .name = "disk", .type = .string, .help = "space it expects to write, such as \"50G\"" },
     .{ .name = "resources", .type = .resources, .help = "threads, memory, groups and shared inputs" },
     .{ .name = "priority", .type = .integer, .help = "higher starts first" },
     .{ .name = "log", .type = .string, .help = "copy of stdout and stderr" },
@@ -65,6 +66,7 @@ const resource_types = [_]Key{
     .{ .name = "threads", .type = .integer, .help = "threads, 1 to 4096" },
     .{ .name = "memory", .type = .string, .help = "memory, such as \"8G\"" },
     .{ .name = "memory_max", .type = .string, .help = "most memory a retry after an out-of-memory kill gets" },
+    .{ .name = "disk", .type = .string, .help = "space it expects to write, such as \"50G\"" },
     .{ .name = "groups", .type = .integer_table, .help = "resource group = units" },
     .{ .name = "shared", .type = .strings, .help = "shared inputs it uses" },
 };

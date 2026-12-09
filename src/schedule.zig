@@ -199,3 +199,11 @@ pub fn interrupt(signalled_at: ?i128, now: i128) Interrupt {
     const at = signalled_at orelse return .stop;
     return if (now - at >= std.time.ns_per_s) .kill else .ignore;
 }
+
+pub fn diskFloor(total_mib: u64) u64 {
+    return @min(10 * 1024, total_mib / 20);
+}
+
+pub fn diskBlocks(free_mib: u64, reserved_mib: u64, floor_mib: u64, need_mib: u64) bool {
+    return free_mib -| reserved_mib < floor_mib + need_mib;
+}

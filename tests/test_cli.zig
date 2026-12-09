@@ -105,7 +105,7 @@ test "[unit] - [command line]: run options set the launch options" {
     var l = Line.init();
     defer l.deinit();
     var r: cli.Run = .{};
-    const a = &.{ "wf.toml", "-j", "4", "--max-threads=16", "--max-memory", "2G", "-r", "3", "--retry-on", "memory,timeout", "--timeout", "1h30m", "--grace", "0s", "-k", "--rerun", "--rerun-rule", "b", "--no-isolation", "-q", "--json", "--no-color", "--pass-env", "HOME", "--threads", "align=8", "--input-manifest", "m.json", "-t", "c", "-d", "work" };
+    const a = &.{ "wf.toml", "-j", "4", "--max-threads=16", "--max-memory", "2G", "-r", "3", "--retry-on", "memory,timeout", "--min-free-disk", "20G", "--timeout", "1h30m", "--grace", "0s", "-k", "--rerun", "--rerun-rule", "b", "--no-isolation", "-q", "--json", "--no-color", "--pass-env", "HOME", "--threads", "align=8", "--input-manifest", "m.json", "-t", "c", "-d", "work" };
     try testing.expectEqual(@as(?cli.Exit, null), try r.parse(l.parser("run"), a));
     const o = r.opts;
     try testing.expectEqualStrings("wf.toml", r.common.workflow.?);
@@ -117,6 +117,7 @@ test "[unit] - [command line]: run options set the launch options" {
     try testing.expectEqual(@as(u32, 3), o.retry);
     try testing.expect(o.retry_on.contains(.memory) and o.retry_on.contains(.timeout) and !o.retry_on.contains(.signal));
     try testing.expectEqual(@as(?u64, 5400), o.timeout_s);
+    try testing.expectEqual(@as(?u64, 20 * 1024), o.min_free_disk_mib);
     try testing.expectEqual(@as(u64, 0), o.grace_s);
     try testing.expect(o.keep_going and o.rerun and !o.isolation and o.quiet and o.json and !o.color);
     try testing.expectEqualStrings("b", o.rerun_rules[0]);
@@ -133,6 +134,7 @@ test "[failure] - [command line]: a wrong value is refused with its option, the 
     try expectRefused(&.{ "run", "--max-memory", "1025T" }, "kanit: --max-memory: invalid value '1025T' (use a size from 1M to 1024T, such as 512M or 60G)\n");
     try expectRefused(&.{ "run", "-r", "4" }, "kanit: -r: invalid value '4' (use 0 to 3)\n");
     try expectRefused(&.{ "run", "--retry-on", "memory,disk" }, "kanit: --retry-on: invalid value 'memory,disk' (use a comma-separated list of memory, timeout, signal, exit and output)\n");
+    try expectRefused(&.{ "run", "--min-free-disk", "lots" }, "kanit: --min-free-disk: invalid value 'lots' (use a size such as 20G, or 0)\n");
     try expectRefused(&.{ "run", "--timeout", "0" }, "kanit: --timeout: invalid value '0' (use a duration such as 90s, 30m or 2h)\n");
     try expectRefused(&.{ "run", "--grace", "soon" }, "kanit: --grace: invalid value 'soon' (use a duration such as 10s or 1m, or 0)\n");
     try expectRefused(&.{ "run", "--slice", "work" }, "kanit: --slice: invalid value 'work' (use a unit name ending in .slice, without /)\n");

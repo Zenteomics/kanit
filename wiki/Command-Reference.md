@@ -122,6 +122,7 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 | `-r`, `--retry`      | N          | 0                 | retries of rules that set none, 0 to 3     |
 | `--retry-on`         | LIST       | all               | failures retried: `memory,timeout,signal,exit,output` |
 | `--timeout`          | DURATION   | none              | limit of rules that set none, such as `2h` |
+| `--min-free-disk`    | SIZE       | 10G or 5%         | start no rule below this free space, or `0` |
 | `--rerun`            |            | off               | run every selected rule                    |
 | `--rerun-rule`       | RULE       |                   | run RULE even if reusable; repeatable      |
 | `--input-manifest`   | FILE       |                   | check external inputs against digests      |

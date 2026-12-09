@@ -9,6 +9,7 @@ A launch has three limits, set on the command line:
 | Threads | `--max-threads` | every online CPU                 |
 | Memory  | `--max-memory`  | three quarters of the memory     |
 | Jobs    | `-j`, `--jobs`  | the thread budget                |
+| Disk    | `--min-free-disk` | the smaller of 10 GiB and 5% of the file system |
 
 Sizes take `K`, `M`, `G` or `T` (powers of 1024), up to `1024T`; a plain number is MiB. With isolation, the default, the run's systemd scope enforces the CPU budget and a memory limit of the task budget plus 256 MiB for engine headroom ([Isolation](Running-Workflows.md#isolation)).
 
@@ -28,8 +29,9 @@ A rule can become ready when its selected producers have completed or been reuse
 2. Its memory, plus the memory of any of its shared inputs not already held for another rule, fits in the free memory. A container rule also reserves 32 MiB for its Podman client ([Containers](Containers-and-Services.md#container-rules)).
 3. One more job fits under `--jobs`.
 4. For each resource group it uses, its units fit in the group's free capacity.
+5. The free space of the working directory's file system, less the `disk` requests of running rules, stays above the floor of `--min-free-disk` plus its own `disk` request. `--min-free-disk 0` leaves only the requests.
 
-The first check that fails is the reason it waits: `threads`, `memory`, `jobs` or `group:NAME`. A rule whose shared inputs are still loading waits with `loading shared:NAME`, naming the first that is not ready. Once the budget has room, the time until the engine starts the rule counts as `starting`, while the engine records attempts that ended and starts other rules; it shows when rules take only milliseconds. Each change of reason is recorded as a `task_waiting` event, and each attempt's record keeps the seconds it waited for every reason, which `kanit report` and the live view show.
+The first check that fails is the reason it waits: `threads`, `memory`, `jobs`, `group:NAME` or `disk`. A rule whose shared inputs are still loading waits with `loading shared:NAME`, naming the first that is not ready. Once the budget has room, the time until the engine starts the rule counts as `starting`, while the engine records attempts that ended and starts other rules; it shows when rules take only milliseconds. Each change of reason is recorded as a `task_waiting` event, and each attempt's record keeps the seconds it waited for every reason, which `kanit report` and the live view show.
 
 Each admission pass considers every ready rule in scheduling order and admits those that fit. A rule that cannot fit does not block consideration of smaller ones. Admission is not instantaneous execution: a staged rule reserves resources while its shared inputs load, and process startup and record writes take time. The scheduler does not preempt tasks or reserve future capacity for a large waiter, so smaller tasks can keep delaying it. Reservations are declared requests, not measurements of CPU use; filling the budget does not guarantee a busy CPU.
 

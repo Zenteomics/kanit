@@ -213,6 +213,7 @@ pub const commands = [_]Command{
             .{ .flag = "-r, --retry N", .desc = "retries of rules that set none, 0 to 3 (default: 0)" },
             .{ .flag = "--retry-on LIST", .desc = "failures to retry, such as memory,exit (default: all)" },
             .{ .flag = "--timeout DURATION", .desc = "time limit of rules that set none, such as 2h" },
+            .{ .flag = "--min-free-disk SIZE", .desc = "hold rules below this free space (default: 10G or 5%)" },
             .{ .flag = "--rerun", .desc = "run every selected rule, even when reusable" },
             .{ .flag = "--rerun-rule RULE", .desc = "run RULE even when reusable (repeatable)" },
             .{ .flag = "--input-manifest FILE", .desc = "check external inputs against digests first" },
@@ -939,7 +940,7 @@ pub const Run = struct {
             o.color = false;
             return 1;
         }
-        const takes_value = for ([_][]const u8{ "-j", "--jobs", "--max-threads", "--max-memory", "-r", "--retry", "--retry-on", "--timeout", "--grace", "--input-manifest", "--slice", "--pass-env", "--threads", "--rerun-rule" }) |name| {
+        const takes_value = for ([_][]const u8{ "-j", "--jobs", "--max-threads", "--max-memory", "-r", "--retry", "--retry-on", "--min-free-disk", "--timeout", "--grace", "--input-manifest", "--slice", "--pass-env", "--threads", "--rerun-rule" }) |name| {
             if (eq(u8, arg, name)) break true;
         } else false;
         if (!takes_value) return 0;
@@ -955,6 +956,8 @@ pub const Run = struct {
             if (o.retry > 3) return p.invalid(arg, v, "use 0 to 3");
         } else if (eq(u8, arg, "--retry-on")) {
             o.retry_on = retryOn(v) orelse return p.invalid(arg, v, "use a comma-separated list of memory, timeout, signal, exit and output");
+        } else if (eq(u8, arg, "--min-free-disk")) {
+            o.min_free_disk_mib = if (std.mem.eql(u8, v, "0")) 0 else workflow.parseMemoryMib(v) orelse return p.invalid(arg, v, "use a size such as 20G, or 0");
         } else if (eq(u8, arg, "--timeout")) {
             o.timeout_s = workflow.parseDuration(v) orelse return p.invalid(arg, v, "use a duration such as 90s, 30m or 2h");
         } else if (eq(u8, arg, "--grace")) {

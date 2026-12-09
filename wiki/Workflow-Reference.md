@@ -149,6 +149,7 @@ An entry with `container` is a service:
 | `threads`      | integer     | `[defaults]`, else 1   | 1 to 4096                            |
 | `memory`       | size        | `[defaults]`           | the memory request                   |
 | `memory_max`   | size        | the budget             | most memory a retry for memory gets  |
+| `disk`         | size        | none                   | space it expects to write            |
 | `priority`     | integer     | 0                      | higher starts first                  |
 | `retries`      | integer     | `--retry`, else 0      | extra attempts, 0 to 3               |
 | `retry_on`     | strings     | `--retry-on`, else all | failures its retries cover           |
@@ -193,6 +194,7 @@ Written as a table after the rule, or inline as `resources = { ... }`:
 | `threads` | integer | rule, defaults | overrides the rule's `threads` |
 | `memory`  | size    | rule, defaults | overrides the rule's `memory`  |
 | `memory_max` | size  | rule           | overrides the rule's `memory_max` |
+| `disk`    | size    | rule           | overrides the rule's `disk`    |
 | `groups`  | table   | none           | group name = units             |
 | `shared`  | names   | `[]`           | shared inputs it uses          |
 

@@ -48,6 +48,7 @@ pub const Options = struct {
     keep_going: bool = false,
     retry: u32 = 0,
     retry_on: workflow.RetryOn = workflow.RetryOn.initFull(),
+    min_free_disk_mib: ?u64 = null,
     timeout_s: ?u64 = null,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
@@ -307,6 +308,9 @@ const Engine = struct {
     mask: []const bool,
     opts: Options,
     budget: schedule.Budget,
+    disk_floor_mib: ?u64 = null,
+    disk_free_mib: u64 = 0,
+    disk_reserved_mib: u64 = 0,
 
     tasks: []Task,
     holders: []Holder,
@@ -699,12 +703,21 @@ const Engine = struct {
             const h = &self.holders[hi];
             if (!h.held) n.memory_mib += h.reserve_mib;
         }
-        return switch (schedule.blocker(self.budget, self.usage, n, freed_mib) orelse return null) {
+        if (schedule.blocker(self.budget, self.usage, n, freed_mib)) |lack| return switch (lack) {
             .threads => "threads",
             .memory => "memory",
             .jobs => "jobs",
             .group => |gi| self.group_reasons[gi],
         };
+        const floor = self.disk_floor_mib orelse return null;
+        if (schedule.diskBlocks(self.disk_free_mib, self.disk_reserved_mib, floor, self.rule(i).disk_mib)) return "disk";
+        return null;
+    }
+
+    fn refreshDisk(self: *Engine) void {
+        if (self.disk_floor_mib == null) return;
+        const s = sys.space(self.gpa, self.wf.root) catch return;
+        self.disk_free_mib = s.free_mib;
     }
 
     fn setWait(self: *Engine, i: usize, reason: ?[]const u8) !void {
@@ -742,14 +755,20 @@ const Engine = struct {
     }
 
     fn reserve(self: *Engine, i: usize, take: bool) void {
-        if (take) self.usage.take(self.need(i)) else {
+        const disk = self.rule(i).disk_mib;
+        if (take) {
+            self.usage.take(self.need(i));
+            self.disk_reserved_mib += disk;
+        } else {
             self.usage.give(self.need(i));
+            self.disk_reserved_mib -|= disk;
             self.freed_ns = sys.monoNs();
         }
     }
 
     fn admit(self: *Engine) !void {
         if (self.stopping) return;
+        self.refreshDisk();
         var ready: std.ArrayList(usize) = .empty;
         defer ready.deinit(self.gpa);
         self.keepListed(&self.ready_list, .ready, "ready");
@@ -2426,6 +2445,7 @@ const Engine = struct {
                     self.fatal = "ready rules cannot fit the budget";
                     for (self.tasks, 0..) |t, i| if (t.status == .ready) if (self.blocker(i)) |why| {
                         self.fatal = try std.fmt.allocPrint(self.a, "rule {s} cannot start: it waits for {s} with nothing running", .{ self.rule(i).name, why });
+                        if (std.mem.eql(u8, why, "disk")) self.fatal = try std.fmt.allocPrint(self.a, "rule {s} cannot start: it waits for disk with nothing running: {d} MiB free in the working directory, with a floor of {d} MiB and a disk request of {d} MiB", .{ self.rule(i).name, self.disk_free_mib, self.disk_floor_mib orelse 0, self.rule(i).disk_mib });
                         break;
                     };
                     break;
@@ -3038,6 +3058,10 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     defer engine.pending_envs.deinit(gpa);
     defer engine.leftover_cgroups.deinit(gpa);
     defer engine.helpers.deinit(gpa);
+    if (sys.space(gpa, wf.root)) |sp| {
+        engine.disk_floor_mib = opts.min_free_disk_mib orelse schedule.diskFloor(sp.total_mib);
+        engine.disk_free_mib = sp.free_mib;
+    } else |_| {}
     for (engine.tasks, 0..) |*t, i| {
         t.* = .{};
         if (!mask[i]) t.status = .excluded;
@@ -3125,7 +3149,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     const t0 = t_open;
     var selected_names: std.ArrayList([]const u8) = .empty;
     for (wf.rules, 0..) |r, ri| if (mask[ri]) try selected_names.append(a, r.name);
-    events.emit("launch_started", .{ .launch = launch.id, .selected = selected, .rules = selected_names.items, .max_threads = max_threads, .max_memory_mib = max_memory, .jobs = max_jobs, .isolation = opts.isolation, .cgroup = if (tree) |t| t.root else null, .shared = shared_info, .checks_s = @as(f64, @floatFromInt(sys.monoNs() - t_open)) / 1e9 });
+    events.emit("launch_started", .{ .launch = launch.id, .selected = selected, .rules = selected_names.items, .max_threads = max_threads, .max_memory_mib = max_memory, .jobs = max_jobs, .min_free_disk_mib = engine.disk_floor_mib, .isolation = opts.isolation, .cgroup = if (tree) |t| t.root else null, .shared = shared_info, .checks_s = @as(f64, @floatFromInt(sys.monoNs() - t_open)) / 1e9 });
     engine.page_path = try std.fs.path.join(a, &.{ launch.dir, "report.html" });
     {
         var budget: std.Io.Writer.Allocating = .init(a);
