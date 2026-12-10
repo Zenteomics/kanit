@@ -322,8 +322,8 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8, _: ?void) !Exit {
             reused += @intFromBool(m and !d.run);
         }
         refused += try plan.printBudget(c.gpa, c.a, &w.interface, &l.wf, runs, reused, .{
-            .threads = pa.max_threads orelse run.defaultThreads(),
-            .memory_mib = pa.max_memory orelse run.defaultMemoryMib(c.gpa),
+            .threads = pa.max_threads orelse run.defaultThreads(kanit.cgroup.callerCeiling(c.gpa)),
+            .memory_mib = pa.max_memory orelse run.defaultMemoryMib(c.gpa, kanit.cgroup.callerCeiling(c.gpa)),
             .defaults = pa.max_threads == null and pa.max_memory == null,
         });
     }
@@ -774,6 +774,9 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) !Exit {
     var ra: cli.Run = .{};
     if (try ra.parse(c.parser(), args)) |e| return e;
     var opts = ra.opts;
+    opts.ceiling = if (try insideOwnScope(c)) if (c.env.get("KANIT_LIMITS")) |text| kanit.cgroup.parseCeiling(text) else kanit.cgroup.callerCeiling(c.gpa) else kanit.cgroup.callerCeiling(c.gpa);
+    if (opts.max_threads) |n| if (opts.ceiling.threads) |cap| if (n > cap) return fail("--max-threads {d} is more than the {d} threads the cgroup kanit starts in allows", .{ n, cap });
+    if (opts.max_memory_mib) |m| if (opts.ceiling.memory_mib) |cap| if (m > cap) return fail("--max-memory {d}M is more than the {d} MiB the cgroup kanit starts in allows", .{ m, cap });
     if (opts.input_manifest) |m| opts.input_manifest = try sys.absolute(c.a, try sys.cwd(c.a), m);
     if (opts.isolation and !try insideOwnScope(c)) return isolate(c, opts);
     var l = (try load(c, &ra.common)) orelse return .usage;
@@ -802,8 +805,8 @@ fn insideOwnScope(c: Ctx) !bool {
 
 fn isolate(c: Ctx, opts: run.Options) !Exit {
     const systemd_run = (try kanit.process.findProgram(c.gpa, c.a, c.env.get("PATH") orelse "/usr/bin:/bin", "systemd-run")) orelse return fail("systemd-run not found; isolation needs a systemd user manager (or use --no-isolation)", .{});
-    const threads = opts.max_threads orelse run.defaultThreads();
-    var memory = opts.max_memory_mib orelse run.defaultMemoryMib(c.gpa);
+    const threads = opts.max_threads orelse run.defaultThreads(opts.ceiling);
+    var memory = opts.max_memory_mib orelse run.defaultMemoryMib(c.gpa, opts.ceiling);
     memory += 256;
     const exe = try sys.selfExe(c.a);
     var argv: std.ArrayList([]const u8) = .empty;
@@ -825,8 +828,9 @@ fn isolate(c: Ctx, opts: run.Options) !Exit {
     for (c.argv[1..]) |arg| try argv.append(c.a, arg);
     var env: std.ArrayList([]const u8) = .empty;
     var it = c.env.iterator();
-    while (it.next()) |e| if (!std.mem.eql(u8, e.key_ptr.*, "KANIT_STAGE")) try env.append(c.a, try std.fmt.allocPrint(c.a, "{s}={s}", .{ e.key_ptr.*, e.value_ptr.* }));
+    while (it.next()) |e| if (!std.mem.eql(u8, e.key_ptr.*, "KANIT_STAGE") and !std.mem.eql(u8, e.key_ptr.*, "KANIT_LIMITS")) try env.append(c.a, try std.fmt.allocPrint(c.a, "{s}={s}", .{ e.key_ptr.*, e.value_ptr.* }));
     try env.append(c.a, try std.fmt.allocPrint(c.a, "KANIT_STAGE=inner:{s}", .{unit}));
+    try env.append(c.a, try std.fmt.allocPrint(c.a, "KANIT_LIMITS={s}", .{try kanit.cgroup.ceilingText(c.a, opts.ceiling)}));
     const argv_z = try kanit.process.Vec.init(c.a, argv.items);
     const env_z = try kanit.process.Vec.init(c.a, env.items);
     const rc = linux.execve(try c.a.dupeZ(u8, systemd_run), argv_z.items.ptr, env_z.items.ptr);

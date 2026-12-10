@@ -49,6 +49,7 @@ pub const Options = struct {
     retry: u32 = 0,
     retry_on: workflow.RetryOn = workflow.RetryOn.initFull(),
     min_free_disk_mib: ?u64 = null,
+    ceiling: cgroup.Ceiling = .{},
     timeout_s: ?u64 = null,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
@@ -283,21 +284,27 @@ const Holder = struct {
     timed_out: bool = false,
 };
 
-pub fn defaultThreads() u32 {
-    return @intCast(std.Thread.getCpuCount() catch 1);
+pub fn defaultThreads(ceiling: cgroup.Ceiling) u32 {
+    const cpus: u32 = @intCast(std.Thread.getCpuCount() catch 1);
+    return @min(cpus, ceiling.threads orelse cpus);
 }
 
-pub fn defaultMemoryMib(gpa: Allocator) u64 {
-    const text = sys.readFile(gpa, "/proc/meminfo", 1 << 16) catch return 4096;
+pub fn defaultMemoryMib(gpa: Allocator, ceiling: cgroup.Ceiling) u64 {
+    const machine = machineMemoryMib(gpa) orelse return @min(4096, ceiling.memory_mib orelse 4096);
+    return @min(machine, ceiling.memory_mib orelse machine) * 3 / 4;
+}
+
+fn machineMemoryMib(gpa: Allocator) ?u64 {
+    const text = sys.readFile(gpa, "/proc/meminfo", 1 << 16) catch return null;
     defer gpa.free(text);
     var it = std.mem.splitScalar(u8, text, '\n');
     while (it.next()) |line| {
         if (!std.mem.startsWith(u8, line, "MemTotal:")) continue;
         var parts = std.mem.tokenizeScalar(u8, line[9..], ' ');
-        const kib = std.fmt.parseInt(u64, parts.next() orelse break, 10) catch break;
-        return kib / 1024 * 3 / 4;
+        const kib = std.fmt.parseInt(u64, parts.next() orelse return null, 10) catch return null;
+        return kib / 1024;
     }
-    return 4096;
+    return null;
 }
 
 const Engine = struct {
@@ -2703,8 +2710,8 @@ fn findBash(gpa: Allocator) ?[:0]const u8 {
 }
 
 pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, opts: Options, environ: *const std.process.Environ.Map) !Outcome {
-    const max_threads = opts.max_threads orelse defaultThreads();
-    const max_memory = opts.max_memory_mib orelse defaultMemoryMib(gpa);
+    const max_threads = opts.max_threads orelse defaultThreads(opts.ceiling);
+    const max_memory = opts.max_memory_mib orelse defaultMemoryMib(gpa, opts.ceiling);
     const max_jobs = opts.jobs orelse max_threads;
 
     records.migrate(gpa, a, wf.root) catch |err| switch (err) {

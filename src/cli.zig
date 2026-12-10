@@ -144,7 +144,7 @@ pub const commands = [_]Command{
         \\that does not match --input-manifest.
         \\'dry-run' is another name for it.
         ,
-        .options = &([_]Opt{ .{ .flag = "--rules", .desc = "one row per rule instead of one per step" }, .{ .flag = "--summary", .desc = "count the decisions by reason instead" }, .{ .flag = "--json", .desc = "every rule's decision as JSON" }, .{ .flag = "--budget", .desc = "check every request against the budget, as run does" }, .{ .flag = "--max-threads N", .desc = "the budget --budget checks (default: every online CPU)" }, .{ .flag = "--max-memory SIZE", .desc = "the budget --budget checks (default: 3/4 of RAM)" } } ++ rerun_opts),
+        .options = &([_]Opt{ .{ .flag = "--rules", .desc = "one row per rule instead of one per step" }, .{ .flag = "--summary", .desc = "count the decisions by reason instead" }, .{ .flag = "--json", .desc = "every rule's decision as JSON" }, .{ .flag = "--budget", .desc = "check every request against the budget, as run does" }, .{ .flag = "--max-threads N", .desc = "budget --budget checks (default: the CPUs it may use)" }, .{ .flag = "--max-memory SIZE", .desc = "budget --budget checks (default: 3/4 of RAM or cgroup)" } } ++ rerun_opts),
         .examples =
         \\kanit plan workflow.toml
         \\kanit plan workflow.toml --rules
@@ -206,8 +206,8 @@ pub const commands = [_]Command{
         \\.kanit/ in the working directory.
         ,
         .options = &.{
-            .{ .flag = "--max-threads N", .desc = "CPU budget in threads (default: every online CPU)" },
-            .{ .flag = "--max-memory SIZE", .desc = "memory budget, such as 60G (default: 3/4 of RAM)" },
+            .{ .flag = "--max-threads N", .desc = "CPU budget in threads (default: the CPUs it may use)" },
+            .{ .flag = "--max-memory SIZE", .desc = "memory budget, such as 60G (default: 3/4 RAM or cgroup)" },
             .{ .flag = "-j, --jobs N", .desc = "at most N rules at once (default: --max-threads)" },
             .{ .flag = "-k, --keep-going", .desc = "keep running independent rules after a failure" },
             .{ .flag = "-r, --retry N", .desc = "retries of rules that set none, 0 to 3 (default: 0)" },

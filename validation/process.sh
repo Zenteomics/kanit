@@ -988,6 +988,11 @@ new outer-scope
 { header outer-scope; rule a '[]' '["a.txt"]' '"touch a.txt"'; } > wf.toml
 systemd-run --user --scope -q "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> err.txt
 check "a run started directly by systemd-run --scope gets a scope of its own" '[ "$(status_of s.json completed)" = 1 ] && [ ! -s err.txt ]'
+systemd-run --user --scope -q -p MemoryMax=512M "$kanit" run wf.toml --rerun -q --json > capped.json 2> capped.err
+capped_mib=$(jq -r 'select(.event == "launch_started") | .max_memory_mib' "$(last_launch)/events.jsonl")
+systemd-run --user --scope -q -p MemoryMax=512M "$kanit" run wf.toml --max-memory 1G -q --json > over.json 2> over.err
+over_rc=$?
+check "a run inside a caller's memory limit takes three quarters of it as its default budget and refuses a larger one" '[ "$(status_of capped.json completed)" = 1 ] && [ "$capped_mib" = 384 ] && [ $over_rc = 2 ] && grep -q "is more than the 512 MiB the cgroup kanit starts in allows" over.err'
 
 new stage-marker
 { header stage-marker; rule a '[]' '["a.txt"]' '"cat /proc/self/cgroup > a.txt"'; } > wf.toml

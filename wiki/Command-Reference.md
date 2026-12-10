@@ -65,7 +65,7 @@ Prints whether a run would run or reuse each selected rule, and why ([reasons](R
 | `--summary`        |          | count the decisions by reason instead      |
 | `--json`           |          | every rule's decision as JSON              |
 | `--budget`         |          | check every request against the budget     |
-| `--max-threads`    | N        | with `--budget`: its threads; online CPUs  |
+| `--max-threads`    | N        | with `--budget`: its threads; usable CPUs  |
 | `--max-memory`     | SIZE     | with `--budget`: its memory; 3/4 of memory |
 | `--rerun`          |          | as `run --rerun` would                     |
 | `--rerun-rule`     | RULE     | as `run --rerun-rule` would; repeatable    |
@@ -115,8 +115,8 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 
 | Option               | Argument   | Default           | Meaning                                    |
 | -------------------- | ---------- | ----------------- | ------------------------------------------ |
-| `--max-threads`      | N          | online CPUs       | thread budget                              |
-| `--max-memory`       | SIZE       | 3/4 of the memory | memory budget, such as `60G`               |
+| `--max-threads`      | N          | usable CPUs       | thread budget                              |
+| `--max-memory`       | SIZE       | 3/4 of memory or cgroup | memory budget, such as `60G`         |
 | `-j`, `--jobs`       | N          | `--max-threads`   | most rules running at once                 |
 | `-k`, `--keep-going` |            | off               | run independent rules after a failure      |
 | `-r`, `--retry`      | N          | 0                 | retries of rules that set none, 0 to 3     |

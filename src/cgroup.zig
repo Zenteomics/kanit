@@ -52,6 +52,64 @@ fn writeText(gpa: Allocator, path: []const u8, text: []const u8) !void {
     try sys.writeAll(fd, text);
 }
 
+pub const Ceiling = struct { threads: ?u32 = null, memory_mib: ?u64 = null };
+
+pub fn memoryCeiling(text: []const u8) ?u64 {
+    const t = std.mem.trim(u8, text, " \n");
+    if (std.mem.eql(u8, t, "max")) return null;
+    const bytes = std.fmt.parseInt(u64, t, 10) catch return null;
+    return bytes / (1024 * 1024);
+}
+
+pub fn cpuCeiling(text: []const u8) ?u32 {
+    var it = std.mem.tokenizeAny(u8, text, " \n");
+    const quota = it.next() orelse return null;
+    if (std.mem.eql(u8, quota, "max")) return null;
+    const q = std.fmt.parseInt(u64, quota, 10) catch return null;
+    const p = std.fmt.parseInt(u64, it.next() orelse return null, 10) catch return null;
+    if (p == 0) return null;
+    return @intCast(@max(1, @min(q / p, std.math.maxInt(u32))));
+}
+
+pub fn callerCeiling(gpa: Allocator) Ceiling {
+    var c: Ceiling = .{};
+    const self_cg = sys.readFile(gpa, "/proc/self/cgroup", 1 << 16) catch return c;
+    defer gpa.free(self_cg);
+    var it = std.mem.splitScalar(u8, self_cg, '\n');
+    var rel = while (it.next()) |line| {
+        if (std.mem.startsWith(u8, line, "0::")) break line[3..];
+    } else return c;
+    while (true) {
+        if (readCeilingFile(gpa, rel, "memory.max")) |text| {
+            defer gpa.free(text);
+            if (memoryCeiling(text)) |m| c.memory_mib = @min(c.memory_mib orelse m, m);
+        }
+        if (readCeilingFile(gpa, rel, "cpu.max")) |text| {
+            defer gpa.free(text);
+            if (cpuCeiling(text)) |t| c.threads = @min(c.threads orelse t, t);
+        }
+        rel = std.fs.path.dirname(rel) orelse break;
+    }
+    return c;
+}
+
+fn readCeilingFile(gpa: Allocator, rel: []const u8, file: []const u8) ?[]u8 {
+    const path = std.fmt.allocPrint(gpa, "/sys/fs/cgroup{s}/{s}", .{ if (std.mem.eql(u8, rel, "/")) "" else rel, file }) catch return null;
+    defer gpa.free(path);
+    return sys.readFile(gpa, path, 4096) catch null;
+}
+
+pub fn ceilingText(a: Allocator, c: Ceiling) ![]const u8 {
+    return std.fmt.allocPrint(a, "{d},{d}", .{ c.threads orelse 0, c.memory_mib orelse 0 });
+}
+
+pub fn parseCeiling(text: []const u8) Ceiling {
+    var it = std.mem.splitScalar(u8, text, ',');
+    const t = std.fmt.parseInt(u32, it.next() orelse "", 10) catch 0;
+    const m = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+    return .{ .threads = if (t > 0) t else null, .memory_mib = if (m > 0) m else null };
+}
+
 pub const Limits = struct {
     memory_bytes: ?u64 = null,
     threads: ?u32 = null,

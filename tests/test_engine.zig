@@ -456,3 +456,27 @@ test "[unit] - [clean]: --keep removes the older launches and keeps one that hol
     for ([_]struct { name: []const u8, kept: bool }{ .{ .name = "L1", .kept = true }, .{ .name = "L2", .kept = false }, .{ .name = "L3", .kept = false }, .{ .name = "L4", .kept = true } }) |c|
         try testing.expectEqual(c.kept, sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches", c.name })));
 }
+
+test "[unit] - [cgroup]: a caller's ceiling reads memory.max and cpu.max, and travels as text" {
+    try testing.expectEqual(@as(?u64, 512), kanit.cgroup.memoryCeiling("536870912\n"));
+    try testing.expectEqual(@as(?u64, null), kanit.cgroup.memoryCeiling("max\n"));
+    try testing.expectEqual(@as(?u64, null), kanit.cgroup.memoryCeiling("lots\n"));
+    try testing.expectEqual(@as(?u32, 8), kanit.cgroup.cpuCeiling("800000 100000\n"));
+    try testing.expectEqual(@as(?u32, 1), kanit.cgroup.cpuCeiling("50000 100000\n"));
+    try testing.expectEqual(@as(?u32, null), kanit.cgroup.cpuCeiling("max 100000\n"));
+    try testing.expectEqual(@as(?u32, null), kanit.cgroup.cpuCeiling("100000 0\n"));
+    const text = try kanit.cgroup.ceilingText(testing.allocator, .{ .threads = 4, .memory_mib = 2048 });
+    defer testing.allocator.free(text);
+    const back = kanit.cgroup.parseCeiling(text);
+    try testing.expectEqual(@as(?u32, 4), back.threads);
+    try testing.expectEqual(@as(?u64, 2048), back.memory_mib);
+    const none = kanit.cgroup.parseCeiling("0,0");
+    try testing.expectEqual(@as(?u32, null), none.threads);
+    try testing.expectEqual(@as(?u64, null), none.memory_mib);
+}
+
+test "[unit] - [run]: the default budget stays inside the caller's ceiling" {
+    try testing.expectEqual(@as(u32, 1), kanit.run.defaultThreads(.{ .threads = 1 }));
+    try testing.expectEqual(@as(u64, 768), kanit.run.defaultMemoryMib(testing.allocator, .{ .memory_mib = 1024 }));
+    try testing.expect(kanit.run.defaultThreads(.{}) >= 1);
+}

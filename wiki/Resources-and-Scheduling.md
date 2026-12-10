@@ -6,10 +6,12 @@ A launch has three limits, set on the command line:
 
 | Limit   | Option          | Default                          |
 | ------- | --------------- | -------------------------------- |
-| Threads | `--max-threads` | every online CPU                 |
-| Memory  | `--max-memory`  | three quarters of the memory     |
+| Threads | `--max-threads` | every CPU it may use, within the caller's `cpu.max` |
+| Memory  | `--max-memory`  | three quarters of the memory, or of the caller's `memory.max` |
 | Jobs    | `-j`, `--jobs`  | the thread budget                |
 | Disk    | `--min-free-disk` | the smaller of 10 GiB and 5% of the file system |
+
+kanit reads `memory.max` and `cpu.max` along the cgroup it starts in, such as a scope from `systemd-run --user --scope -p MemoryMax=8G` or a SLURM allocation: its default budget stays inside them, and `--max-threads` or `--max-memory` above them is refused. `kanit plan --budget` uses the same defaults.
 
 Sizes take `K`, `M`, `G` or `T` (powers of 1024), up to `1024T`; a plain number is MiB. With isolation, the default, the run's systemd scope enforces the CPU budget and a memory limit of the task budget plus 256 MiB for engine headroom ([Isolation](Running-Workflows.md#isolation)).
 
