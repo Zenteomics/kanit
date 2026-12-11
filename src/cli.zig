@@ -216,6 +216,7 @@ pub const commands = [_]Command{
             .{ .flag = "--min-free-disk SIZE", .desc = "hold rules below this free space (default: 10G or 5%)" },
             .{ .flag = "--rerun", .desc = "run every selected rule, even when reusable" },
             .{ .flag = "--rerun-rule RULE", .desc = "run RULE even when reusable (repeatable)" },
+            .{ .flag = "--check-reads", .desc = "rerun one rule at a time, reporting undeclared reads" },
             .{ .flag = "--input-manifest FILE", .desc = "check external inputs against digests first" },
             .{ .flag = "--pass-env NAME", .desc = "pass and key a variable; recorded, so not for secrets" },
             .{ .flag = "--threads STEP=N", .desc = "N threads for STEP's rules, this launch (repeatable)" },
@@ -938,6 +939,10 @@ pub const Run = struct {
         }
         if (eq(u8, arg, "--no-color")) {
             o.color = false;
+            return 1;
+        }
+        if (eq(u8, arg, "--check-reads")) {
+            o.check_reads = true;
             return 1;
         }
         const takes_value = for ([_][]const u8{ "-j", "--jobs", "--max-threads", "--max-memory", "-r", "--retry", "--retry-on", "--min-free-disk", "--timeout", "--grace", "--input-manifest", "--slice", "--pass-env", "--threads", "--rerun-rule" }) |name| {

@@ -180,6 +180,10 @@ A failed attempt never becomes a completed record. If the rule had an earlier su
 
 [Troubleshooting](Troubleshooting.md#rules-that-fail) lists every failure reason and what to do about it.
 
+## Checking declared inputs
+
+`kanit run --check-reads` reruns the selected rules one at a time and watches the working directory with inotify, outside the records. Each file a rule reads there without declaring it, as an input, output, log, benchmark, diagnostics, its workdir or its attempt directory, becomes a `WARN` row of the run log and an `undeclared_read` event, and the run exits 1. Reads a container rule makes through its mounts are seen too. A rule that reads a file without declaring it can start before the rule that writes the file has ended, and its key misses the file; run a check on a small sample when you change a pipeline's wiring. Reads outside the working directory are not checked.
+
 ## Interrupts
 
 `Ctrl-C` (or `SIGTERM`, or `SIGHUP`) stops the launch gracefully: running attempts get `SIGTERM` and the grace period, and no new rule starts. A second interrupt, at least a second after the first, kills them at once. After `kanit control cancel`, which stops the launch the same way, the first interrupt keeps the grace period and the second kills. The launch ends with status `interrupted` and exit status 130; rules that had not started are `cancelled`.

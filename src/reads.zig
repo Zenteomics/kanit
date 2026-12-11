@@ -1,0 +1,91 @@
+//! `kanit run --check-reads`: the files a rule reads under the working
+//! directory without declaring them. An inotify watch on every directory
+//! outside the records reports each file closed without being written, and a
+//! directory made during the run is watched from then on. A check run starts
+//! one rule at a time, so every read belongs to the rule running. A file is
+//! declared when it is, or lies under, one of the rule's inputs, outputs, log,
+//! benchmark, diagnostics, workdir or attempt directory.
+const std = @import("std");
+const sys = @import("sys.zig");
+const workflow = @import("workflow.zig");
+const linux = std.os.linux;
+const Allocator = std.mem.Allocator;
+
+const mask = linux.IN.CLOSE_NOWRITE | linux.IN.CREATE | linux.IN.ONLYDIR | linux.IN.DONT_FOLLOW;
+
+pub const Watch = struct {
+    fd: sys.Fd,
+    dirs: std.AutoHashMapUnmanaged(i32, []const u8) = .empty,
+
+    pub fn init(gpa: Allocator, a: Allocator, root: []const u8) !Watch {
+        const fd: sys.Fd = @intCast(try sys.check(linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK)));
+        errdefer sys.close(fd);
+        var self: Watch = .{ .fd = fd };
+        try self.addTree(gpa, a, root, 0);
+        return self;
+    }
+
+    pub fn deinit(self: *Watch, gpa: Allocator) void {
+        self.dirs.deinit(gpa);
+        sys.close(self.fd);
+    }
+
+    fn addTree(self: *Watch, gpa: Allocator, a: Allocator, dir: []const u8, depth: usize) !void {
+        if (depth > 64) return;
+        try self.add(gpa, a, dir);
+        const p = try sys.z(gpa, dir);
+        defer gpa.free(p);
+        const dfd: sys.Fd = @intCast(sys.check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true, .NOFOLLOW = true }, 0)) catch return);
+        defer sys.close(dfd);
+        var entries: sys.DirEntries = .{ .fd = dfd };
+        while (try entries.next()) |e| {
+            if (std.mem.eql(u8, e.name, ".kanit") or std.mem.eql(u8, e.name, ".workz")) continue;
+            const child = try std.fs.path.join(a, &.{ dir, e.name });
+            const is_dir = e.kind == 4 or (e.kind == 0 and ((try sys.lstat(gpa, child)) orelse continue).isDir());
+            if (is_dir) try self.addTree(gpa, a, child, depth + 1);
+        }
+    }
+
+    fn add(self: *Watch, gpa: Allocator, a: Allocator, dir: []const u8) !void {
+        const p = try a.dupeZ(u8, dir);
+        const wd = sys.check(linux.inotify_add_watch(self.fd, p, mask)) catch return;
+        try self.dirs.put(gpa, @intCast(wd), dir);
+    }
+
+    pub fn drain(self: *Watch, gpa: Allocator, a: Allocator, read: *std.ArrayList([]const u8)) !void {
+        var buf: [16384]u8 align(@alignOf(linux.inotify_event)) = undefined;
+        while (true) {
+            const n = sys.check(linux.read(self.fd, &buf, buf.len)) catch return;
+            if (n == 0) return;
+            var off: usize = 0;
+            while (off + @sizeOf(linux.inotify_event) <= n) {
+                const ev: *const linux.inotify_event = @ptrCast(@alignCast(&buf[off]));
+                off += @sizeOf(linux.inotify_event) + ev.len;
+                const dir = self.dirs.get(ev.wd) orelse continue;
+                const name = std.mem.sliceTo(buf[off - ev.len .. off], 0);
+                if (name.len == 0) continue;
+                const path = try std.fs.path.join(a, &.{ dir, name });
+                if (ev.mask & linux.IN.ISDIR != 0) {
+                    if (ev.mask & linux.IN.CREATE != 0 and !std.mem.eql(u8, name, ".kanit") and !std.mem.eql(u8, name, ".workz")) try self.addTree(gpa, a, path, 0);
+                    continue;
+                }
+                if (ev.mask & linux.IN.CLOSE_NOWRITE != 0) try read.append(gpa, path);
+            }
+        }
+    }
+};
+
+pub fn declared(r: *const workflow.Rule, path: []const u8, attempt_dir: []const u8) bool {
+    for (r.input_abs) |p| if (within(path, p)) return true;
+    for (r.output_abs) |p| if (within(path, p)) return true;
+    for (r.diagnostics_abs) |p| if (within(path, p)) return true;
+    if (r.log_abs) |p| if (within(path, p)) return true;
+    if (r.benchmark_abs) |p| if (within(path, p)) return true;
+    if (r.workdir_abs) |p| if (within(path, p)) return true;
+    return within(path, attempt_dir);
+}
+
+pub fn within(path: []const u8, base: []const u8) bool {
+    if (std.mem.eql(u8, path, base)) return true;
+    return base.len > 0 and std.mem.startsWith(u8, path, base) and path.len > base.len and (path[base.len] == '/' or base[base.len - 1] == '/');
+}

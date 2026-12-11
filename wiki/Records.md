@@ -180,7 +180,7 @@ The `cgroup` object holds:
 
 Launch events:
 
-- `launch_started`: `launch`, `selected`, `rules`, `max_threads`, `max_memory_mib`, `jobs`, `isolation`, `cgroup`, `shared`, `checks_s`.
+- `launch_started`: `launch`, `selected`, `rules`, `max_threads`, `max_memory_mib`, `min_free_disk_mib`, `jobs`, `isolation`, `cgroup`, `shared`, `checks_s`.
 - `launch_refused`: `reason`.
 - `launch_ending`: no fields. Every rule has ended, and the launch writes its records; `control` commands sent from here on are answered with `the launch is ending` and not applied.
 - `launch_finished`: `status`, `counts`, `elapsed_s`, `error`; a refused launch counts every selected rule as `not_started`.
@@ -197,12 +197,13 @@ Rule events:
 - `task_waiting`: `rule`, `reason`, `threads`, `memory_mib`.
 - `task_started`: `rule`, `attempt`, `pid`, `cgroup`, `directory`, `threads`, `memory_mib`, `waited_s`, `shared` (the shared inputs it holds).
 - `task_finished`: `rule`, `attempt`, `status`, `wall_s`; then `cpu_s`, `maxrss_kib` and `memory_peak` for a completed attempt, or `reason`, `exit_code` and `signal` for a failed or cancelled one. A rule cancelled before its attempt started has only `rule`, a null `attempt`, `status` `cancelled` and `reason`.
-- `task_retry`: `rule`, `next_attempt`.
+- `task_retry`: `rule`, `next_attempt`, `memory_mib` (the next attempt's memory, doubled after an out-of-memory kill).
 - `task_failed`: `rule`, `attempt` and `reason`, for a rule that failed outside a `task_finished`: before an attempt started (`attempt` null, such as a missing input), while its attempt was set up, or after its attempt completed when its inputs changed during the run. A command that fails is reported by `task_finished` alone.
 - `task_blocked`, `task_reused`, `task_cancelling`: `rule`.
 - `task_timeout`: `rule`, `attempt`.
 - `output_preserved`: `rule`, `path`, `moved_to`, `bytes`.
 - `output_restored`: `rule`, `path`, `moved_from`, `bytes`, for an earlier output put back after an attempt that did not complete.
+- `undeclared_read`: `rule`, `path`, in a run with `--check-reads`: a file under the working directory the rule read without declaring it.
 - `output_failed`: `rule`, `path`, `moved_to`, `bytes`, for what an attempt that did not complete left at an output path, moved into its `failed/`.
 - `output_changed`, `output_identity_refreshed`: `rule`, `path`.
 

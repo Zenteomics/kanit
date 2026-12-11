@@ -480,3 +480,38 @@ test "[unit] - [run]: the default budget stays inside the caller's ceiling" {
     try testing.expectEqual(@as(u64, 768), kanit.run.defaultMemoryMib(testing.allocator, .{ .memory_mib = 1024 }));
     try testing.expect(kanit.run.defaultThreads(.{}) >= 1);
 }
+
+test "[unit] - [reads]: a read is declared when it is, or lies under, a path the rule declares" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var problem: kanit.workflow.Problem = .{};
+    var wf = try helpers.loadText(&s, helpers.head ++
+        \\[[rules]]
+        \\name = "r"
+        \\input = ["data.txt", "refs"]
+        \\output = ["out/r.txt"]
+        \\log = "logs/r.log"
+        \\workdir = "work/r"
+        \\shell = "true"
+        \\memory = "1M"
+        \\
+    , &problem);
+    defer wf.deinit();
+    const r = &wf.rules[0];
+    const a = testing.allocator;
+    const attempt = try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L/attempts/r/001" });
+    defer a.free(attempt);
+    for ([_][]const u8{ "data.txt", "refs/genome.fa", "out/r.txt", "logs/r.log", "work/r/tmp.bin", ".kanit/launches/L/attempts/r/001/command.sh" }) |rel| {
+        const p = try std.fs.path.join(a, &.{ s.path, rel });
+        defer a.free(p);
+        try testing.expect(kanit.reads.declared(r, p, attempt));
+    }
+    for ([_][]const u8{ "qc/stats.txt", "data.txt.bak", "refsx/genome.fa", "work/rx/tmp.bin" }) |rel| {
+        const p = try std.fs.path.join(a, &.{ s.path, rel });
+        defer a.free(p);
+        try testing.expect(!kanit.reads.declared(r, p, "/nowhere"));
+    }
+    try testing.expect(kanit.reads.within("/a/b", "/a"));
+    try testing.expect(!kanit.reads.within("/ab", "/a"));
+    try testing.expect(kanit.reads.within("/a", "/a"));
+}

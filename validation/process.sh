@@ -1028,6 +1028,15 @@ fi
 # --- Inputs ---
 
 if want inputs; then
+new check-reads
+echo hello > data.txt
+{ header check-reads
+  rule qc '[]' '["qc/stats.txt"]' '"mkdir -p qc && echo 5 > qc/stats.txt"'
+  rule report '["data.txt"]' '["report.txt"]' '"cat data.txt qc/stats.txt > report.txt"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" --check-reads -q --json > s.json 2> err.txt
+rc=$?
+check "a check run reruns one rule at a time and fails, naming each file a rule reads without declaring it" '[ $rc = 1 ] && [ "$(status_of s.json completed)" = 2 ] && jq -r .error s.json | grep -q "found 1 undeclared read" && jq -e "select(.event == \"undeclared_read\") | .rule == \"report\" and .path == \"qc/stats.txt\"" "$(last_launch)/events.jsonl" > /dev/null'
 new input-errors
 mkdir -p deep && p=deep && for i in $(seq 70); do p="$p/d"; done && mkdir -p "$p"
 { header input-errors; rule r '["deep"]' '["r.txt"]' '"touch r.txt"'; } > wf.toml

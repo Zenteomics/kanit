@@ -8,6 +8,7 @@ pub const records = @import("records.zig");
 pub const process = @import("process.zig");
 pub const cgroup = @import("cgroup.zig");
 pub const run = @import("run.zig");
+pub const reads = @import("reads.zig");
 pub const plan = @import("plan.zig");
 pub const monitor = @import("monitor.zig");
 pub const tracker = @import("tracker.zig");

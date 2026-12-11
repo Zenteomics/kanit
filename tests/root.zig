@@ -21,6 +21,7 @@ test {
     testing.refAllDecls(kanit.report);
     testing.refAllDecls(kanit.sys);
     testing.refAllDecls(kanit.run);
+    testing.refAllDecls(kanit.reads);
     testing.refAllDecls(kanit.container);
     testing.refAllDecls(kanit.clean);
     testing.refAllDecls(kanit.logs);

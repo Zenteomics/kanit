@@ -34,6 +34,7 @@ const plan = @import("plan.zig");
 const model = @import("model.zig");
 const html = @import("html.zig");
 const monitor = @import("monitor.zig");
+const reads = @import("reads.zig");
 const units = @import("units.zig");
 const term = @import("term.zig");
 const schedule = @import("schedule.zig");
@@ -50,6 +51,7 @@ pub const Options = struct {
     retry_on: workflow.RetryOn = workflow.RetryOn.initFull(),
     min_free_disk_mib: ?u64 = null,
     ceiling: cgroup.Ceiling = .{},
+    check_reads: bool = false,
     timeout_s: ?u64 = null,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
@@ -318,6 +320,10 @@ const Engine = struct {
     disk_floor_mib: ?u64 = null,
     disk_free_mib: u64 = 0,
     disk_reserved_mib: u64 = 0,
+    reads: ?reads.Watch = null,
+    reading: ?usize = null,
+    read_seen: std.StringHashMapUnmanaged(void) = .empty,
+    undeclared: u32 = 0,
 
     tasks: []Task,
     holders: []Holder,
@@ -845,6 +851,10 @@ const Engine = struct {
     // --- Starting attempts ---
 
     fn start(self: *Engine, i: usize) !void {
+        if (self.reads != null) {
+            try self.checkReads();
+            self.reading = i;
+        }
         self.prepareAndSpawn(i) catch |err| {
             if (err == error.OutOfMemory) return err;
             self.failToStart(i, try std.fmt.allocPrint(self.a, "cannot prepare the attempt: {s}", .{sys.errorText(err)}));
@@ -1791,6 +1801,24 @@ const Engine = struct {
         };
     }
 
+    fn checkReads(self: *Engine) !void {
+        const w = if (self.reads) |*w| w else return;
+        var read: std.ArrayList([]const u8) = .empty;
+        defer read.deinit(self.gpa);
+        try w.drain(self.gpa, self.a, &read);
+        const i = self.reading orelse return;
+        const r = self.rule(i);
+        for (read.items) |path| {
+            if (reads.declared(r, path, self.tasks[i].dir)) continue;
+            const key = try std.fmt.allocPrint(self.a, "{s}\x00{s}", .{ r.name, path });
+            if ((try self.read_seen.getOrPut(self.gpa, key)).found_existing) continue;
+            self.undeclared += 1;
+            const shown = if (reads.within(path, self.wf.root) and path.len > self.wf.root.len) path[self.wf.root.len + 1 ..] else path;
+            self.events.emit("undeclared_read", .{ .rule = r.name, .path = shown });
+            self.log.text().print("reads {s} without declaring it", .{shown}) catch {};
+            self.say(.warning, i, .{});
+        }
+    }
     // --- Control ---
 
     fn readControl(self: *Engine) !void {
@@ -1989,6 +2017,7 @@ const Engine = struct {
             const rp = t.ended orelse continue;
             if (t.kill_at != null and stillRuns(t)) continue;
             t.ended = null;
+            try self.checkReads();
             try self.finish(i, rp);
         }
     }
@@ -2465,10 +2494,12 @@ const Engine = struct {
             try fds.append(self.gpa, .{ .fd = self.sigfd, .events = linux.POLL.IN, .revents = 0 });
             for (self.holders) |h| if (h.st == .loading and h.pipe >= 0) try fds.append(self.gpa, .{ .fd = h.pipe, .events = linux.POLL.IN, .revents = 0 });
             if (self.control_watch >= 0) try fds.append(self.gpa, .{ .fd = self.control_watch, .events = linux.POLL.IN, .revents = 0 });
+            if (self.reads) |w| try fds.append(self.gpa, .{ .fd = w.fd, .events = linux.POLL.IN, .revents = 0 });
             process.wait(fds.items, self.nextDeadline());
             self.signals(process.readSignals(self.sigfd));
             for (fds.items[1..]) |f| if (f.revents != 0) {
                 if (f.fd == self.control_watch) try self.readControl();
+                if (self.reads) |w| if (f.fd == w.fd) try self.checkReads();
                 for (self.holders, 0..) |h, hi| if (h.pipe == f.fd) try self.holderReady(hi);
             };
             try self.reapAll();
@@ -3116,6 +3147,12 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         }
     }
     defer if (engine.control_watch >= 0) sys.close(engine.control_watch);
+    if (opts.check_reads) engine.reads = reads.Watch.init(gpa, a, wf.root) catch |err| blk: {
+        std.debug.print("kanit: cannot watch the working directory for --check-reads ({s}); it reports nothing\n", .{sys.errorText(err)});
+        break :blk null;
+    };
+    defer if (engine.reads) |*w| w.deinit(gpa);
+    defer engine.read_seen.deinit(gpa);
     engine.next_sample_ns = engine.last_save_ns + sample_interval_ns;
     engine.last_sample_ns = engine.last_save_ns;
     if (engine.tree) |run_tree| engine.last_cpu_us = cgroup.cpuUsage(gpa, run_tree.root);
@@ -3251,6 +3288,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     for (engine.leftover_cgroups.items) |path| cgroup.removePath(gpa, path) catch {};
     if (engine.control_watch >= 0) engine.readControl() catch {};
 
+    if (engine.undeclared > 0 and engine.fatal == null) engine.fatal = try std.fmt.allocPrint(a, "--check-reads found {d} undeclared read{s}", .{ engine.undeclared, if (engine.undeclared == 1) "" else "s" });
     var counts: [@typeInfo(Status).@"enum".fields.len]usize = @splat(0);
     for (engine.tasks) |t| counts[@intFromEnum(t.status)] += 1;
     const failed = counts[@intFromEnum(Status.failed)] + counts[@intFromEnum(Status.blocked)] + counts[@intFromEnum(Status.not_started)];
