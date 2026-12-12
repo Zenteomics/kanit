@@ -56,8 +56,8 @@ have_images() { command -v podman > /dev/null && podman image exists "$@" 2> /de
 leftovers() { podman ps --all --quiet --filter "label=kanit.workdir=$PWD" | wc -l; }
 drop_alias() {
   local id
-  id=$(podman image inspect --format '{{.Id}}' localhost/workz-check:alias 2> /dev/null) || return 0
-  podman untag "$id" localhost/workz-check:alias
+  id=$(podman image inspect --format '{{.Id}}' localhost/kanit-check:alias 2> /dev/null) || return 0
+  podman untag "$id" localhost/kanit-check:alias
 }
 crule() { rule "$1" "$2" "$3" "$4" "container = \"${5:-$img}\"
 ${6:-}"; }
@@ -214,13 +214,13 @@ check "a container rule writes its output, owned by the user, and logs its stdou
 check "a container sees a read-only working directory and no network" 'grep -q read-only "$a/stdout.log" && grep -q no-net "$a/stdout.log" && [ ! -e rogue.txt ]'
 check "the attempt counters cover the container, not only the podman client" 'jq -e ".cpu_source == \"cgroup\" and .cpu_s > .rusage.cpu_s and .cpu_s > 0.1" "$a/record.json" > /dev/null'
 check "a finished container is removed" '[ "$(leftovers)" = 0 ]'
-podman tag "$img" localhost/workz-check:alias
-{ header container; crule up '["in.txt"]' '["out/up.txt"]' '"tr a-z A-Z < in.txt > out/up.txt; echo to-stdout; head -c 60000000 /dev/zero | gzip -1 > /dev/null; if touch rogue.txt 2>/dev/null; then echo writable; else echo read-only; fi; if (exec 3<>/dev/tcp/1.1.1.1/53) 2>/dev/null; then echo net; else echo no-net; fi"' localhost/workz-check:alias; } > alias.toml
+podman tag "$img" localhost/kanit-check:alias
+{ header container; crule up '["in.txt"]' '["out/up.txt"]' '"tr a-z A-Z < in.txt > out/up.txt; echo to-stdout; head -c 60000000 /dev/zero | gzip -1 > /dev/null; if touch rogue.txt 2>/dev/null; then echo writable; else echo read-only; fi; if (exec 3<>/dev/tcp/1.1.1.1/53) 2>/dev/null; then echo net; else echo no-net; fi"' localhost/kanit-check:alias; } > alias.toml
 "$kanit" run alias.toml "${iso[@]}" -q --json > s3.json
 drop_alias
 check "a retagged image with the same ID keeps its rule reused" '[ "$(status_of s3.json reused)" = 1 ]'
 if have_images "$img2"; then
-podman tag "$img2" localhost/workz-check:alias
+podman tag "$img2" localhost/kanit-check:alias
 "$kanit" plan alias.toml --rules > plan.txt
 check "a tag that now names another image reruns its rule" 'grep -qE "^up +run +command changed$" plan.txt'
 drop_alias
@@ -266,10 +266,10 @@ sed -i 's/memory = "64M"/memory = "1G"/' wf.toml
 check "a container rule is sized by its cgroup peak, not by the client's RSS" 'jq -e ".[0].step == \"big\" and .[0].used_basis == \"cgroup\" and .[0].used_mib > 300 and .[0].suggest_mib >= .[0].used_mib" suggest.json > /dev/null'
 
 new container-mounts
-echo "workz-check release" > os-release
+echo "kanit-check release" > os-release
 { header container-mounts; crule m '[]' '["m.txt"]' '"cat /etc/os-release > m.txt"' "" 'mounts = { "os-release" = "/etc/os-release" }'; } > wf.toml
 "$kanit" run wf.toml "${iso[@]}" -q --json > s1.json
-check "a mount places a host file over a path in the image" '[ "$(cat m.txt)" = "workz-check release" ]'
+check "a mount places a host file over a path in the image" '[ "$(cat m.txt)" = "kanit-check release" ]'
 
 new container-failures
 { header container-failures
@@ -446,7 +446,7 @@ check "a service that is not ready within its timeout fails its users and is rem
 new service-retry-start
 echo mounted-ok > flag.txt
 { header service-retry-start
-  service seg '"case $WORKZ_SERVICE_STOP in *-1.stop) echo first start fails >&2; exit 3 ;; esac; cat /etc/workz-flag >&2; ipcmk -M 1048576"' 64M | sed 's/^memory = "64M"$/&\nretries = 1\nmounts = { "flag.txt" = "\/etc\/workz-flag" }/'
+  service seg '"case $WORKZ_SERVICE_STOP in *-1.stop) echo first start fails >&2; exit 3 ;; esac; cat /etc/kanit-flag >&2; ipcmk -M 1048576"' 64M | sed 's/^memory = "64M"$/&\nretries = 1\nmounts = { "flag.txt" = "\/etc\/kanit-flag" }/'
   srule u '[]' '["u.txt"]' '"ipcs -m > u.txt"' seg
 } > wf.toml
 timeout 60 "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> /dev/null
@@ -919,16 +919,16 @@ new budget
 rc=$?
 "$kanit" plan big.toml --budget --max-memory 1G > pb-big.txt
 pbig=$?
-{ header reuse-budget; rule big '[]' '["b.txt"]' '"touch b.txt"' 'threads = 8'; } | sed 's/^threads = 1$//; s/memory = "64M"/memory = "1G"/' > wf.toml
-"$kanit" run wf.toml --no-isolation --max-threads 8 --max-memory 2G -q --json > s1.json
+{ header reuse-budget; rule big '[]' '["b.txt"]' '"touch b.txt"' 'threads = 2'; } | sed 's/^threads = 1$//; s/memory = "64M"/memory = "1G"/' > wf.toml
+"$kanit" run wf.toml --no-isolation --max-threads 2 --max-memory 2G -q --json > s1.json
 "$kanit" plan wf.toml --budget --max-threads 1 --max-memory 100M > pb-reused.txt
 preused=$?
 "$kanit" run wf.toml --no-isolation --max-threads 1 --max-memory 100M -q --json > s2.json
 rrc=$?
 { header sizes; rule r '[]' '["r.txt"]' '"touch r.txt"'; } > small.toml
-"$kanit" run small.toml --no-isolation --max-memory 1024T -q --json > s3.json
+"$kanit" run small.toml --no-isolation --max-memory 1024T -q --json > s3.json 2> s3.err
 mrc=$?
-check "a rule larger than the budget is refused before the run and fails plan --budget; a reusable launch fits any budget in both; a 1024T budget runs" '[ $rc = 2 ] && grep -q "needs 8192 MiB" err.txt && [ $pbig = 1 ] && [ $preused = 0 ] && [ $rrc = 0 ] && [ "$(status_of s2.json reused)" = 1 ] && [ $mrc = 0 ]'
+check "a rule larger than the budget is refused before the run and fails plan --budget; a reusable launch fits any budget in both; a 1024T budget runs unless the caller's cgroup is smaller" '[ $rc = 2 ] && grep -q "needs 8192 MiB" err.txt && [ $pbig = 1 ] && [ $preused = 0 ] && [ $rrc = 0 ] && [ "$(status_of s2.json reused)" = 1 ] && { [ $mrc = 0 ] || { [ $mrc = 2 ] && grep -q "the cgroup kanit starts in allows" s3.err; }; }'
 
 new shared-sizes
 { header shared-sizes
@@ -981,8 +981,8 @@ check "work handed to another supervisor is reported as idle" '[ "$(status_of s.
 
 new slice
 { header slice; rule a '[]' '["a.txt"]' '"touch a.txt"'; } > wf.toml
-"$kanit" run wf.toml "${iso[@]}" --slice workz-validation.slice -q --json > s.json
-check "--slice places the run in the named slice and the summary has the engine's cost" 'jq -r "select(.event == \"launch_started\") | .cgroup" "$(last_launch)/events.jsonl" | grep -q "/workz-validation.slice/" && jq -e ".engine_cost.cpu_s > 0 and .engine_cost.max_rss_mib > 0" s.json > /dev/null'
+"$kanit" run wf.toml "${iso[@]}" --slice kanit-validation.slice -q --json > s.json
+check "--slice places the run in the named slice and the summary has the engine's cost" 'jq -r "select(.event == \"launch_started\") | .cgroup" "$(last_launch)/events.jsonl" | grep -q "/kanit-validation.slice/" && jq -e ".engine_cost.cpu_s > 0 and .engine_cost.max_rss_mib > 0" s.json > /dev/null'
 
 new outer-scope
 { header outer-scope; rule a '[]' '["a.txt"]' '"touch a.txt"'; } > wf.toml
@@ -996,11 +996,11 @@ check "a run inside a caller's memory limit takes three quarters of it as its de
 
 new stage-marker
 { header stage-marker; rule a '[]' '["a.txt"]' '"cat /proc/self/cgroup > a.txt"'; } > wf.toml
-WORKZ_STAGE=inner "$kanit" run wf.toml "${iso[@]}" -q --json > s1.json
+KANIT_STAGE=inner "$kanit" run wf.toml "${iso[@]}" -q --json > s1.json
 scope1=$(jq -r 'select(.event == "launch_started") | .cgroup' "$(last_launch)/events.jsonl")
-WORKZ_STAGE=inner:workz-1-1 "$kanit" run wf.toml "${iso[@]}" --rerun -q --json > s2.json
+KANIT_STAGE=inner:kanit-1-1 "$kanit" run wf.toml "${iso[@]}" --rerun -q --json > s2.json
 scope2=$(jq -r 'select(.event == "launch_started") | .cgroup' "$(last_launch)/events.jsonl")
-check "an inherited isolation marker does not skip the run's scope, and the records directory is private" '[ "$(status_of s1.json completed)" = 1 ] && [[ "$scope1" == */workz-*.scope* ]] && [ "$(status_of s2.json completed)" = 1 ] && [[ "$scope2" == */workz-*.scope* ]] && [[ "$scope2" != */workz-1-1.scope* ]] && [ "$(stat -c %a .kanit)" = 700 ]'
+check "an inherited isolation marker does not skip the run's scope, and the records directory is private" '[ "$(status_of s1.json completed)" = 1 ] && [[ "$scope1" == */kanit-*.scope* ]] && [ "$(status_of s2.json completed)" = 1 ] && [[ "$scope2" == */kanit-*.scope* ]] && [[ "$scope2" != */kanit-1-1.scope* ]] && [ "$(stat -c %a .kanit)" = 700 ]'
 
 new launcher-args
 mkdir bin
@@ -1261,7 +1261,7 @@ fi
 
 if want terminal; then
 if command -v tmux > /dev/null; then
-tm() { tmux -L "workz-check-$$" -f /dev/null "$@"; }
+tm() { tmux -L "kanit-check-$$" -f /dev/null "$@"; }
 start() { for _ in $(seq 30); do tm new-session -d "$@" 2> /dev/null && return 0; sleep 0.1; done; tm new-session -d "$@"; }
 screen() { tm capture-pane -p -t "$sess"; }
 wait_for() { local pattern=$1; wait_until 50 'screen | grep -q -- "$pattern"'; }
@@ -1277,7 +1277,7 @@ wait_until 50 '[ -d .kanit/launches ]'
 sess=w1; start -s "$sess" -x 100 -y 14 "NO_COLOR=1 \"$kanit\" watch -d . --interval 200; echo \$? > exit.txt; stty -a > stty.txt"
 check "the interactive view lists the running rule first with its last output and the reservations" 'wait_for "RUN  *slow .*to-stderr" && screen | grep -q "1 of 4 reserved" && screen | grep -q "64 MiB of 2.0 GiB reserved"'
 tm send-keys -t "$sess" Enter
-check "enter follows the selected attempt's standard error, and o switches to standard output" 'wait_for "slow .*attempt 1  RUN  stderr" && screen | grep -q "^to-stderr" && tm send-keys -t "$sess" o && wait_for "^to-stdout"'
+check "enter follows the selected attempt's standard error, and o switches to standard output" 'wait_for "slow .*attempt 1  *RUN  *stderr" && screen | grep -q "^to-stderr" && tm send-keys -t "$sess" o && wait_for "^to-stdout"'
 tm send-keys -t "$sess" q t
 check "t shows the timeline" 'wait_for "slow  *>>>"'
 wait $runner
@@ -1358,7 +1358,7 @@ check "on a terminal the footer is a table of the steps with their counts, then 
 wait_until 100 '[ -s exit.txt ]'
 
 tm kill-server 2> /dev/null
-rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/workz-check-$$"
+rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/kanit-check-$$"
 else skip "interactive watch (needs tmux)"; fi
 fi
 
