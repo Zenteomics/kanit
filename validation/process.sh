@@ -902,6 +902,13 @@ rc=$?
 "$kanit" run wf.toml "${iso[@]}" --min-free-disk 0 -q --json > s0.json 2> err0.txt
 check "a floor above the free space holds every rule and stops the launch with the space and the floor, and 0 turns the floor off" '[ $rc = 1 ] && jq -r .error s.json | grep -q "waits for disk with nothing running" && [ "$(status_of s0.json completed)" = 1 ] && [ -f s.txt ]'
 
+new disk-shared
+echo ref > ref.txt
+printf '[workflow]\nname = "disk-shared"\nversion = "1"\n\n[shared.ref]\npath = "ref.txt"\n\n[[rules]]\nname = "a"\ninput = []\noutput = ["a.txt"]\nshell = "cat ref.txt > a.txt"\n[rules.resources]\nmemory = "64M"\nshared = ["ref"]\n\n[[rules]]\nname = "b"\ninput = []\noutput = ["b.txt"]\nshell = "cat ref.txt > b.txt"\ndisk = "1024T"\n[rules.resources]\nmemory = "64M"\nshared = ["ref"]\n' > wf.toml
+timeout 60 "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> err.txt
+rc=$?
+check "a rule held back by disk stops the launch while the shared input it needs stays loaded" '[ $rc = 1 ] && [ "$(status_of s.json completed)" = 1 ] && jq -r .error s.json | grep -q "rule b cannot start: it waits for disk with nothing running" && grep -q "\"shared_released\"" "$(last_launch)/events.jsonl"'
+
 new groups
 { printf '[workflow]\nname = "groups"\nversion = "1"\n\n[resource_groups.disk]\nmax = 1\n\n'
   for i in 1 2 3; do

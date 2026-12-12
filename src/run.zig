@@ -2125,6 +2125,14 @@ const Engine = struct {
         return n;
     }
 
+    fn busy(self: *Engine) usize {
+        self.keepListed(&self.active, .running, "active");
+        self.keepListed(&self.staged, .staging, "staged");
+        var n: usize = self.active.items.len + self.staged.items.len;
+        for (self.holders) |h| n += @intFromBool(h.pid > 0 and (h.users > 0 or h.st != .ready));
+        return n;
+    }
+
     // --- Tool versions ---
 
     fn queueVersion(self: *Engine, i: usize) !void {
@@ -2475,7 +2483,7 @@ const Engine = struct {
             self.releaseIdle(null);
             try self.admit();
             try self.saveState(false);
-            if (self.running() == 0) {
+            if (self.busy() == 0) {
                 var any_ready = false;
                 for (self.tasks) |t| any_ready = any_ready or t.status == .ready or t.status == .pending;
                 if (!any_ready or self.stopping) break;
@@ -2487,7 +2495,8 @@ const Engine = struct {
                         if (std.mem.eql(u8, why, "disk")) self.fatal = try std.fmt.allocPrint(self.a, "rule {s} cannot start: it waits for disk with nothing running: {d} MiB free in the working directory, with a floor of {d} MiB and a disk request of {d} MiB", .{ self.rule(i).name, self.disk_free_mib, self.disk_floor_mib orelse 0, self.rule(i).disk_mib });
                         break;
                     };
-                    break;
+                    if (self.running() == 0) break;
+                    self.beginStop();
                 }
                 continue;
             }
