@@ -324,6 +324,7 @@ const Engine = struct {
     reading: ?usize = null,
     read_seen: std.StringHashMapUnmanaged(void) = .empty,
     undeclared: u32 = 0,
+    starts: u64 = 0,
 
     tasks: []Task,
     holders: []Holder,
@@ -851,6 +852,7 @@ const Engine = struct {
     // --- Starting attempts ---
 
     fn start(self: *Engine, i: usize) !void {
+        self.starts += 1;
         if (self.reads != null) {
             try self.checkReads();
             self.reading = i;
@@ -982,13 +984,14 @@ const Engine = struct {
                 .netns = if (self.network) |n| n.netns else -1,
             };
         }
+        try self.by_pid.ensureUnusedCapacity(self.gpa, 1);
         t.pid = process.spawn(&spec) catch |err| {
             return self.failToStart(i, try std.fmt.allocPrint(self.a, "cannot start: {s} ({s})", .{ sys.errorText(err), sys.errnoName() }));
         };
         t.spawned = true;
         self.setStatus(i, .running);
         self.listActive(i);
-        try self.by_pid.put(self.gpa, t.pid, i);
+        self.by_pid.putAssumeCapacity(t.pid, i);
         if (self.guard) |gd| gd.note('+', t.pid);
         self.queueVersion(i) catch {};
         for (r.shared_index) |hi| self.holders[hi].served += 1;
@@ -1660,8 +1663,7 @@ const Engine = struct {
         var covered = schedule.covers(r.retry_on orelse self.opts.retry_on, kind);
         var grown: ?u64 = null;
         if (covered and if (kind) |k| k == .memory else false) {
-            const cap = r.memory_max_mib orelse self.budget.memory_mib -| if (r.container != null) container_client_mib else 0;
-            grown = schedule.grownMemory(t.memory_mib, cap);
+            grown = schedule.grownMemory(t.memory_mib, r.memory_max_mib, self.budget.memory_mib -| if (r.container != null) container_client_mib else 0);
             covered = grown != null;
         }
         if (schedule.retried(t.attempts, t.max_attempts, t.cancelled, self.stopping, t.lost_service != null, covered)) {
@@ -2123,6 +2125,14 @@ const Engine = struct {
         return n;
     }
 
+    fn busy(self: *Engine) usize {
+        self.keepListed(&self.active, .running, "active");
+        self.keepListed(&self.staged, .staging, "staged");
+        var n: usize = self.active.items.len + self.staged.items.len;
+        for (self.holders) |h| n += @intFromBool(h.pid > 0 and (h.users > 0 or h.st != .ready));
+        return n;
+    }
+
     // --- Tool versions ---
 
     fn queueVersion(self: *Engine, i: usize) !void {
@@ -2468,15 +2478,16 @@ const Engine = struct {
         self.signals(process.readSignals(self.sigfd));
         if (self.control_watch >= 0) try self.readControl();
         while (true) {
+            const starts = self.starts;
             try self.updateReadiness();
             self.releaseIdle(null);
             try self.admit();
             try self.saveState(false);
-            if (self.running() == 0) {
+            if (self.busy() == 0) {
                 var any_ready = false;
                 for (self.tasks) |t| any_ready = any_ready or t.status == .ready or t.status == .pending;
                 if (!any_ready or self.stopping) break;
-                idle_passes += 1;
+                idle_passes = if (self.starts == starts) idle_passes + 1 else 0;
                 if (idle_passes >= 2) {
                     self.fatal = "ready rules cannot fit the budget";
                     for (self.tasks, 0..) |t, i| if (t.status == .ready) if (self.blocker(i)) |why| {
@@ -2484,7 +2495,8 @@ const Engine = struct {
                         if (std.mem.eql(u8, why, "disk")) self.fatal = try std.fmt.allocPrint(self.a, "rule {s} cannot start: it waits for disk with nothing running: {d} MiB free in the working directory, with a floor of {d} MiB and a disk request of {d} MiB", .{ self.rule(i).name, self.disk_free_mib, self.disk_floor_mib orelse 0, self.rule(i).disk_mib });
                         break;
                     };
-                    break;
+                    if (self.running() == 0) break;
+                    self.beginStop();
                 }
                 continue;
             }

@@ -16,7 +16,7 @@ Two changes need action:
 ### Added
 
 - A rule's `retry_on`, or `run --retry-on`, names the failures its retries cover: `memory`, `timeout`, `signal`, `exit` and `output`; without either, every failure is retried, as before.
-- An attempt killed for memory runs again with twice its memory, up to the rule's `memory_max` or the run's memory budget; its `request.json` and the `task_retry` event name the new size.
+- An attempt killed for memory runs again with twice its memory, up to the smaller of the rule's `memory_max` and the run's memory budget; its `request.json` and the `task_retry` event name the new size.
 - kanit starts no rule while the working directory's file system has less free space than `--min-free-disk`, by default the smaller of 10 GiB and 5% of it, and a rule's `disk` request reserves the space it expects to write; a launch held back for disk with nothing running stops and names the free space and the floor.
 - `kanit run --check-reads` reruns the selected rules one at a time and reports each file a rule reads in the working directory without declaring it, as a `WARN` row and an `undeclared_read` event, also through a container's mounts; the run exits 1 when it finds one.
 

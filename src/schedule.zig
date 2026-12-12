@@ -169,9 +169,10 @@ pub fn retried(attempts: u32, max_attempts: u32, cancelled: bool, stopping: bool
     return covered and !cancelled and !stopping and !lost_service and attempts < max_attempts;
 }
 
-pub fn grownMemory(current_mib: u64, cap_mib: u64) ?u64 {
-    if (current_mib >= cap_mib) return null;
-    return @min(current_mib * 2, cap_mib);
+pub fn grownMemory(current_mib: u64, memory_max_mib: ?u64, room_mib: u64) ?u64 {
+    const cap = if (memory_max_mib) |m| @min(m, room_mib) else room_mib;
+    if (current_mib >= cap) return null;
+    return @min(current_mib * 2, cap);
 }
 
 pub const container_stop_ns: i128 = 10 * std.time.ns_per_s;
