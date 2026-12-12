@@ -984,13 +984,14 @@ const Engine = struct {
                 .netns = if (self.network) |n| n.netns else -1,
             };
         }
+        try self.by_pid.ensureUnusedCapacity(self.gpa, 1);
         t.pid = process.spawn(&spec) catch |err| {
             return self.failToStart(i, try std.fmt.allocPrint(self.a, "cannot start: {s} ({s})", .{ sys.errorText(err), sys.errnoName() }));
         };
         t.spawned = true;
         self.setStatus(i, .running);
         self.listActive(i);
-        try self.by_pid.put(self.gpa, t.pid, i);
+        self.by_pid.putAssumeCapacity(t.pid, i);
         if (self.guard) |gd| gd.note('+', t.pid);
         self.queueVersion(i) catch {};
         for (r.shared_index) |hi| self.holders[hi].served += 1;
