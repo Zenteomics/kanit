@@ -324,6 +324,7 @@ const Engine = struct {
     reading: ?usize = null,
     read_seen: std.StringHashMapUnmanaged(void) = .empty,
     undeclared: u32 = 0,
+    starts: u64 = 0,
 
     tasks: []Task,
     holders: []Holder,
@@ -851,6 +852,7 @@ const Engine = struct {
     // --- Starting attempts ---
 
     fn start(self: *Engine, i: usize) !void {
+        self.starts += 1;
         if (self.reads != null) {
             try self.checkReads();
             self.reading = i;
@@ -2468,6 +2470,7 @@ const Engine = struct {
         self.signals(process.readSignals(self.sigfd));
         if (self.control_watch >= 0) try self.readControl();
         while (true) {
+            const starts = self.starts;
             try self.updateReadiness();
             self.releaseIdle(null);
             try self.admit();
@@ -2476,7 +2479,7 @@ const Engine = struct {
                 var any_ready = false;
                 for (self.tasks) |t| any_ready = any_ready or t.status == .ready or t.status == .pending;
                 if (!any_ready or self.stopping) break;
-                idle_passes += 1;
+                idle_passes = if (self.starts == starts) idle_passes + 1 else 0;
                 if (idle_passes >= 2) {
                     self.fatal = "ready rules cannot fit the budget";
                     for (self.tasks, 0..) |t, i| if (t.status == .ready) if (self.blocker(i)) |why| {

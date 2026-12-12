@@ -635,9 +635,9 @@ links = { "i" = "in.txt" }'; } > wf.toml
 timeout 10 "$kanit" logs w --follow > f.txt
 frc=$?
 check "an attempt that cannot start ends with its record, and logs --follow returns" 'r="$(last_launch)/attempts/w/001/record.json"; [ "$(jq -r .status "$r")" = failed ] && [ "$(jq -r .started "$r")" = null ] && [ $frc = 0 ]'
-sed -i 's/^workdir = "work"$/&\nretries = 1/' wf.toml
+sed -i 's/^workdir = "work"$/&\nretries = 2/' wf.toml
 "$kanit" run wf.toml "${iso[@]}" -q --json > s2.json 2> /dev/null
-check "an attempt that cannot start uses the rule's retries, and each attempt keeps its record" 'l="$(last_launch)/attempts/w"; [ "$(status_of s2.json failed)" = 1 ] && [ "$(jq -r .status "$l/001/record.json")" = failed ] && [ "$(jq -r .status "$l/002/record.json")" = failed ] && jq -e "select(.event == \"task_retry\")" "$(last_launch)/events.jsonl" > /dev/null'
+check "an attempt that cannot start uses all the rule's retries, and each attempt keeps its record" 'l="$(last_launch)/attempts/w"; [ "$(status_of s2.json failed)" = 1 ] && [ "$(jq -r .error s2.json)" = null ] && [ "$(jq -r .status "$l/001/record.json" "$l/002/record.json" "$l/003/record.json" 2> /dev/null | tr "\n" " ")" = "failed failed failed " ] && jq -e "select(.event == \"task_retry\")" "$(last_launch)/events.jsonl" > /dev/null'
 echo ref > ref.txt
 printf '[workflow]\nname = "start-record"\nversion = "1"\n\n[shared.ref]\npath = "ref.txt"\n\n[[rules]]\nname = "w"\ninput = ["in.txt"]\noutput = ["work/o.txt"]\nshell = "true"\nworkdir = "work"\nlinks = { "i" = "in.txt" }\nretries = 1\n[rules.resources]\nmemory = "64M"\nshared = ["ref"]\n' > shared.toml
 "$kanit" run shared.toml "${iso[@]}" -q --json > s3.json 2> /dev/null
