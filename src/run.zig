@@ -1662,8 +1662,7 @@ const Engine = struct {
         var covered = schedule.covers(r.retry_on orelse self.opts.retry_on, kind);
         var grown: ?u64 = null;
         if (covered and if (kind) |k| k == .memory else false) {
-            const cap = r.memory_max_mib orelse self.budget.memory_mib -| if (r.container != null) container_client_mib else 0;
-            grown = schedule.grownMemory(t.memory_mib, cap);
+            grown = schedule.grownMemory(t.memory_mib, r.memory_max_mib, self.budget.memory_mib -| if (r.container != null) container_client_mib else 0);
             covered = grown != null;
         }
         if (schedule.retried(t.attempts, t.max_attempts, t.cancelled, self.stopping, t.lost_service != null, covered)) {
