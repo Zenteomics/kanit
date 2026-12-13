@@ -550,7 +550,16 @@ pub const Cutoff = struct {
                         continue;
                     },
                 }
-                if (o.sha256 == null) o.sha256 = try st.allocator().dupe(u8, &try sys.sha256File(gpa, o.path));
+                if (o.sha256 == null) {
+                    const d = sys.sha256File(gpa, o.path) catch |err| switch (err) {
+                        error.FileNotFound => {
+                            complete = false;
+                            continue;
+                        },
+                        else => return err,
+                    };
+                    o.sha256 = try st.allocator().dupe(u8, &d);
+                }
                 try c.digests.put(a, o.path, try std.fmt.allocPrint(a, "sha256:{s}", .{o.sha256.?}));
             }
             if (store) e.outputs = outs;

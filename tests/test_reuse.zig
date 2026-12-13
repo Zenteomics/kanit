@@ -1611,3 +1611,28 @@ test "[edge] - [output check]: a FIFO or a directory at a digested output path r
     const dir = try s.dir("out");
     try testing.expect(try state.checkOutput(testing.allocator, &ids, .{ .path = dir, .id = "1:1:1:1", .sha256 = &digest }) == .changed);
 }
+
+test "[edge] - [cutoff]: an output clean removed before its digest was stored leaves the rule's digest unset" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try writeFiles(&s, &.{"in.txt"});
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, try cutFlow(a, "cat in.txt > up.txt", "cutoff = true\n"), &problem);
+    defer wf.deinit();
+    const rec = try s.dir(".kanit");
+    var st = try state.load(testing.allocator, rec);
+    defer st.deinit();
+    const up = try std.fs.path.join(a, &.{ s.path, "up.txt" });
+    var e = logEntry("k");
+    e.outputs = &.{.{ .path = up, .id = "1:2:3:4" }};
+    try st.data.rules.map.put(st.allocator(), "up", e);
+    try st.data.removed.map.put(st.allocator(), up, "1:2:3:4");
+    var ids = state.Identities.init(testing.allocator);
+    defer ids.deinit();
+    ids.removed = &st.data.removed;
+    const cut = try state.Cutoff.init(a, testing.allocator, &wf, &st, &ids, false);
+    try testing.expect(cut.outputs[0] == null);
+}
