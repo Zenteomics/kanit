@@ -782,6 +782,7 @@ const Engine = struct {
 
     fn admit(self: *Engine) !void {
         if (self.stopping) return;
+        if (self.reads != null) for (self.holders) |h| if (h.st == .stopping) return;
         self.refreshDisk();
         var ready: std.ArrayList(usize) = .empty;
         defer ready.deinit(self.gpa);
@@ -1014,6 +1015,7 @@ const Engine = struct {
     }
 
     fn failToStart(self: *Engine, i: usize, reason: []const u8) void {
+        self.reading = null;
         self.restorePrevious(i) catch {};
         const t = &self.tasks[i];
         if (schedule.retried(t.attempts, t.max_attempts, false, self.stopping, false, schedule.covers(self.rule(i).retry_on orelse self.opts.retry_on, null))) {
@@ -1806,15 +1808,18 @@ const Engine = struct {
 
     fn checkReads(self: *Engine) !void {
         const w = if (self.reads) |*w| w else return;
+        var scratch = std.heap.ArenaAllocator.init(self.gpa);
+        defer scratch.deinit();
         var read: std.ArrayList([]const u8) = .empty;
-        defer read.deinit(self.gpa);
-        try w.drain(self.gpa, self.a, &read);
+        try w.drain(self.gpa, scratch.allocator(), &read);
         const i = self.reading orelse return;
         const r = self.rule(i);
         for (read.items) |path| {
             if (reads.declared(r, path, self.tasks[i].dir)) continue;
-            const key = try std.fmt.allocPrint(self.a, "{s}\x00{s}", .{ r.name, path });
-            if ((try self.read_seen.getOrPut(self.gpa, key)).found_existing) continue;
+            const key = try std.fmt.allocPrint(scratch.allocator(), "{s}\x00{s}", .{ r.name, path });
+            const seen = try self.read_seen.getOrPut(self.gpa, key);
+            if (seen.found_existing) continue;
+            seen.key_ptr.* = try self.a.dupe(u8, key);
             self.undeclared += 1;
             const shown = if (reads.within(path, self.wf.root) and path.len > self.wf.root.len) path[self.wf.root.len + 1 ..] else path;
             self.events.emit("undeclared_read", .{ .rule = r.name, .path = shown });
@@ -2021,6 +2026,7 @@ const Engine = struct {
             if (t.kill_at != null and stillRuns(t)) continue;
             t.ended = null;
             try self.checkReads();
+            self.reading = null;
             try self.finish(i, rp);
         }
     }
@@ -3160,7 +3166,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         }
     }
     defer if (engine.control_watch >= 0) sys.close(engine.control_watch);
-    if (opts.check_reads) engine.reads = reads.Watch.init(gpa, a, wf.root) catch |err| blk: {
+    if (opts.check_reads) engine.reads = reads.Watch.init(gpa, wf.root) catch |err| blk: {
         std.debug.print("kanit: cannot watch the working directory for --check-reads ({s}); it reports nothing\n", .{sys.errorText(err)});
         break :blk null;
     };
