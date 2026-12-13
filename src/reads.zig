@@ -15,44 +15,58 @@ const mask = linux.IN.CLOSE_NOWRITE | linux.IN.CREATE | linux.IN.ONLYDIR | linux
 
 pub const Watch = struct {
     fd: sys.Fd,
-    dirs: std.AutoHashMapUnmanaged(i32, []const u8) = .empty,
+    dirs: std.AutoHashMapUnmanaged(i32, [:0]const u8) = .empty,
+    unwatched: u32 = 0,
+    overflowed: bool = false,
 
-    pub fn init(gpa: Allocator, a: Allocator, root: []const u8) !Watch {
+    pub fn init(gpa: Allocator, root: []const u8) !Watch {
         const fd: sys.Fd = @intCast(try sys.check(linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK)));
-        errdefer sys.close(fd);
         var self: Watch = .{ .fd = fd };
-        try self.addTree(gpa, a, root, 0);
+        errdefer self.deinit(gpa);
+        try self.addTree(gpa, root, 0);
         return self;
     }
 
     pub fn deinit(self: *Watch, gpa: Allocator) void {
+        var it = self.dirs.valueIterator();
+        while (it.next()) |d| gpa.free(d.*);
         self.dirs.deinit(gpa);
         sys.close(self.fd);
     }
 
-    fn addTree(self: *Watch, gpa: Allocator, a: Allocator, dir: []const u8, depth: usize) !void {
+    fn addTree(self: *Watch, gpa: Allocator, dir: []const u8, depth: usize) !void {
         if (depth > 64) return;
-        try self.add(gpa, a, dir);
+        try self.add(gpa, dir);
         const p = try sys.z(gpa, dir);
         defer gpa.free(p);
         const dfd: sys.Fd = @intCast(sys.check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true, .NOFOLLOW = true }, 0)) catch return);
         defer sys.close(dfd);
         var entries: sys.DirEntries = .{ .fd = dfd };
         while (try entries.next()) |e| {
-            if (std.mem.eql(u8, e.name, ".kanit") or std.mem.eql(u8, e.name, ".workz")) continue;
-            const child = try std.fs.path.join(a, &.{ dir, e.name });
+            if (records(e.name)) continue;
+            const child = try std.fs.path.join(gpa, &.{ dir, e.name });
+            defer gpa.free(child);
             const is_dir = e.kind == 4 or (e.kind == 0 and ((try sys.lstat(gpa, child)) orelse continue).isDir());
-            if (is_dir) try self.addTree(gpa, a, child, depth + 1);
+            if (is_dir) try self.addTree(gpa, child, depth + 1);
         }
     }
 
-    fn add(self: *Watch, gpa: Allocator, a: Allocator, dir: []const u8) !void {
-        const p = try a.dupeZ(u8, dir);
-        const wd = sys.check(linux.inotify_add_watch(self.fd, p, mask)) catch return;
-        try self.dirs.put(gpa, @intCast(wd), dir);
+    fn add(self: *Watch, gpa: Allocator, dir: []const u8) !void {
+        const p = try gpa.dupeZ(u8, dir);
+        const wd = sys.check(linux.inotify_add_watch(self.fd, p, mask)) catch {
+            gpa.free(p);
+            self.unwatched += 1;
+            return;
+        };
+        const gop = self.dirs.getOrPut(gpa, @intCast(wd)) catch |err| {
+            gpa.free(p);
+            return err;
+        };
+        if (gop.found_existing) gpa.free(gop.value_ptr.*);
+        gop.value_ptr.* = p;
     }
 
-    pub fn drain(self: *Watch, gpa: Allocator, a: Allocator, read: *std.ArrayList([]const u8)) !void {
+    pub fn drain(self: *Watch, gpa: Allocator, scratch: Allocator, read: *std.ArrayList([]const u8)) !void {
         var buf: [16384]u8 align(@alignOf(linux.inotify_event)) = undefined;
         while (true) {
             const n = sys.check(linux.read(self.fd, &buf, buf.len)) catch return;
@@ -61,19 +75,24 @@ pub const Watch = struct {
             while (off + @sizeOf(linux.inotify_event) <= n) {
                 const ev: *const linux.inotify_event = @ptrCast(@alignCast(&buf[off]));
                 off += @sizeOf(linux.inotify_event) + ev.len;
+                if (ev.mask & linux.IN.Q_OVERFLOW != 0) self.overflowed = true;
                 const dir = self.dirs.get(ev.wd) orelse continue;
                 const name = std.mem.sliceTo(buf[off - ev.len .. off], 0);
                 if (name.len == 0) continue;
-                const path = try std.fs.path.join(a, &.{ dir, name });
+                const path = try std.fs.path.join(scratch, &.{ dir, name });
                 if (ev.mask & linux.IN.ISDIR != 0) {
-                    if (ev.mask & linux.IN.CREATE != 0 and !std.mem.eql(u8, name, ".kanit") and !std.mem.eql(u8, name, ".workz")) try self.addTree(gpa, a, path, 0);
+                    if (ev.mask & linux.IN.CREATE != 0 and !records(name)) try self.addTree(gpa, path, 0);
                     continue;
                 }
-                if (ev.mask & linux.IN.CLOSE_NOWRITE != 0) try read.append(gpa, path);
+                if (ev.mask & linux.IN.CLOSE_NOWRITE != 0) try read.append(scratch, path);
             }
         }
     }
 };
+
+fn records(name: []const u8) bool {
+    return std.mem.eql(u8, name, ".kanit") or std.mem.eql(u8, name, ".workz");
+}
 
 pub fn declared(r: *const workflow.Rule, path: []const u8, attempt_dir: []const u8) bool {
     for (r.input_abs) |p| if (within(path, p)) return true;

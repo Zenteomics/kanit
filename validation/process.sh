@@ -1048,6 +1048,16 @@ echo hello > data.txt
 "$kanit" run wf.toml "${iso[@]}" --check-reads -q --json > s.json 2> err.txt
 rc=$?
 check "a check run reruns one rule at a time and fails, naming each file a rule reads without declaring it" '[ $rc = 1 ] && [ "$(status_of s.json completed)" = 2 ] && jq -r .error s.json | grep -q "found 1 undeclared read" && jq -e "select(.event == \"undeclared_read\") | .rule == \"report\" and .path == \"qc/stats.txt\"" "$(last_launch)/events.jsonl" > /dev/null'
+echo ref > ref.txt
+printf '[workflow]\nname = "check-reads"\nversion = "1"\n\n[shared.ref]\npath = "ref.txt"\n\n[[rules]]\nname = "a"\noutput = ["a.txt"]\nshell = "echo a > a.txt"\n[rules.resources]\nmemory = "64M"\n\n[[rules]]\nname = "b"\ninput = ["a.txt"]\noutput = ["b.txt"]\nshell = "cat a.txt ref.txt > b.txt"\n[rules.resources]\nmemory = "64M"\nshared = ["ref"]\n\n[[rules]]\nname = "c"\ninput = ["b.txt"]\noutput = ["c.txt"]\nshell = "cat b.txt > c.txt; sleep 0.5"\n[rules.resources]\nmemory = "64M"\n' > between.toml
+"$kanit" run between.toml "${iso[@]}" --check-reads -q --json > s2.json 2> err2.txt
+rc2=$?
+check "a check run charges no read of kanit's own to a rule, such as a shared input loading or stopping" '[ $rc2 = 0 ] && [ "$(status_of s2.json completed)" = 3 ] && ! grep -q "\"undeclared_read\"" "$(last_launch)/events.jsonl"'
+mkdir locked && chmod 000 locked
+"$kanit" run between.toml "${iso[@]}" --check-reads -q --json > s3.json 2> err3.txt
+rc3=$?
+chmod 755 locked
+check "a check run warns about a directory it cannot watch" '[ $rc3 = 0 ] && grep -q "could not watch 1 directory" err3.txt'
 new input-errors
 mkdir -p deep && p=deep && for i in $(seq 70); do p="$p/d"; done && mkdir -p "$p"
 { header input-errors; rule r '["deep"]' '["r.txt"]' '"touch r.txt"'; } > wf.toml
