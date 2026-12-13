@@ -3307,6 +3307,16 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     for (engine.leftover_cgroups.items) |path| cgroup.removePath(gpa, path) catch {};
     if (engine.control_watch >= 0) engine.readControl() catch {};
 
+    if (engine.reads) |w| {
+        if (w.unwatched > 0) {
+            engine.log.text().print("--check-reads could not watch {d} director{s} (permissions, or fs.inotify.max_user_watches); reads there went unseen", .{ w.unwatched, if (w.unwatched == 1) "y" else "ies" }) catch {};
+            engine.log.emit(.warning, .{}, .{});
+        }
+        if (w.overflowed) {
+            engine.log.text().writeAll("--check-reads missed reads: the kernel's event queue overflowed") catch {};
+            engine.log.emit(.warning, .{}, .{});
+        }
+    }
     if (engine.undeclared > 0 and engine.fatal == null) engine.fatal = try std.fmt.allocPrint(a, "--check-reads found {d} undeclared read{s}", .{ engine.undeclared, if (engine.undeclared == 1) "" else "s" });
     var counts: [@typeInfo(Status).@"enum".fields.len]usize = @splat(0);
     for (engine.tasks) |t| counts[@intFromEnum(t.status)] += 1;

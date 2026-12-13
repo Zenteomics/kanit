@@ -16,6 +16,8 @@ const mask = linux.IN.CLOSE_NOWRITE | linux.IN.CREATE | linux.IN.ONLYDIR | linux
 pub const Watch = struct {
     fd: sys.Fd,
     dirs: std.AutoHashMapUnmanaged(i32, [:0]const u8) = .empty,
+    unwatched: u32 = 0,
+    overflowed: bool = false,
 
     pub fn init(gpa: Allocator, root: []const u8) !Watch {
         const fd: sys.Fd = @intCast(try sys.check(linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK)));
@@ -53,6 +55,7 @@ pub const Watch = struct {
         const p = try gpa.dupeZ(u8, dir);
         const wd = sys.check(linux.inotify_add_watch(self.fd, p, mask)) catch {
             gpa.free(p);
+            self.unwatched += 1;
             return;
         };
         const gop = self.dirs.getOrPut(gpa, @intCast(wd)) catch |err| {
@@ -72,6 +75,7 @@ pub const Watch = struct {
             while (off + @sizeOf(linux.inotify_event) <= n) {
                 const ev: *const linux.inotify_event = @ptrCast(@alignCast(&buf[off]));
                 off += @sizeOf(linux.inotify_event) + ev.len;
+                if (ev.mask & linux.IN.Q_OVERFLOW != 0) self.overflowed = true;
                 const dir = self.dirs.get(ev.wd) orelse continue;
                 const name = std.mem.sliceTo(buf[off - ev.len .. off], 0);
                 if (name.len == 0) continue;

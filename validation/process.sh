@@ -1053,6 +1053,11 @@ printf '[workflow]\nname = "check-reads"\nversion = "1"\n\n[shared.ref]\npath = 
 "$kanit" run between.toml "${iso[@]}" --check-reads -q --json > s2.json 2> err2.txt
 rc2=$?
 check "a check run charges no read of kanit's own to a rule, such as a shared input loading or stopping" '[ $rc2 = 0 ] && [ "$(status_of s2.json completed)" = 3 ] && ! grep -q "\"undeclared_read\"" "$(last_launch)/events.jsonl"'
+mkdir locked && chmod 000 locked
+"$kanit" run between.toml "${iso[@]}" --check-reads -q --json > s3.json 2> err3.txt
+rc3=$?
+chmod 755 locked
+check "a check run warns about a directory it cannot watch" '[ $rc3 = 0 ] && grep -q "could not watch 1 directory" err3.txt'
 new input-errors
 mkdir -p deep && p=deep && for i in $(seq 70); do p="$p/d"; done && mkdir -p "$p"
 { header input-errors; rule r '["deep"]' '["r.txt"]' '"touch r.txt"'; } > wf.toml
