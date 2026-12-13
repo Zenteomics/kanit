@@ -928,6 +928,7 @@ fn hold(paths: []const [:0]const u8) Exit {
         const fd_rc = linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0);
         if (linux.errno(fd_rc) != .SUCCESS) return fail("cannot open shared input {s}", .{p});
         const fd: i32 = @intCast(fd_rc);
+        defer _ = linux.close(fd);
         var s: linux.Statx = undefined;
         if (linux.errno(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{ .TYPE = true, .SIZE = true }, &s)) != .SUCCESS) return fail("cannot read shared input {s}", .{p});
         if (s.mode & linux.S.IFMT != linux.S.IFREG) return fail("shared input {s} is not a regular file", .{p});
