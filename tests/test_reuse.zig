@@ -1595,3 +1595,19 @@ test "[unit] - [clean]: --intermediates removes the scratch of a completed attem
     try testing.expect(!sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L/attempts/ok/001/scratch" })));
     try testing.expect(sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L/attempts/bad/001/scratch/tmp.bin" })));
 }
+
+test "[edge] - [output check]: a FIFO or a directory at a digested output path reads as changed, without opening it" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var ids = state.Identities.init(testing.allocator);
+    defer ids.deinit();
+    const digest = sys.sha256Bytes("A");
+    const fifo = try std.fs.path.join(testing.allocator, &.{ s.path, "fifo" });
+    try s.files.append(testing.allocator, fifo);
+    const z = try testing.allocator.dupeZ(u8, fifo);
+    defer testing.allocator.free(z);
+    _ = try sys.check(std.os.linux.mknodat(std.os.linux.AT.FDCWD, z, std.os.linux.S.IFIFO | 0o600, 0));
+    try testing.expect(try state.checkOutput(testing.allocator, &ids, .{ .path = fifo, .id = "1:1:1:1", .sha256 = &digest }) == .changed);
+    const dir = try s.dir("out");
+    try testing.expect(try state.checkOutput(testing.allocator, &ids, .{ .path = dir, .id = "1:1:1:1", .sha256 = &digest }) == .changed);
+}

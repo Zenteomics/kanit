@@ -690,6 +690,8 @@ pub fn checkOutput(gpa: Allocator, ids: *Identities, o: Output) !OutputCheck {
     const now = (try ids.get(o.path)) orelse return .missing;
     if (std.mem.eql(u8, now, o.id)) return .intact;
     const want = o.sha256 orelse return .changed;
+    const kind = (try sys.stat(gpa, o.path)) orelse return .missing;
+    if (!kind.isReg()) return .changed;
     const d = try sys.sha256File(gpa, o.path);
     return if (std.mem.eql(u8, want, &d)) .{ .refreshed = now } else .changed;
 }
