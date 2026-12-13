@@ -1297,13 +1297,14 @@ const Engine = struct {
     }
 
     fn stopHolder(self: *Engine, h: *Holder) void {
+        const loading = h.st == .loading;
         h.st = .stopping;
         if (h.stop_fd >= 0) {
             sys.close(h.stop_fd);
             h.stop_fd = -1;
         }
         if (h.container_name) |name| {
-            if (h.pipe >= 0) self.helper(container.stopAsync(self.a, self.podman.?, name, self.opts.grace_s, &self.envp, self.devnull));
+            if (loading) self.helper(container.stopAsync(self.a, self.podman.?, name, self.opts.grace_s, &self.envp, self.devnull));
         } else process.signalPid(h.pid, .TERM);
         h.kill_at = sys.monoNs() + (@as(i128, self.opts.grace_s) + 10) * std.time.ns_per_s;
     }

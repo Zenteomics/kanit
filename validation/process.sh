@@ -974,6 +974,10 @@ printf '[workflow]\nname = "shared"\nversion = "1"\n\n[shared.piped]\npath = "pi
 timeout 20 "$kanit" run fifo.toml "${iso[@]}" -q --json > f.json 2> f.err
 frc=$?
 check "a FIFO in a shared input refuses the launch with its path, without waiting for a writer" '[ $frc = 2 ] && grep -q "shared input piped (piped): $PWD/piped/pipe is not a regular file" f.err'
+mkdir many && for i in $(seq 200); do echo "$i" > "many/f$i"; done
+printf '[workflow]\nname = "shared"\nversion = "1"\n\n[shared.many]\npath = "many"\n\n[[rules]]\nname = "m"\noutput = ["m.txt"]\nshell = "touch m.txt"\n[rules.resources]\nmemory = "64M"\nshared = ["many"]\n' > many.toml
+(ulimit -n 128; "$kanit" run many.toml "${iso[@]}" -q --json > m.json 2> m.err)
+check "a shared input of more files than the descriptor limit loads" '[ "$(status_of m.json completed)" = 1 ] && grep -q "\"shared_loaded\"" "$(last_launch)/events.jsonl"'
 
 new samples
 { header samples; rule busy '[]' '["b.txt"]' '"x=$(head -c 100M /dev/zero | tr -c a a); timeout 6 sh -c \"while :; do :; done\" || true; touch b.txt"' | sed 's/memory = "64M"/memory = "512M"/'; } > wf.toml
