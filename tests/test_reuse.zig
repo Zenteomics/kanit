@@ -502,7 +502,7 @@ fn loadWorkflowOnce(gpa: std.mem.Allocator, path: []const u8, root: []const u8) 
 
 fn loadStateOnce(gpa: std.mem.Allocator, rec: []const u8) !void {
     var st = state.load(gpa, rec) catch |err| switch (err) {
-        error.CorruptState, error.UnsupportedState => return,
+        error.CorruptState, error.UnsupportedState, error.CorruptLog, error.UnsupportedLog => return,
         else => return err,
     };
     st.deinit();
@@ -1369,15 +1369,18 @@ test "[edge] - [state log]: a torn last line is ignored, and the next save write
     try testing.expectEqual(@as(?state.Entry, null), both.data.rules.map.get("y"));
 }
 
-test "[failure] - [state log]: a newer log version is refused and a corrupt line is a corrupt state" {
+test "[failure] - [state log]: a newer log version is refused and a corrupt line is a corrupt log, named as the log" {
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("state.log", "{\"v\":2,\"base\":\"none\",\"more\":true}\n");
-    try testing.expectError(error.UnsupportedState, state.load(testing.allocator, s.path));
+    try testing.expectError(error.UnsupportedLog, state.load(testing.allocator, s.path));
     _ = try s.file("state.log", "{\"v\":1,\"base\":\"none\"}\nnot json\n");
-    try testing.expectError(error.CorruptState, state.load(testing.allocator, s.path));
+    try testing.expectError(error.CorruptLog, state.load(testing.allocator, s.path));
     _ = try s.file("state.log", "{\"v\":1,\"base\":\"none\"}\n{\"rule\":\"x\"}\n");
-    try testing.expectError(error.CorruptState, state.load(testing.allocator, s.path));
+    try testing.expectError(error.CorruptLog, state.load(testing.allocator, s.path));
+    const why = (try state.loadErrorText(testing.allocator, error.CorruptLog, s.path)).?;
+    defer testing.allocator.free(why);
+    try testing.expect(std.mem.indexOf(u8, why, "/state.log cannot be read") != null);
 }
 
 test "[unit] - [state log]: a full save removes the log, and a log written for another state.json is ignored" {

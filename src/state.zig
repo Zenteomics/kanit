@@ -144,10 +144,12 @@ pub fn loadRecorded(gpa: Allocator, a: Allocator, rec: []const u8) !State {
     return st;
 }
 
-pub fn loadErrorText(a: Allocator, err: anyerror, path: []const u8) !?[]const u8 {
+pub fn loadErrorText(a: Allocator, err: anyerror, rec: []const u8) !?[]const u8 {
     return switch (err) {
-        error.CorruptState => try std.fmt.allocPrint(a, "{s} cannot be read: it is not a valid kanit state; move it aside, and the next launch runs every rule", .{path}),
-        error.UnsupportedState => try std.fmt.allocPrint(a, "{s} has a format version this kanit cannot read; use the kanit that wrote it, or move it aside, and the next launch runs every rule", .{path}),
+        error.CorruptState => try std.fmt.allocPrint(a, "{s}/state.json cannot be read: it is not a valid kanit state; move it aside, and the next launch runs every rule", .{rec}),
+        error.UnsupportedState => try std.fmt.allocPrint(a, "{s}/state.json has a format version this kanit cannot read; use the kanit that wrote it, or move it aside, and the next launch runs every rule", .{rec}),
+        error.CorruptLog => try std.fmt.allocPrint(a, "{s}/state.log cannot be read: it is not a valid kanit state log; move it aside, and the rules it recorded since the last full save run again", .{rec}),
+        error.UnsupportedLog => try std.fmt.allocPrint(a, "{s}/state.log has a format version this kanit cannot read; use the kanit that wrote it, or move it aside, and the rules it recorded since the last full save run again", .{rec}),
         else => null,
     };
 }
@@ -201,20 +203,20 @@ fn applyLog(s: *State, gpa: Allocator) !void {
     defer gpa.free(text);
     const end = (std.mem.lastIndexOfScalar(u8, text, '\n') orelse return) + 1;
     var lines = std.mem.splitScalar(u8, text[0 .. end - 1], '\n');
-    const header = std.json.parseFromSliceLeaky(struct { v: i64, base: []const u8 }, a, lines.first(), .{ .ignore_unknown_fields = true }) catch |err| return if (err == error.OutOfMemory) err else error.CorruptState;
-    if (header.v < 1 or header.v > log_version) return error.UnsupportedState;
+    const header = std.json.parseFromSliceLeaky(struct { v: i64, base: []const u8 }, a, lines.first(), .{ .ignore_unknown_fields = true }) catch |err| return if (err == error.OutOfMemory) err else error.CorruptLog;
+    if (header.v < 1 or header.v > log_version) return error.UnsupportedLog;
     if (!std.mem.eql(u8, header.base, s.base)) return;
     while (lines.next()) |line| {
-        const l = std.json.parseFromSliceLeaky(LogLine, a, line, .{ .allocate = .alloc_always }) catch |err| return if (err == error.OutOfMemory) err else error.CorruptState;
+        const l = std.json.parseFromSliceLeaky(LogLine, a, line, .{ .allocate = .alloc_always }) catch |err| return if (err == error.OutOfMemory) err else error.CorruptLog;
         if (l.env) |k| {
-            try s.data.envs.map.put(a, k, l.text orelse return error.CorruptState);
+            try s.data.envs.map.put(a, k, l.text orelse return error.CorruptLog);
         } else if (l.file) |p| {
-            try s.data.files.map.put(a, try absolute(a, s.root, p), l.id orelse return error.CorruptState);
+            try s.data.files.map.put(a, try absolute(a, s.root, p), l.id orelse return error.CorruptLog);
         } else if (l.rule) |name| {
-            var e = l.entry orelse return error.CorruptState;
+            var e = l.entry orelse return error.CorruptLog;
             try absoluteEntry(a, s.root, &e);
             try s.data.rules.map.put(a, name, e);
-        } else return error.CorruptState;
+        } else return error.CorruptLog;
     }
     s.log_bytes = end;
 }

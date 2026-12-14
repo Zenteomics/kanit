@@ -2841,7 +2841,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     }
 
     var st = state.loadRecorded(gpa, a, rec) catch |err| switch (err) {
-        error.UnsupportedState, error.CorruptState => return refusal.refuse(.invalid, (try state.loadErrorText(a, err, try std.fs.path.join(a, &.{ rec, "state.json" }))).?),
+        error.UnsupportedState, error.CorruptState, error.UnsupportedLog, error.CorruptLog => return refusal.refuse(.invalid, (try state.loadErrorText(a, err, rec)).?),
         else => return err,
     };
     defer st.deinit();
