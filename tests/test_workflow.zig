@@ -650,6 +650,61 @@ test "[unit] - [prepare]: a template becomes one rule per sample, with labels, g
     };
 }
 
+test "[unit] - [prepare]: placeholders in table keys are filled for each sample" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const path = try s.file("pipeline.toml",
+        \\[workflow]
+        \\name = "p"
+        \\[samples]
+        \\names = ["s1", "s2"]
+        \\[[steps]]
+        \\name = "align"
+        \\for_each = "sample"
+        \\input = ["{sample}.fastq"]
+        \\output = ["w/{sample}/out.txt"]
+        \\workdir = "w/{sample}"
+        \\links = { "{sample}.fq" = "{sample}.fastq" }
+        \\shell = "cat {sample}.fq > out.txt"
+        \\memory = "1M"
+        \\
+    );
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    for ([_][]const u8{ "\"s1.fq\" = \"s1.fastq\"", "\"s2.fq\" = \"s2.fastq\"" }) |want| if (std.mem.indexOf(u8, text, want) == null) {
+        std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ want, text });
+        return error.TestUnexpectedResult;
+    };
+}
+
+test "[unit] - [prepare]: a step's version command quotes placeholders like its shell" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const path = try s.file("pipeline.toml",
+        \\[workflow]
+        \\name = "p"
+        \\[params]
+        \\opt = "a b"
+        \\[[steps]]
+        \\name = "tool"
+        \\output = ["t.txt"]
+        \\version = "tool --version {opt:q}"
+        \\shell = "tool {opt:q} > t.txt"
+        \\memory = "1M"
+        \\
+    );
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    if (std.mem.indexOf(u8, text, "version = \"tool --version 'a b'\"") == null) {
+        std.debug.print("in:\n{s}\n", .{text});
+        return error.TestUnexpectedResult;
+    }
+}
+
 test "[unit] - [prepare]: a step whose enabled is false writes no rules, and a shared input only it names is left out" {
     var s = try Scratch.init();
     defer s.deinit();
@@ -1205,6 +1260,27 @@ test "[failure] - [workflow]: links need a workdir and an input target, and moun
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x.txt\"]\nshell = \"true\"\nmemory = \"1M\"\nworkdir = \"../elsewhere\"\n", "must be a directory below the working directory");
     try expectInvalid(head ++ "[[rules]]\nname = \"h\"\noutput = [\"h.txt\"]\nshell = \"true\"\nmemory = \"1M\"\nmounts = { \"os-release\" = \"/etc/os-release\" }\n", "has mounts but no container");
     try expectInvalid(head ++ "[[rules]]\nname = \"m\"\noutput = [\"m.txt\"]\ncontainer = \"img\"\nshell = \"true\"\nmemory = \"1M\"\nmounts = { \"os-release\" = \"etc/os-release\" }\n", "must be an absolute path in the image");
+}
+
+test "[failure] - [workflow]: memory_max and disk errors in resources name their line, or their rule's" {
+    const Case = struct { text: []const u8, line: u32 };
+    for ([_]Case{
+        .{ .text = head ++ "[[rules]]\nname = \"r\"\noutput = [\"o\"]\nshell = \"true\"\nresources = { memory = \"1M\", disk = \"lots\" }\n", .line = 9 },
+        .{ .text = head ++ "[[rules]]\nname = \"r\"\noutput = [\"o\"]\nshell = \"true\"\nresources = { memory = \"2M\", memory_max = \"1M\" }\n", .line = 9 },
+        .{ .text = head ++ "[[rules]]\nname = \"r\"\noutput = [\"o\"]\nshell = \"true\"\n[rules.resources]\nmemory = \"1M\"\ndisk = \"lots\"\n", .line = 5 },
+    }) |c| {
+        var s = try Scratch.init();
+        defer s.deinit();
+        var problem: workflow.Problem = .{};
+        defer testing.allocator.free(problem.message);
+        try testing.expectError(error.Invalid, helpers.loadTextLines(&s, c.text, &problem));
+        try testing.expectEqual(c.line, problem.line);
+    }
+}
+
+test "[failure] - [workflow]: a workdir link where a rule writes is refused" {
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\ninput = [\"in.bam\"]\noutput = [\"w/out.bam\"]\nshell = \"true\"\nmemory = \"1M\"\nworkdir = \"w\"\nlinks = { \"out.bam\" = \"in.bam\" }\n", "link 'out.bam' in workdir 'w' stands where rule x writes, so writing there would change 'in.bam'");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\ninput = [\"in.bam\"]\noutput = [\"x.txt\"]\nshell = \"true\"\nmemory = \"1M\"\nworkdir = \"w\"\nlinks = { \"x.log\" = \"in.bam\" }\nlog = \"w/x.log\"\n", "stands where rule x writes");
 }
 
 test "[failure] - [workflow]: a rule that lists a shared input twice is refused" {
