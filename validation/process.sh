@@ -169,6 +169,14 @@ check "clean --intermediates removes a marked output its reader used, and the ne
 sed -i 's/wc -l < a.bam/wc -c < a.bam/' wf.toml
 "$kanit" run wf.toml "${iso[@]}" -q --json > s3.json
 check "a reader that runs again rebuilds the removed output first" '[ "$(status_of s3.json completed)" = 2 ] && [ "$(cat n.txt)" = "$(seq 1000 | wc -c)" ] && "$kanit" verify wf.toml > /dev/null'
+"$kanit" clean wf.toml --intermediates > clean2.txt
+sed -i 's/wc -c < a.bam > n.txt/&; echo $$ > count.pid; sleep 30/' wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s4.json 2> /dev/null &
+engine=$!
+wait_until 100 '[ -s count.pid ] && { [ -s .kanit/state.log ] || ! jq -e ".removed[\"a.bam\"]" .kanit/state.json > /dev/null; }'
+kill -KILL $engine
+wait $engine 2> /dev/null
+check "the rebuilt output's removal mark leaves the saved state before the engine is killed" 'grep -q "^removed a.bam, " clean2.txt && [ -e a.bam ] && ! jq -e ".removed[\"a.bam\"]" .kanit/state.json > /dev/null'
 fi
 
 # --- Early cutoff ---

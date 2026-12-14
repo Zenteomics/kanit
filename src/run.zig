@@ -325,6 +325,7 @@ const Engine = struct {
     read_seen: std.StringHashMapUnmanaged(void) = .empty,
     undeclared: u32 = 0,
     starts: u64 = 0,
+    full_save: bool = false,
 
     tasks: []Task,
     holders: []Holder,
@@ -1643,7 +1644,9 @@ const Engine = struct {
                 try self.st.data.envs.map.put(sa, try sa.dupe(u8, k.env), try sa.dupe(u8, self.env_text));
                 try self.pending_envs.append(self.gpa, k.env);
             }
-            for (outputs.items) |o| _ = self.st.data.removed.map.swapRemove(o.path);
+            for (outputs.items) |o| if (self.st.data.removed.map.swapRemove(o.path)) {
+                self.full_save = true;
+            };
             try self.recordFiles(r);
             self.dirty = true;
             try self.pending_done.append(self.gpa, r.name);
@@ -2112,10 +2115,10 @@ const Engine = struct {
         if (!self.dirty) return;
         const now = sys.monoNs();
         if (!force and now - self.last_save_ns < std.time.ns_per_s) return;
-        if (force or self.st.logIsLarge())
-            try self.st.save(self.gpa)
-        else
-            try self.st.appendLog(self.gpa, self.pending_done.items, self.pending_files.items, self.pending_envs.items);
+        if (force or self.full_save or self.st.logIsLarge()) {
+            try self.st.save(self.gpa);
+            self.full_save = false;
+        } else try self.st.appendLog(self.gpa, self.pending_done.items, self.pending_files.items, self.pending_envs.items);
         for (self.pending_done.items) |name| try self.journal.mark(self.gpa, "done", name);
         self.pending_done.clearRetainingCapacity();
         self.pending_files.clearRetainingCapacity();
@@ -2838,7 +2841,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     }
 
     var st = state.loadRecorded(gpa, a, rec) catch |err| switch (err) {
-        error.UnsupportedState, error.CorruptState => return refusal.refuse(.invalid, (try state.loadErrorText(a, err, try std.fs.path.join(a, &.{ rec, "state.json" }))).?),
+        error.UnsupportedState, error.CorruptState, error.UnsupportedLog, error.CorruptLog => return refusal.refuse(.invalid, (try state.loadErrorText(a, err, rec)).?),
         else => return err,
     };
     defer st.deinit();

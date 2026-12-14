@@ -42,8 +42,7 @@ fn failed(comptime fmt: []const u8, args: anytype) Exit {
 }
 
 fn stateFailed(c: Ctx, err: anyerror, root: []const u8) !Exit {
-    const path = try std.fs.path.join(c.a, &.{ try kanit.records.recordsDir(c.a, root), "state.json" });
-    const why = (try state.loadErrorText(c.a, err, path)) orelse return err;
+    const why = (try state.loadErrorText(c.a, err, try kanit.records.recordsDir(c.a, root))) orelse return err;
     return failed("{s}", .{why});
 }
 
@@ -616,7 +615,7 @@ fn cmdClean(c: Ctx, args: []const [:0]const u8) !Exit {
         error.TwoRecordDirs => return failed("{s} holds both .kanit and .workz record directories; keep the one with the launches you want and move the other away", .{root}),
         error.PendingRecovery => return failed("a killed launch left attempts in {s} for the next launch to recover; run kanit run first, then clean --intermediates", .{root}),
         error.OutOfMemory => return err,
-        error.CorruptState, error.UnsupportedState => {
+        error.CorruptState, error.UnsupportedState, error.CorruptLog, error.UnsupportedLog => {
             std.debug.print("kanit: clean --keep cannot tell which launches hold recorded results\n", .{});
             return stateFailed(c, err, root);
         },
@@ -715,7 +714,7 @@ fn cmdReport(c: Ctx, args: []const [:0]const u8) !Exit {
     if (methods) {
         if (!sys.exists(c.gpa, rec)) return failed("no launch recorded in {s}; kanit run starts one", .{rec});
         const m = kanit.methods.collect(c.gpa, c.a, root) catch |err| switch (err) {
-            error.CorruptState, error.UnsupportedState => return stateFailed(c, err, root),
+            error.CorruptState, error.UnsupportedState, error.CorruptLog, error.UnsupportedLog => return stateFailed(c, err, root),
             else => return err,
         };
         if (m.rules == 0) return failed("no rule has completed in {s}; there are no results to describe", .{root});

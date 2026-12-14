@@ -502,7 +502,7 @@ fn loadWorkflowOnce(gpa: std.mem.Allocator, path: []const u8, root: []const u8) 
 
 fn loadStateOnce(gpa: std.mem.Allocator, rec: []const u8) !void {
     var st = state.load(gpa, rec) catch |err| switch (err) {
-        error.CorruptState, error.UnsupportedState => return,
+        error.CorruptState, error.UnsupportedState, error.CorruptLog, error.UnsupportedLog => return,
         else => return err,
     };
     st.deinit();
@@ -1369,15 +1369,18 @@ test "[edge] - [state log]: a torn last line is ignored, and the next save write
     try testing.expectEqual(@as(?state.Entry, null), both.data.rules.map.get("y"));
 }
 
-test "[failure] - [state log]: a newer log version is refused and a corrupt line is a corrupt state" {
+test "[failure] - [state log]: a newer log version is refused and a corrupt line is a corrupt log, named as the log" {
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("state.log", "{\"v\":2,\"base\":\"none\",\"more\":true}\n");
-    try testing.expectError(error.UnsupportedState, state.load(testing.allocator, s.path));
+    try testing.expectError(error.UnsupportedLog, state.load(testing.allocator, s.path));
     _ = try s.file("state.log", "{\"v\":1,\"base\":\"none\"}\nnot json\n");
-    try testing.expectError(error.CorruptState, state.load(testing.allocator, s.path));
+    try testing.expectError(error.CorruptLog, state.load(testing.allocator, s.path));
     _ = try s.file("state.log", "{\"v\":1,\"base\":\"none\"}\n{\"rule\":\"x\"}\n");
-    try testing.expectError(error.CorruptState, state.load(testing.allocator, s.path));
+    try testing.expectError(error.CorruptLog, state.load(testing.allocator, s.path));
+    const why = (try state.loadErrorText(testing.allocator, error.CorruptLog, s.path)).?;
+    defer testing.allocator.free(why);
+    try testing.expect(std.mem.indexOf(u8, why, "/state.log cannot be read") != null);
 }
 
 test "[unit] - [state log]: a full save removes the log, and a log written for another state.json is ignored" {
@@ -1594,4 +1597,45 @@ test "[unit] - [clean]: --intermediates removes the scratch of a completed attem
     try testing.expect(std.mem.indexOf(u8, out.written(), "removed scratch of ok attempt 001, ") != null);
     try testing.expect(!sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L/attempts/ok/001/scratch" })));
     try testing.expect(sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit/launches/L/attempts/bad/001/scratch/tmp.bin" })));
+}
+
+test "[edge] - [output check]: a FIFO or a directory at a digested output path reads as changed, without opening it" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var ids = state.Identities.init(testing.allocator);
+    defer ids.deinit();
+    const digest = sys.sha256Bytes("A");
+    const fifo = try std.fs.path.join(testing.allocator, &.{ s.path, "fifo" });
+    try s.files.append(testing.allocator, fifo);
+    const z = try testing.allocator.dupeZ(u8, fifo);
+    defer testing.allocator.free(z);
+    _ = try sys.check(std.os.linux.mknodat(std.os.linux.AT.FDCWD, z, std.os.linux.S.IFIFO | 0o600, 0));
+    try testing.expect(try state.checkOutput(testing.allocator, &ids, .{ .path = fifo, .id = "1:1:1:1", .sha256 = &digest }) == .changed);
+    const dir = try s.dir("out");
+    try testing.expect(try state.checkOutput(testing.allocator, &ids, .{ .path = dir, .id = "1:1:1:1", .sha256 = &digest }) == .changed);
+}
+
+test "[edge] - [cutoff]: an output clean removed before its digest was stored leaves the rule's digest unset" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try writeFiles(&s, &.{"in.txt"});
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, try cutFlow(a, "cat in.txt > up.txt", "cutoff = true\n"), &problem);
+    defer wf.deinit();
+    const rec = try s.dir(".kanit");
+    var st = try state.load(testing.allocator, rec);
+    defer st.deinit();
+    const up = try std.fs.path.join(a, &.{ s.path, "up.txt" });
+    var e = logEntry("k");
+    e.outputs = &.{.{ .path = up, .id = "1:2:3:4" }};
+    try st.data.rules.map.put(st.allocator(), "up", e);
+    try st.data.removed.map.put(st.allocator(), up, "1:2:3:4");
+    var ids = state.Identities.init(testing.allocator);
+    defer ids.deinit();
+    ids.removed = &st.data.removed;
+    const cut = try state.Cutoff.init(a, testing.allocator, &wf, &st, &ids, false);
+    try testing.expect(cut.outputs[0] == null);
 }
