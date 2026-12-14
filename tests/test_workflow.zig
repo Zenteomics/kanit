@@ -1262,6 +1262,22 @@ test "[failure] - [workflow]: links need a workdir and an input target, and moun
     try expectInvalid(head ++ "[[rules]]\nname = \"m\"\noutput = [\"m.txt\"]\ncontainer = \"img\"\nshell = \"true\"\nmemory = \"1M\"\nmounts = { \"os-release\" = \"etc/os-release\" }\n", "must be an absolute path in the image");
 }
 
+test "[failure] - [workflow]: memory_max and disk errors in resources name their line, or their rule's" {
+    const Case = struct { text: []const u8, line: u32 };
+    for ([_]Case{
+        .{ .text = head ++ "[[rules]]\nname = \"r\"\noutput = [\"o\"]\nshell = \"true\"\nresources = { memory = \"1M\", disk = \"lots\" }\n", .line = 9 },
+        .{ .text = head ++ "[[rules]]\nname = \"r\"\noutput = [\"o\"]\nshell = \"true\"\nresources = { memory = \"2M\", memory_max = \"1M\" }\n", .line = 9 },
+        .{ .text = head ++ "[[rules]]\nname = \"r\"\noutput = [\"o\"]\nshell = \"true\"\n[rules.resources]\nmemory = \"1M\"\ndisk = \"lots\"\n", .line = 5 },
+    }) |c| {
+        var s = try Scratch.init();
+        defer s.deinit();
+        var problem: workflow.Problem = .{};
+        defer testing.allocator.free(problem.message);
+        try testing.expectError(error.Invalid, helpers.loadTextLines(&s, c.text, &problem));
+        try testing.expectEqual(c.line, problem.line);
+    }
+}
+
 test "[failure] - [workflow]: a workdir link where a rule writes is refused" {
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\ninput = [\"in.bam\"]\noutput = [\"w/out.bam\"]\nshell = \"true\"\nmemory = \"1M\"\nworkdir = \"w\"\nlinks = { \"out.bam\" = \"in.bam\" }\n", "link 'out.bam' in workdir 'w' stands where rule x writes, so writing there would change 'in.bam'");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\ninput = [\"in.bam\"]\noutput = [\"x.txt\"]\nshell = \"true\"\nmemory = \"1M\"\nworkdir = \"w\"\nlinks = { \"x.log\" = \"in.bam\" }\nlog = \"w/x.log\"\n", "stands where rule x writes");

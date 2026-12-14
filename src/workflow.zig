@@ -244,9 +244,12 @@ const Parser = struct {
     }
 
     fn line(self: *Parser, path: []const toml.PathSegment) u32 {
-        const hp: toml.HintPath = .{ .segments = path };
-        if (self.spans.get(hp)) |s| return self.lineAt(s.statement.start);
-        if (self.headers.get(hp)) |h| return self.lineAt(h.header.start);
+        var n = path.len;
+        while (n > 0) : (n -= 1) {
+            const hp: toml.HintPath = .{ .segments = path[0..n] };
+            if (self.spans.get(hp)) |s| return self.lineAt(s.statement.start);
+            if (self.headers.get(hp)) |h| return self.lineAt(h.header.start);
+        }
         return 0;
     }
 
@@ -761,10 +764,12 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
     var memory: ?[]const u8 = try p.str(r, "memory", &at, name);
     var memory_max: ?[]const u8 = try p.str(r, "memory_max", &at, name);
     var disk: ?[]const u8 = try p.str(r, "disk", &at, name);
+    const res_at = [_]toml.PathSegment{ .{ .key = "rules" }, .{ .index = i }, .{ .key = "resources" } };
+    var memory_max_at: []const toml.PathSegment = &at;
+    var disk_at: []const toml.PathSegment = &at;
     var group_uses: std.ArrayList(GroupUse) = .empty;
     var shared_uses: []const []const u8 = &.{};
     if (r.get("resources")) |resv| {
-        const res_at = [_]toml.PathSegment{ .{ .key = "rules" }, .{ .index = i }, .{ .key = "resources" } };
         const res = switch (resv) {
             .table => |t| t,
             else => return p.fail(&res_at, "rule {s}: resources must be a table", .{name}),
@@ -772,8 +777,14 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
         try p.keysNoted(res, &resource_keys, &res_at, "rule resources");
         if (try p.int(res, "threads", &res_at, name)) |t| threads = t;
         if (try p.str(res, "memory", &res_at, name)) |m| memory = m;
-        if (try p.str(res, "memory_max", &res_at, name)) |m| memory_max = m;
-        if (try p.str(res, "disk", &res_at, name)) |d| disk = d;
+        if (try p.str(res, "memory_max", &res_at, name)) |m| {
+            memory_max = m;
+            memory_max_at = &res_at;
+        }
+        if (try p.str(res, "disk", &res_at, name)) |d| {
+            disk = d;
+            disk_at = &res_at;
+        }
         shared_uses = try p.strings(res, "shared", &res_at, name);
         for (shared_uses, 0..) |s, k| for (shared_uses[0..k]) |earlier| if (std.mem.eql(u8, s, earlier))
             return p.failKey(&res_at, "shared", "rule {s} lists shared input '{s}' twice", .{ name, s });
@@ -808,11 +819,11 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
     const mtext = memory orelse return p.fail(&at, "rule {s} must declare memory", .{name});
     const mib = parseMemoryMib(mtext) orelse return p.fail(&at, "rule {s}: invalid memory '{s}'", .{ name, mtext });
     const memory_max_mib: ?u64 = if (memory_max) |text| blk: {
-        const v = parseMemoryMib(text) orelse return p.failKey(&at, "memory_max", "rule {s}: invalid memory_max '{s}'", .{ name, text });
-        if (v < mib) return p.failKey(&at, "memory_max", "rule {s}: memory_max {s} is below its memory {s}", .{ name, text, mtext });
+        const v = parseMemoryMib(text) orelse return p.failKey(memory_max_at, "memory_max", "rule {s}: invalid memory_max '{s}'", .{ name, text });
+        if (v < mib) return p.failKey(memory_max_at, "memory_max", "rule {s}: memory_max {s} is below its memory {s}", .{ name, text, mtext });
         break :blk v;
     } else null;
-    const disk_mib: u64 = if (disk) |text| parseMemoryMib(text) orelse return p.failKey(&at, "disk", "rule {s}: invalid disk '{s}'", .{ name, text }) else 0;
+    const disk_mib: u64 = if (disk) |text| parseMemoryMib(text) orelse return p.failKey(disk_at, "disk", "rule {s}: invalid disk '{s}'", .{ name, text }) else 0;
     const priority = (try p.int(r, "priority", &at, name)) orelse 0;
     if (priority < -1_000_000 or priority > 1_000_000) return p.failKey(&at, "priority", "rule {s}: priority must be between -1000000 and 1000000", .{name});
     const retries: ?u32 = if (try p.int(r, "retries", &at, name)) |n| blk: {
