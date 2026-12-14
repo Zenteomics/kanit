@@ -354,7 +354,7 @@ fn ruleValue(a: Allocator, problem: *Problem, scope: Scope, key: []const u8, v: 
             const out = try a.create(toml.Table);
             out.* = .empty;
             var it = t.iterator();
-            while (it.next()) |e| try out.put(a, e.key_ptr.*, try ruleValue(a, problem, scope, e.key_ptr.*, e.value_ptr.*));
+            while (it.next()) |e| try out.put(a, try subst(a, problem, scope, key, e.key_ptr.*), try ruleValue(a, problem, scope, e.key_ptr.*, e.value_ptr.*));
             return .{ .table = out };
         },
         else => return v,

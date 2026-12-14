@@ -650,6 +650,35 @@ test "[unit] - [prepare]: a template becomes one rule per sample, with labels, g
     };
 }
 
+test "[unit] - [prepare]: placeholders in table keys are filled for each sample" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const path = try s.file("pipeline.toml",
+        \\[workflow]
+        \\name = "p"
+        \\[samples]
+        \\names = ["s1", "s2"]
+        \\[[steps]]
+        \\name = "align"
+        \\for_each = "sample"
+        \\input = ["{sample}.fastq"]
+        \\output = ["w/{sample}/out.txt"]
+        \\workdir = "w/{sample}"
+        \\links = { "{sample}.fq" = "{sample}.fastq" }
+        \\shell = "cat {sample}.fq > out.txt"
+        \\memory = "1M"
+        \\
+    );
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    for ([_][]const u8{ "\"s1.fq\" = \"s1.fastq\"", "\"s2.fq\" = \"s2.fastq\"" }) |want| if (std.mem.indexOf(u8, text, want) == null) {
+        std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ want, text });
+        return error.TestUnexpectedResult;
+    };
+}
+
 test "[unit] - [prepare]: a step whose enabled is false writes no rules, and a shared input only it names is left out" {
     var s = try Scratch.init();
     defer s.deinit();
