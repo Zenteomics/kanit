@@ -1548,8 +1548,17 @@ pub const Late = struct {
         if (!t.launch_read and !t.readLaunch()) return;
         if (!self.pending(t)) return;
         self.tries += 1;
-        if (self.arena) |*a| _ = a.reset(.free_all) else self.arena = std.heap.ArenaAllocator.init(gpa);
-        const got = loadLaunch(gpa, self.arena.?.allocator(), launch_dir) catch return;
+        var next = std.heap.ArenaAllocator.init(gpa);
+        const got = loadLaunch(gpa, next.allocator(), launch_dir) catch {
+            next.deinit();
+            return;
+        };
+        if (got.names == null and t.names != null) {
+            next.deinit();
+            return;
+        }
+        if (self.arena) |*old| old.deinit();
+        self.arena = next;
         if (got.names) |n| {
             self.names = n;
             t.applyNames(&self.names);
