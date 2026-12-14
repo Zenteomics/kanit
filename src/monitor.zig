@@ -247,7 +247,7 @@ fn runningJson(gpa: Allocator, dir: []const u8, status_text: []const u8) !bool {
             .pending = pending,
         },
         .selected = tr.selected,
-        .elapsed_s = if (tr.started_ns > 0) seconds(sys.realNs() - tr.started_ns) else 0,
+        .elapsed_s = if (tr.started_ns > 0) seconds((if (std.mem.eql(u8, status_text, "running")) sys.realNs() else tr.last_ns) - tr.started_ns) else 0,
         .finished = @as(?[]const u8, null),
         .@"error" = @as(?[]const u8, null),
         .engine_cost = @as(?u8, null),
