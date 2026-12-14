@@ -1256,6 +1256,16 @@ fn checkRules(gpa: Allocator, wf: *const Workflow, problem: *Problem, files: boo
             };
         }
     }
+    for (wf.rules) |r| {
+        const d = r.workdir_abs orelse continue;
+        for (r.links) |l| {
+            const at = try std.fs.path.join(gpa, &.{ d, l.name });
+            defer gpa.free(at);
+            const owner = outputs.get(at) orelse side.get(at) orelse continue;
+            problem.current_line = r.line;
+            try problem.add(gpa, "rule {s}: link '{s}' in workdir '{s}' stands where rule {s} writes, so writing there would change '{s}'", .{ r.name, l.name, r.workdir.?, owner, l.target });
+        }
+    }
     problem.current_line = 0;
     shareds: for (wf.shared) |s| {
         const sp = s.path_abs orelse continue;

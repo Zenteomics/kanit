@@ -181,7 +181,7 @@ An entry with `container` is a service:
 - `version` is a command run once per launch, in the rule's image or on the host, whose output is recorded as the tool's version; it is not part of the rule key ([Writing workflows](Writing-Workflows.md#tool-versions)).
 - An input that reaches another rule's output, or a directory it writes into, through a symlink is an error: declare the output's own path, so the dependency is visible.
 - An input whose `..` follows a symlink, such as `link/../file` where `link` points into another directory, is an error: the program would read another file than the path spells. Write the path without `..`.
-- `workdir` is a directory below the working directory, made before each attempt. `links` needs a `workdir`, and each link points at one of the rule's inputs; link names are plain file names.
+- `workdir` is a directory below the working directory, made before each attempt. `links` needs a `workdir`, and each link points at one of the rule's inputs; link names are plain file names, and a link cannot stand where a rule writes its output, log or benchmark, since writing there would change the input.
 - `mounts` needs a `container`. Each source is also an input of the rule, a local path without `:` or `,`. Targets are absolute paths in the image other than `/`, without `..`, `:` or `,`.
 - `step`, `sample`, `category` and `tool` are UTF-8 labels of 1 to 200 characters without control characters. They are not part of the rule key, so changing one reruns nothing. [Concepts](Concepts.md#steps-samples-categories-and-tools) defines them and says how undeclared ones are derived.
 

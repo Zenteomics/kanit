@@ -1207,6 +1207,11 @@ test "[failure] - [workflow]: links need a workdir and an input target, and moun
     try expectInvalid(head ++ "[[rules]]\nname = \"m\"\noutput = [\"m.txt\"]\ncontainer = \"img\"\nshell = \"true\"\nmemory = \"1M\"\nmounts = { \"os-release\" = \"etc/os-release\" }\n", "must be an absolute path in the image");
 }
 
+test "[failure] - [workflow]: a workdir link where a rule writes is refused" {
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\ninput = [\"in.bam\"]\noutput = [\"w/out.bam\"]\nshell = \"true\"\nmemory = \"1M\"\nworkdir = \"w\"\nlinks = { \"out.bam\" = \"in.bam\" }\n", "link 'out.bam' in workdir 'w' stands where rule x writes, so writing there would change 'in.bam'");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\ninput = [\"in.bam\"]\noutput = [\"x.txt\"]\nshell = \"true\"\nmemory = \"1M\"\nworkdir = \"w\"\nlinks = { \"x.log\" = \"in.bam\" }\nlog = \"w/x.log\"\n", "stands where rule x writes");
+}
+
 test "[failure] - [workflow]: a rule that lists a shared input twice is refused" {
     try expectInvalid(head ++ "[shared.ref]\npath = \"ref\"\n[[rules]]\nname = \"r\"\noutput = [\"r.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"ref\", \"ref\"]\n", "rule r lists shared input 'ref' twice");
 }
