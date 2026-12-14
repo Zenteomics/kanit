@@ -679,6 +679,32 @@ test "[unit] - [prepare]: placeholders in table keys are filled for each sample"
     };
 }
 
+test "[unit] - [prepare]: a step's version command quotes placeholders like its shell" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const path = try s.file("pipeline.toml",
+        \\[workflow]
+        \\name = "p"
+        \\[params]
+        \\opt = "a b"
+        \\[[steps]]
+        \\name = "tool"
+        \\output = ["t.txt"]
+        \\version = "tool --version {opt:q}"
+        \\shell = "tool {opt:q} > t.txt"
+        \\memory = "1M"
+        \\
+    );
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var problem: kanit.prepare.Problem = .{};
+    const text = try kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem);
+    if (std.mem.indexOf(u8, text, "version = \"tool --version 'a b'\"") == null) {
+        std.debug.print("in:\n{s}\n", .{text});
+        return error.TestUnexpectedResult;
+    }
+}
+
 test "[unit] - [prepare]: a step whose enabled is false writes no rules, and a shared input only it names is left out" {
     var s = try Scratch.init();
     defer s.deinit();

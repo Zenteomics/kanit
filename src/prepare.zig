@@ -213,7 +213,7 @@ fn namesColumn(sheet: ?Sheet, s: []const u8) ?[]const u8 {
 }
 
 fn subst(a: Allocator, problem: *Problem, scope: Scope, key: []const u8, s: []const u8) Error![]const u8 {
-    const command = eql(u8, key, "shell") or eql(u8, key, "command");
+    const command = eql(u8, key, "shell") or eql(u8, key, "command") or (eql(u8, key, "version") and scope.step != null);
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < s.len) {
