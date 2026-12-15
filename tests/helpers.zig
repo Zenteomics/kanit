@@ -60,7 +60,7 @@ pub const Scratch = struct {
             testing.allocator.free(self.dirs.items[i]);
         }
         self.dirs.deinit(testing.allocator);
-        sys.rmdir(testing.allocator, self.path) catch {};
+        sys.rmdir(testing.allocator, self.path) catch |err| std.log.err("scratch {s} is left behind: {s}", .{ self.path, @errorName(err) });
         testing.allocator.free(self.path);
     }
 };

@@ -1520,6 +1520,7 @@ test "[unit] - [clean]: --intermediates removes a marked output its readers comp
     var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     const rec = try s.dir(".kanit");
+    try s.files.append(testing.allocator, try std.fs.path.join(testing.allocator, &.{ rec, "state.json" }));
     {
         var st = try state.load(testing.allocator, rec);
         defer st.deinit();
