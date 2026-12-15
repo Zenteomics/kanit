@@ -1,4 +1,4 @@
-Everything kanit writes for itself lives in `.kanit/` in the working directory, which only its owner can read: it holds every attempt's output and the values of the variables passed with `--pass-env`. This page describes every file there, for scripts that read the records and for anyone who wants to know where an answer comes from. The JSON files carry a format version, `v`: `state.json` its `format_version`, the others `v`, 1 in this version. kanit refuses a state of a newer format, and leaves out, naming it, a record or an event of a newer `v`; a record without `v` comes from before the field and reads as 1.
+Everything kanit writes for itself lives in `.kanit/` in the working directory, which only its owner can read: it holds every attempt's output and the values of the variables passed with `--pass-env`. This page describes every file there, for scripts that read the records and for anyone who wants to know where an answer comes from. The JSON files carry a format version, `v`: `state.json` its `format_version`, the others `v`, 1 in this version. kanit refuses a state of a newer format, and leaves out a record of a newer `v`, naming it, and an event of a newer `v`, counting it; a record without `v` comes from before the field and reads as 1.
 
 ## Layout
 
@@ -175,7 +175,7 @@ The `cgroup` object holds:
 
 ```json
 {"v":1,"time":"2026-11-07T06:09:05.146Z","event":"memory_protected","memory_low_mib":600,"ok":true}
-{"v":1,"time":"2026-11-07T06:09:15.196Z","event":"task_retry","rule":"trim_S4","next_attempt":2}
+{"v":1,"time":"2026-11-07T06:09:15.196Z","event":"task_retry","rule":"trim_S4","next_attempt":2,"memory_mib":512}
 ```
 
 Launch events:
@@ -196,7 +196,7 @@ Rule events:
 
 - `task_waiting`: `rule`, `reason`, `threads`, `memory_mib`.
 - `task_started`: `rule`, `attempt`, `pid`, `cgroup`, `directory`, `threads`, `memory_mib`, `waited_s`, `shared` (the shared inputs it holds).
-- `task_finished`: `rule`, `attempt`, `status`, `wall_s`; then `cpu_s`, `maxrss_kib` and `memory_peak` for a completed attempt, or `reason`, `exit_code` and `signal` for a failed or cancelled one. A rule cancelled before its attempt started has only `rule`, a null `attempt`, `status` `cancelled` and `reason`.
+- `task_finished`: `rule`, `attempt`, `status`, `wall_s`; then `cpu_s`, `maxrss_kib` and `memory_peak` for a completed attempt, or `reason`, `exit_code` and `signal` for a failed or cancelled one. A rule cancelled before its attempt started has only `rule`, a null `attempt`, `status` `cancelled` and `reason`, and an attempt that could not start has `rule`, `attempt`, `status` `failed` and `reason`.
 - `task_retry`: `rule`, `next_attempt`, `memory_mib` (the next attempt's memory, doubled after an out-of-memory kill).
 - `task_failed`: `rule`, `attempt` and `reason`, for a rule that failed outside a `task_finished`: before an attempt started (`attempt` null, such as a missing input), while its attempt was set up, or after its attempt completed when its inputs changed during the run. A command that fails is reported by `task_finished` alone.
 - `task_blocked`, `task_reused`, `task_cancelling`: `rule`.

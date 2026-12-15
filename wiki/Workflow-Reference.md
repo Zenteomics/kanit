@@ -172,6 +172,7 @@ An entry with `container` is a service:
 
 - Every rule needs a memory request: `memory`, in `resources`, or in `[defaults]`.
 - `priority` is between -1,000,000 and 1,000,000.
+- `memory_max` cannot be below `memory`.
 - `output`, `log` and `benchmark` are relative paths inside the working directory, without `..` and outside `.kanit/`. If an output already exists, it must be a regular file. `input` paths may lie anywhere.
 - A path one rule writes as a file cannot be a directory that another output, log, benchmark or workdir lies in, and two logs or benchmarks cannot be hard links to one file.
 - A workflow declares at least one rule. `workflow.name` and each rule's `shell` must not be empty, and a `shell` cannot hold a NUL byte, which Bash would drop.

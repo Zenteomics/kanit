@@ -263,7 +263,7 @@ steps
 
 ## The HTML report
 
-`kanit report --format html -o report.html` writes the launch as one self-contained page, with no scripts and nothing loaded from elsewhere, to open in a browser or attach to a message. The page is drawn as an engineering sheet, ink on grid paper in light and a charcoal sheet in dark. It follows the reader's color scheme until the theme tag at its corner picks auto, light or dark, and it always prints in light.
+`kanit report --format html -o report.html` writes the launch as one self-contained page, with no scripts and nothing loaded from elsewhere, to open in a browser or attach to a message. The page is drawn as an engineering sheet on grid paper in the Zenteomics colors: dark ink on warm paper in light, cream ink on a charcoal sheet with amber marks in dark. Its text is set in Inter and JetBrains Mono where they are installed, else in the system's faces. The kanit mark and the engine's version head the page and link to the project, and the footer names the launch and links to the project, this guide, this section and Zenteomics. The page follows the reader's color scheme until the theme tag at its corner picks auto, light or dark, and it always prints in light.
 
 ![The top of an HTML report: a theme tag at the corner set to auto, a title block with the status stamp, elapsed time, rules done, the pipeline's samples and steps, CPU and memory against the budget and the engine's cost; FIG. 1, the pipeline as boxes for qc, trim, align, count and report wired in graph order, each with a filled cell per rule; and FIG. 2, the CPU time split by category, then per tool.](images/report.png)
 

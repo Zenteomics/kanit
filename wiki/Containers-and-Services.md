@@ -49,7 +49,7 @@ Each source is also an input of the rule, so editing it runs the rule again (`pl
 ### Ends and failures
 
 - A timeout, `kanit control stop` or an interrupt stops the container with `podman stop`, which sends the command a signal and kills it after the grace period.
-- The container of a failed attempt is removed. If the engine itself was killed, the next launch that uses containers removes its leftovers before it starts; `kanit clean` removes them without starting a launch.
+- The container of a failed attempt is removed. If the engine itself was killed, the next launch that uses containers removes its leftovers before it starts; `kanit clean` removes them without starting a launch. Leftovers are found by the labels kanit gives every container it starts, `kanit.workdir` (the working directory) and `kanit.launch` (the launch ID); `clean` also removes the containers that earlier versions labelled `workz.workdir`.
 - Exit status 125 means Podman failed or the command exited 125; 126 and 127 mean the command could not run in the image, usually a missing executable. The failure reason quotes the last line of the attempt's standard error.
 
 Each container start costs Podman about 0.1 to 0.2 s, and Podman serializes much of it, so thousands of very short container rules start more slowly than host rules.

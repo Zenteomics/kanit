@@ -395,8 +395,9 @@ pub const commands = [_]Command{
         \\the outputs the workflow marks intermediate, once their rule and every
         \\rule reading them completed; later launches count those rules as done
         \\and rebuild a file only when a rule that reads it runs again. --step
-        \\names steps every recorded output of which is an intermediate too; the
-        \\records alone serve when no workflow file is at hand.
+        \\names steps every recorded output of which is an intermediate too, and
+        \\turns --intermediates on; the records alone serve when no workflow file
+        \\is at hand.
         ,
         .options = &.{
             .{ .flag = "--keep N", .desc = "keep the newest N launches and the recorded ones" },
@@ -434,7 +435,7 @@ pub const commands = [_]Command{
     .{
         .name = "version",
         .args = "",
-        .summary = "print the version",
+        .summary = "print the version, as --version does",
         .group = .maintain,
         .common = .none,
         .about = "Prints the version of kanit.",
@@ -489,7 +490,7 @@ pub fn writeOverview(w: *std.Io.Writer, s: term.Style) !void {
         }
     }
     try w.print("\nWORKFLOW, where a command takes one, defaults to {s} in the current\ndirectory. RULE is a rule's name, or its step and sample as STEP/SAMPLE,\nsuch as align/S2 for the rule S2__align.\n", .{default_workflow});
-    try w.print("Run '{s}kanit help COMMAND{s}' for a command's usage, options and examples.\n", .{ s.bold(), s.reset() });
+    try w.print("Run '{s}kanit help COMMAND{s}', or '{s}kanit COMMAND -h{s}', for a command's usage, options\nand examples.\n", .{ s.bold(), s.reset(), s.bold(), s.reset() });
 }
 
 fn writeOptions(w: *std.Io.Writer, title: []const u8, list: []const Opt, s: term.Style) !void {
