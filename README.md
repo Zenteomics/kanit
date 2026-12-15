@@ -35,9 +35,9 @@ A bioinformatics pipeline is hundreds or thousands of steps, one per sample, com
 
 ## What it does
 
-- **Holds every rule to its request.** Each attempt runs in its own cgroup with its CPU and memory limit and no network; a rule that overruns its memory is stopped, not the machine.
+- **Holds every rule to its request.** Each attempt runs in its own cgroup with its CPU and memory limit and no network beyond loopback; a rule that overruns its memory is stopped, not the machine.
 - **Loads a large index once.** A reference index is mapped once, or held in shared memory by a Podman service such as a STAR genome, and counted once against the budget.
-- **Keeps the last good result.** A rule reruns only when its command, environment, request, inputs or producers changed, and a failed rerun puts the earlier outputs back.
+- **Keeps the last good result.** A rule reruns only when its command, environment, request, declared outputs, inputs or producers changed, or kanit's own reuse rules did, and a failed rerun puts the earlier outputs back.
 - **Says why a launch was slow.** `report --bottlenecks` names what limited it, and `report --suggest` sizes each step's request from what it used.
 - **Writes the methods section.** `report --methods` lists the workflow, each tool with its version and image, and each step's command.
 - **Fits the machine.** Ready rules start by priority and critical path within the thread, memory and job budget, and a large rule that cannot start never holds back smaller ones.
@@ -82,7 +82,7 @@ Rules connect through their files: a rule that reads `out/S1.count` runs after t
 
 ## Quick start
 
-kanit needs Linux on x86-64 with cgroup v2, a systemd user manager and unprivileged user namespaces; [Installation](https://github.com/zenteomics/kanit/wiki/Installation) checks each one and installs a release binary. Building from a checkout needs Zig 0.16.0.
+kanit needs Linux on x86-64 with cgroup v2, a systemd user manager and unprivileged user namespaces, which its isolation uses (`--no-isolation` runs without them); [Installation](https://github.com/zenteomics/kanit/wiki/Installation) checks each one and installs a release binary. Building from a checkout needs Zig 0.16.0.
 
 ```sh
 zig build -Doptimize=ReleaseSafe

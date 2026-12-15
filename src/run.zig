@@ -1034,7 +1034,7 @@ const Engine = struct {
             t.waits = .empty;
             t.wait_reason = null;
             self.events.emit("task_finished", .{ .rule = r.name, .attempt = t.attempts, .status = "failed", .reason = reason });
-            self.events.emit("task_retry", .{ .rule = r.name, .next_attempt = t.attempts + 1 });
+            self.events.emit("task_retry", .{ .rule = r.name, .next_attempt = t.attempts + 1, .memory_mib = t.memory_mib });
             self.log.text().print("{s}, attempt {d} of {d}", .{ reason, t.attempts, t.max_attempts }) catch {};
             self.say(.retrying, i, self.request(i));
             return;

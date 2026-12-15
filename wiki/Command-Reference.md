@@ -15,7 +15,7 @@ WORKFLOW defaults to `workflow.toml` in the current directory, the file `kanit i
 
 RULE, wherever a command or option takes one, is a rule's name or its step and sample as `STEP/SAMPLE`, such as `align/S2` for the rule `S2__align`. A rule has a sample when `kanit prepare` wrote it for a sample-sheet row, when its name has the form `SAMPLE__STEP`, or when it sets `sample`; a step and sample that two rules share names neither of them, so use their names. `graph --why` takes two of them: `--why trim/S1:count/S1`.
 
-An option's value is the next word, or follows `=` in the same word, as in `--launch=ID`; a word that starts with `-` or is empty is never taken as a value. After `--`, every word is the workflow or an argument, even one that starts with `-`. `-d` must name a directory, and WORKFLOW a file. `--launch ID` takes a launch ID, as `status --history` lists them, never a path.
+An option's value is the next word, or follows `=` in the same word, as in `--launch=ID`; an empty word is never taken as a value, nor is a word that starts with `-`, except `-` alone and a word that starts with `-` and a digit, such as `-1`. After `--`, every word is the workflow or an argument, even one that starts with `-`. `-d` must name a directory, and WORKFLOW a file. `--launch ID` takes a launch ID, as `status --history` lists them, never a path.
 
 Output on a terminal uses colors unless `--no-color` is given, the environment variable `NO_COLOR` is set to a non-empty value, or `TERM` is `dumb`. Output to a file or a pipe never has colors.
 
@@ -33,7 +33,7 @@ Writes a commented starter workflow to `FILE` (default `workflow.toml`). With `-
 kanit prepare [TEMPLATE] [--params FILE] [-o WORKFLOW] [--check]
 ```
 
-Writes the workflow a pipeline template describes ([Writing workflows](Writing-Workflows.md#prepare-from-a-template)): TEMPLATE defaults to `pipeline.toml` and WORKFLOW, given with `-o` or `--output`, to `workflow.toml` beside it. The result is checked as `validate` would before it replaces WORKFLOW; one that is not valid is kept beside it as `WORKFLOW.prepare-tmp` to read, with exit status 2. `--check` writes nothing: it prints the rules the template would add, remove and change against WORKFLOW, and whether the other tables changed, and exits 1 if anything would. `--params FILE` names a run file: its `[workflow]` keys and `[params]` take the place of the template's one by one, its `[samples]` replaces the template's with a sheet read beside it, and the workflow goes beside it (`workflow.toml`), so one template serves every run. A run file holds no other table.
+Writes the workflow a pipeline template describes ([Writing workflows](Writing-Workflows.md#prepare-from-a-template)): TEMPLATE defaults to `pipeline.toml` and WORKFLOW, given with `-o` or `--output`, to `workflow.toml` beside it. The result is checked as `validate` would before it replaces WORKFLOW; one that is not valid is kept beside it as `WORKFLOW.prepare-tmp` to read, with exit status 2. `--check` leaves WORKFLOW as it is (it checks the result in a temporary file under `$TMPDIR` that it removes): it prints the rules the template would add, remove and change against WORKFLOW, and whether the other tables changed, and exits 1 if anything would. `--params FILE` names a run file: its `[workflow]` keys and `[params]` take the place of the template's one by one, its `[samples]` replaces the template's with a sheet read beside it, and the workflow goes beside it (`workflow.toml`), so one template serves every run. A run file holds no other table.
 
 ## schema
 
@@ -138,9 +138,11 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 | `--no-color`         |            | off               | no colors on a terminal                    |
 
 - Sizes take `K`, `M`, `G` or `T`, from `1M` to `1024T`; a plain number is MiB. Durations take `s`, `m`, `h` and `d`; a plain number is seconds, and `--grace 0` or `--grace 0s` kills at once.
-- `--threads STEP=N` gives every rule of step STEP a request of N threads in this launch, for trying another thread count without editing the workflow. The request is part of each rule's key, so those rules run again with it, and again with the workflow's request in a launch without it ([Resources and scheduling](Resources-and-Scheduling.md#trying-another-thread-count)).
+- `--threads STEP=N` gives every rule of step STEP a request of N threads, from 1 to 4096, in this launch, for trying another thread count without editing the workflow. The request is part of each rule's key, so those rules run again with it, and again with the workflow's request in a launch without it ([Resources and scheduling](Resources-and-Scheduling.md#trying-another-thread-count)).
 - The [input manifest](Reuse-and-Resume.md#input-manifests) is a JSON object of absolute paths to `"sha256:<hex>"` digests, or to a digest with a stamp.
 - `--slice` places the run's scope, so it needs isolation: `run` refuses it with `--no-isolation`.
+- Without `--min-free-disk`, the floor is the smaller of 10 GiB and 5% of the working directory's file system ([Resources and scheduling](Resources-and-Scheduling.md)).
+- `--check-reads` runs the selected rules again, as `--rerun` does, one at a time ([Checking declared inputs](Running-Workflows.md#checking-declared-inputs)).
 
 ## watch
 
@@ -230,7 +232,7 @@ Reports on the newest launch, or on `--launch ID` ([Reports](Reports.md)).
 kanit verify [WORKFLOW] [--content] [--json]
 ```
 
-Checks that every recorded output of the selected rules still has its recorded identity. `--content` also compares each output's bytes with its stored digest, and stores a digest for every output that has none. Prints `missing`, `changed` or `content` lines for differences, each with the rule's step and sample and the output's path, an `unrecorded` line with the step and sample of each selected rule with no record to check, and a final count, such as `12 outputs checked: all match; 1 selected rule has no record to check`. `--json` prints `{"v", "checked", "by_content", "digests_stored", "unrecorded", "ok", "findings": [{"rule", "step", "sample", "finding", "path"}]}` instead. It exits 1 on a difference, and when a selected rule has no record, since nothing then vouches for its outputs. Without records it creates no `.kanit/`.
+Checks that every recorded output of the selected rules still has its recorded identity. `--content` also compares each output's bytes with its stored digest, and stores a digest for every output that has none. Prints `missing`, `changed` or `content` lines for differences, each with the rule's step and sample and the output's path, a `removed` line for each output `clean --intermediates` removed, an `unrecorded` line with the step and sample of each selected rule with no record to check, and a final count, such as `12 outputs checked: all match; 1 selected rule has no record to check`. `--json` prints `{"v", "checked", "by_content", "digests_stored", "removed", "unrecorded", "ok", "findings": [{"rule", "step", "sample", "finding", "path"}]}` instead. It exits 1 on a difference, and when a selected rule has no record, since nothing then vouches for its outputs. Without records it creates no `.kanit/`.
 
 ## clean
 
@@ -267,6 +269,6 @@ Run 'kanit help run' for its options.
 ## Exit statuses
 
 - `0`: success. For `run`, no rule failed, was blocked or was left unstarted; a rule stopped with `kanit control stop` that nothing depends on counts as `cancelled` and still allows 0.
-- `1`: `run` had a failed or blocked rule, or was refused by changed outputs, an input manifest mismatch or another running launch; `verify` found a difference; `validate --inputs` found a missing input, `plan` a launch `run` would refuse, `plan --budget` a rule that does not fit, or `prepare --check` a change; a file could not be written; or there is nothing recorded to show or act on: no launch for `watch`, `status`, `report` or `control`, no attempt for `logs`, a launch that has ended or a rule it does not run for `control`, a launch holding the lock for `verify` or `clean`.
+- `1`: `run` had a failed or blocked rule, or with `--check-reads` found an undeclared read, or was refused by changed outputs, an input manifest mismatch or another running launch; `verify` found a difference; `validate --inputs` found a missing input, `plan` a launch `run` would refuse, `plan --budget` a rule that does not fit, or `prepare --check` a change; a file could not be written; or there is nothing recorded to show or act on: no launch for `watch`, `status`, `report` or `control`, no attempt for `logs`, a launch that has ended or a rule it does not run for `control`, a launch holding the lock for `verify` or `clean`.
 - `2`: an invalid command line or workflow: an unknown command or option, a missing or invalid value, options that exclude each other, an argument the command does not take, a rule or target that does not exist, or a launch refused before it started: by the workflow or its budget, a missing input or image, an input manifest that cannot be read, or isolation that cannot be set up.
 - `130`: `run` was interrupted, or cancelled with `kanit control cancel`.

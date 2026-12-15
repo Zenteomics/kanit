@@ -14,7 +14,7 @@ Without a systemd user manager or cgroup v2, `kanit run --no-isolation` still ru
 
 ## Download
 
-Each [release](https://github.com/zenteomics/kanit/releases) has a static binary for Linux x86-64, packed with its licence notices, and a `SHA256SUMS` file:
+No kanit version is published as a release yet; until the first one is, [build](#build) it from source. From then on, each [release](https://github.com/zenteomics/kanit/releases) has a static binary for Linux x86-64, packed with its licence notices, and a `SHA256SUMS` file:
 
 ```sh
 version=0.8.0
