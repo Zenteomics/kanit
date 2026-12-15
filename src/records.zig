@@ -39,12 +39,17 @@ pub fn recordsDir(a: Allocator, root: []const u8) ![]const u8 {
     return current;
 }
 
-pub fn migrate(gpa: Allocator, a: Allocator, root: []const u8) !void {
+pub fn earlierDir(gpa: Allocator, a: Allocator, root: []const u8) !?[]const u8 {
     const earlier = try std.fs.path.join(a, &.{ root, ".workz" });
-    const st = (try sys.lstat(gpa, earlier)) orelse return;
-    if (!st.isDir()) return;
+    const st = (try sys.lstat(gpa, earlier)) orelse return null;
+    if (!st.isDir()) return null;
+    if (sys.exists(gpa, try std.fs.path.join(a, &.{ root, ".kanit" }))) return error.TwoRecordDirs;
+    return earlier;
+}
+
+pub fn migrate(gpa: Allocator, a: Allocator, root: []const u8) !void {
+    const earlier = (try earlierDir(gpa, a, root)) orelse return;
     const current = try std.fs.path.join(a, &.{ root, ".kanit" });
-    if (sys.exists(gpa, current)) return error.TwoRecordDirs;
     const fd = try lock(gpa, earlier);
     defer sys.close(fd);
     try sys.rename(gpa, earlier, current);
