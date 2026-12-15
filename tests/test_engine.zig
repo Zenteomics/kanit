@@ -475,6 +475,26 @@ test "[unit] - [cgroup]: a caller's ceiling reads memory.max and cpu.max, and tr
     try testing.expectEqual(@as(?u64, null), none.memory_mib);
 }
 
+test "[unit] - [cgroup]: the ceiling is the tightest limit along the caller's cgroup path" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    _ = try s.dir("a");
+    _ = try s.dir("a/b");
+    _ = try s.file("memory.max", "max\n");
+    _ = try s.file("a/memory.max", "1073741824\n");
+    _ = try s.file("a/cpu.max", "400000 100000\n");
+    _ = try s.file("a/b/memory.max", "2147483648\n");
+    _ = try s.file("a/b/cpu.max", "200000 100000\n");
+    const c = kanit.cgroup.ceilingOf(testing.allocator, s.path, "1:name=systemd:/x\n0::/a/b\n");
+    try testing.expectEqual(@as(?u64, 1024), c.memory_mib);
+    try testing.expectEqual(@as(?u32, 2), c.threads);
+    const top = kanit.cgroup.ceilingOf(testing.allocator, s.path, "0::/\n");
+    try testing.expectEqual(@as(?u64, null), top.memory_mib);
+    try testing.expectEqual(@as(?u32, null), top.threads);
+    const none = kanit.cgroup.ceilingOf(testing.allocator, s.path, "1:name=systemd:/a\n");
+    try testing.expectEqual(@as(?u64, null), none.memory_mib);
+}
+
 test "[unit] - [run]: the default budget stays inside the caller's ceiling" {
     try testing.expectEqual(@as(u32, 1), kanit.run.defaultThreads(.{ .threads = 1 }));
     try testing.expectEqual(@as(u64, 768), kanit.run.defaultMemoryMib(testing.allocator, .{ .memory_mib = 1024 }));
