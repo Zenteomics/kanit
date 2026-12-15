@@ -350,18 +350,6 @@ pub fn fit(s: []const u8, cols: usize) usize {
     return s.len;
 }
 
-fn tailStart(s: []const u8, cols: usize) usize {
-    var n: usize = 0;
-    var i = s.len;
-    while (i > 0) {
-        i -= 1;
-        if (s[i] & 0xc0 == 0x80) continue;
-        n += 1;
-        if (n == cols) return i;
-    }
-    return 0;
-}
-
 // --- Drawing ---
 
 const reset = "\x1b[0m";
@@ -435,12 +423,8 @@ const Line = struct {
     }
 
     fn name(self: *Line, s: []const u8, width: usize) void {
-        if (fit(s, width) == s.len or width < 7) return self.field(s, width, false);
-        const keep = width - 3;
-        const head = (keep + 1) / 2;
-        self.text(s[0..fit(s, head)]);
-        self.text("...");
-        self.text(s[tailStart(s, keep - head)..]);
+        var buf: [1024]u8 = undefined;
+        self.field(units.middle(&buf, s, width), width, false);
     }
 
     fn marks(self: *Line, n: usize, fg: []const u8, mark: []const u8) void {
@@ -1564,8 +1548,17 @@ pub const Late = struct {
         if (!t.launch_read and !t.readLaunch()) return;
         if (!self.pending(t)) return;
         self.tries += 1;
-        if (self.arena) |*a| _ = a.reset(.free_all) else self.arena = std.heap.ArenaAllocator.init(gpa);
-        const got = loadLaunch(gpa, self.arena.?.allocator(), launch_dir) catch return;
+        var next = std.heap.ArenaAllocator.init(gpa);
+        const got = loadLaunch(gpa, next.allocator(), launch_dir) catch {
+            next.deinit();
+            return;
+        };
+        if (got.names == null and t.names != null) {
+            next.deinit();
+            return;
+        }
+        if (self.arena) |*old| old.deinit();
+        self.arena = next;
         if (got.names) |n| {
             self.names = n;
             t.applyNames(&self.names);

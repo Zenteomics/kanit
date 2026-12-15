@@ -2,6 +2,7 @@
 //! figure reads the same in the terminal, the text reports and the HTML
 //! page. Machine output (TSV, JSON) keeps plain numbers.
 const std = @import("std");
+const names = @import("names.zig");
 
 pub fn duration(w: *std.Io.Writer, s: f64) !void {
     if (!std.math.isFinite(s)) return w.writeAll("-");
@@ -47,19 +48,36 @@ pub fn count(w: *std.Io.Writer, n: usize, one: []const u8, many: []const u8) !vo
 }
 
 pub fn middle(buf: []u8, s: []const u8, max: usize) []const u8 {
-    if (s.len <= max) return s;
-    if (max < 7) return s[0..charStart(s, max)];
+    if (names.columns(s) <= max) return s;
+    if (max < 7) return lead(s, max);
     const keep = max - 3;
-    const head = charStart(s, (keep + 1) / 2);
-    var tail = s.len - (keep - (keep + 1) / 2);
-    while (tail < s.len and s[tail] & 0xc0 == 0x80) tail += 1;
-    return std.fmt.bufPrint(buf, "{s}...{s}", .{ s[0..head], s[tail..] }) catch s[0..head];
+    const head = lead(s, (keep + 1) / 2);
+    return std.fmt.bufPrint(buf, "{s}...{s}", .{ head, trail(s, keep - (keep + 1) / 2) }) catch head;
 }
 
-fn charStart(s: []const u8, n: usize) usize {
-    var i = @min(n, s.len);
-    while (i > 0 and i < s.len and s[i] & 0xc0 == 0x80) i -= 1;
-    return i;
+fn lead(s: []const u8, cols: usize) []const u8 {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < s.len) {
+        const c = names.codepoint(s, i);
+        n += names.width(c.value);
+        if (n > cols) break;
+        i += c.len;
+    }
+    return s[0..i];
+}
+
+fn trail(s: []const u8, cols: usize) []const u8 {
+    var n: usize = 0;
+    var i = s.len;
+    while (i > 0) {
+        var j = i - 1;
+        while (j > 0 and s[j] & 0xc0 == 0x80) j -= 1;
+        n += names.width(names.codepoint(s, j).value);
+        if (n > cols) break;
+        i = j;
+    }
+    return s[i..];
 }
 
 pub fn field(name: []const u8, width: usize) Field {
@@ -74,6 +92,6 @@ pub const Field = struct {
         var buf: [256]u8 = undefined;
         const shown = middle(&buf, self.name, @min(self.width, buf.len));
         try w.writeAll(shown);
-        try w.splatByteAll(' ', self.width -| shown.len);
+        try w.splatByteAll(' ', self.width -| names.columns(shown));
     }
 };

@@ -777,6 +777,9 @@ wait_until 20 '[ ! -d /proc/"$(cat ../crash-task.pid)" ]'
 check "without isolation, a task ends with a killed engine" '[ -s ../crash-task.pid ] && [ ! -d /proc/"$(cat ../crash-task.pid)" ]'
 "$kanit" status -d . --json > st.json 2> st.err
 src=$?
+sleep 1.1
+"$kanit" status -d . --json > st2.json 2> /dev/null
+check "status of a launch whose engine was killed keeps its elapsed time at the last event" '[ "$(jq .elapsed_s st.json)" = "$(jq .elapsed_s st2.json)" ]'
 "$kanit" control -d . cancel > ctl.txt 2> ctl.err
 crc=$?
 timeout 10 "$kanit" watch -d . --interval 200 > w.txt 2> w.err

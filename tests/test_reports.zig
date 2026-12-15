@@ -561,13 +561,18 @@ fn lineStarting(text: []const u8, prefix: []const u8) ?[]const u8 {
     return null;
 }
 
-test "[unit] - [report]: a long name keeps its start and end, cut between characters" {
+test "[unit] - [report]: a long name keeps its start and end, cut between characters to the columns it may take" {
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings("align_sam...ule_name", kanit.units.middle(&buf, "align_sample_with_a_long_rule_name", 20));
     try testing.expectEqualStrings("short", kanit.units.middle(&buf, "short", 20));
     const cut = kanit.units.middle(&buf, "ééééééééééééé", 9);
     try testing.expect(std.unicode.utf8ValidateSlice(cut));
-    try testing.expect(cut.len <= 9);
+    try testing.expectEqualStrings("ééé...ééé", cut);
+    try testing.expectEqualStrings("比...果", kanit.units.middle(&buf, "比对一个很长的结果", 9));
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try out.writer.print("{f}|{f}|", .{ kanit.units.field("Zoë", 5), kanit.units.field("比对", 5) });
+    try testing.expectEqualStrings("Zoë  |比对 |", out.written());
 }
 
 test "[unit] - [report]: the attempt table, its JSON and the suggestions keep their fields" {

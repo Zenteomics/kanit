@@ -503,7 +503,7 @@ fn writeWaits(w: *std.Io.Writer, l: *const model.Launch) !void {
 const name_max = 30;
 
 fn widen(width: *usize, name: []const u8) void {
-    width.* = @max(width.*, @min(name.len, name_max));
+    width.* = @max(width.*, @min(naming.columns(name), name_max));
 }
 
 fn writeSteps(w: *std.Io.Writer, l: *const model.Launch) !void {

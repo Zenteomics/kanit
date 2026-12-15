@@ -284,6 +284,8 @@ test "[unit] - [log]: a version is the number a tool prints, or its line up to t
     try testing.expectEqualStrings("3.14.0", log.versionText("python", "Python 3.14.0"));
     try testing.expectEqualStrings("samtools 1.21", log.versionText("", "samtools 1.21"));
     try testing.expectEqualStrings("release seven", log.versionText("tool", "release seven"));
+    try testing.expectEqualStrings("1.2.3", log.versionText("tool", "tool 1.2.3\x1b[0m"));
+    try testing.expectEqualStrings("release", log.versionText("tool", "release\x1b]0;title\x07"));
 }
 
 test "[unit] - [log]: counts of thousands are grouped, and a UTF-8 locale chooses the Unicode marks" {
