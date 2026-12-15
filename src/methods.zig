@@ -10,6 +10,7 @@ const records = @import("records.zig");
 const state = @import("state.zig");
 const fields = @import("fields.zig");
 const units = @import("units.zig");
+const logging = @import("log.zig");
 const toml = @import("toml");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
@@ -121,7 +122,7 @@ fn versionOf(l: *const Launch, command: []const u8, image: ?[]const u8) ?[]const
         const same = if (img) |x| (image != null and eql(u8, x, image.?)) else image == null;
         if (!same) continue;
         if (fields.int(e, "exit_code") != 0) return null;
-        const line = firstLine(str(e, "output"));
+        const line = logging.printable(firstLine(str(e, "output")));
         return if (line.len > 0) line else null;
     }
     return null;

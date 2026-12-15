@@ -428,10 +428,15 @@ pub fn versionText(tool: []const u8, printed: []const u8) []const u8 {
         while (j < printed.len and (std.ascii.isAlphanumeric(printed[j]) or printed[j] == '.' or printed[j] == '-' or printed[j] == '_')) : (j += 1) {
             if (printed[j] == '.') dots += 1;
         }
-        if (dots > 0) return std.mem.trimEnd(u8, printed[if (named or mentions(printed[0..i], tool)) i else 0..j], ".-_");
+        if (dots > 0) return printable(std.mem.trimEnd(u8, printed[if (named or mentions(printed[0..i], tool)) i else 0..j], ".-_"));
         i = j;
     }
-    return printed;
+    return printable(printed);
+}
+
+pub fn printable(s: []const u8) []const u8 {
+    for (s, 0..) |c, i| if ((c < 0x20 and c != '\t') or c == 0x7f) return s[0..i];
+    return s;
 }
 
 pub fn thousands(w: *Writer, n: usize) !void {
