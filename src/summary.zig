@@ -17,6 +17,7 @@ const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
 const tracker = @import("tracker.zig");
 const logging = @import("log.zig");
+const commands = @import("hints.zig");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const Status = tracker.Status;
@@ -98,19 +99,23 @@ fn snapshot(gpa: Allocator, a: Allocator, launch_dir: []const u8, need_graph: bo
     return .{ .names = n, .parents = parents, .tools = tools.items };
 }
 
-pub fn workflowArg(gpa: Allocator, a: Allocator, launch_dir: []const u8) ?[]const u8 {
+const Suggest = struct { dir: []const u8, run: []const u8 };
+
+fn suggest(gpa: Allocator, a: Allocator, here: []const u8, launch_dir: []const u8) !Suggest {
+    const rec = std.fs.path.dirname(std.fs.path.dirname(launch_dir) orelse launch_dir) orelse launch_dir;
+    const root = std.fs.path.dirname(rec) orelse rec;
+    const dir = try commands.dirOption(a, here, root);
+    const path = recordedWorkflow(gpa, a, launch_dir, root) orelse return .{ .dir = dir, .run = dir };
+    return .{ .dir = dir, .run = try commands.runArguments(a, here, root, path) };
+}
+
+fn recordedWorkflow(gpa: Allocator, a: Allocator, launch_dir: []const u8, root: []const u8) ?[]const u8 {
     const text = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null, 1 << 20) catch return null;
     defer gpa.free(text);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{ .allocate = .alloc_always }) catch return null;
     const path = str(v, "workflow") orelse return null;
-    const shown = shownPath(a, path);
-    return if (std.mem.eql(u8, shown, "workflow.toml")) null else shown;
-}
-
-fn shownPath(a: Allocator, path: []const u8) []const u8 {
-    const here = sys.cwd(a) catch return path;
-    const below = here.len > 1 and path.len > here.len + 1 and std.mem.startsWith(u8, path, here) and path[here.len] == '/';
-    return if (below) path[here.len + 1 ..] else path;
+    const inside = commands.shownFrom(str(v, "workdir") orelse root, path);
+    return if (std.fs.path.isAbsolute(inside)) path else std.fs.path.join(a, &.{ root, inside }) catch null;
 }
 
 fn label(w: *Writer, s: logging.Style, name: []const u8) !void {
@@ -162,6 +167,7 @@ pub const Source = struct {
     sum: ?std.json.Value,
     snap: ?Snapshot,
     live: bool,
+    here: []const u8,
 
     pub fn load(self: *Source, gpa: Allocator, launch_dir: []const u8) !void {
         self.gpa = gpa;
@@ -173,6 +179,7 @@ pub const Source = struct {
         errdefer self.tr.deinit();
         _ = try self.tr.update();
         self.live = !self.tr.finished and records.launchActive(gpa, launch_dir);
+        self.here = sys.cwd(a) catch "";
         if (!self.tr.finished and !self.live) self.tr.markUnfinished();
         self.summary_text = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "summary.json" }), records.launch_record_max) catch null;
         self.sum = if (self.summary_text) |t| std.json.parseFromSliceLeaky(std.json.Value, a, t, .{ .allocate = .alloc_always }) catch null else null;
@@ -205,6 +212,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     const live = src.live;
     const sum = src.sum;
     const snap = src.snap;
+    const next = try suggest(gpa, a, src.here, launch_dir);
     var blocked_n: usize = 0;
     for (tr.rules.items) |r| blocked_n += @intFromBool(r.status == .blocked);
 
@@ -306,7 +314,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     }
     if (failed_total > shown) {
         try label(w, style, "");
-        try w.print("and {d} more; kanit report lists every attempt\n", .{failed_total - shown});
+        try w.print("and {d} more; kanit report{s} lists every attempt\n", .{ failed_total - shown, next.dir });
     }
 
     var blocked_shown: usize = 0;
@@ -359,41 +367,40 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     const target = sys.readlink(a, latest) catch "";
     const is_latest = std.mem.endsWith(u8, target, std.fs.path.basename(launch_dir));
     try label(w, style, "records");
-    try w.print("{s}/", .{shownPath(a, if (is_latest) latest else launch_dir)});
+    try w.print("{s}/", .{commands.shownFrom(src.here, if (is_latest) latest else launch_dir)});
     if (sys.exists(gpa, try std.fs.path.join(a, &.{ launch_dir, "launch.log" }))) try w.writeAll("   log launch.log");
     if (sys.exists(gpa, try std.fs.path.join(a, &.{ launch_dir, "report.html" }))) try w.writeAll("   page report.html");
     try w.writeAll("\n");
     if (sum) |v| if (int(v, "previous_bytes")) |b| if (b > 0 and try keepsPrevious(gpa, a, launch_dir)) {
         try label(w, style, "previous");
         try units.bytes(w, @intCast(b));
-        try w.print(" of replaced outputs kept; {s}kanit clean --previous{s} removes them\n", .{ on(style, "\x1b[36m"), off(style) });
+        try w.print(" of replaced outputs kept; {s}kanit clean --previous{s}{s} removes them\n", .{ on(style, "\x1b[36m"), next.dir, off(style) });
     };
 
-    const wf_arg = workflowArg(gpa, a, launch_dir);
     var hints: std.ArrayList([2][]const u8) = .empty;
     if (live) {
-        try hints.append(a, .{ "kanit watch", "follow the launch" });
-        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs {s}", .{r.word}), "the output of the failed attempt" });
+        try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit watch{s}", .{next.dir}), "follow the launch" });
+        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try commands.word(a, r.word) }), "the output of the failed attempt" });
     } else if (std.mem.eql(u8, outcome, "completed")) {
-        try hints.append(a, .{ "kanit report --bottlenecks", "what limited this launch" });
+        try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit report{s} --bottlenecks", .{next.dir}), "what limited this launch" });
     } else if (std.mem.eql(u8, outcome, "refused")) {
         var reruns: std.ArrayList(u8) = .empty;
         var seen: std.StringHashMapUnmanaged(void) = .empty;
         if (sum) |v| if (get(v, "changed_outputs")) |cs| if (cs == .array) for (cs.array.items) |item| {
             const rule = str(item, "rule") orelse continue;
             if ((try seen.getOrPut(a, rule)).found_existing) continue;
-            try reruns.print(a, " --rerun-rule {s}", .{if (snap) |sn| (if (sn.names.find(rule)) |k| sn.names.word[k] else rule) else rule});
+            try reruns.print(a, " --rerun-rule {s}", .{try commands.word(a, if (snap) |sn| (if (sn.names.find(rule)) |k| sn.names.word[k] else rule) else rule)});
         };
         if (reruns.items.len > 0) {
-            try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit run{s}{s}{s}", .{ if (wf_arg != null) " " else "", wf_arg orelse "", reruns.items }), if (seen.count() == 1) "run it again; the changed bytes go to previous/" else "run them again; the changed bytes go to previous/" });
+            try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit run{s}{s}", .{ next.run, reruns.items }), if (seen.count() == 1) "run it again; the changed bytes go to previous/" else "run them again; the changed bytes go to previous/" });
         } else try hints.append(a, .{ "", "fix the cause above and run the same command again" });
     } else {
-        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs {s}", .{r.word}), "the output of the failed attempt" });
-        const again = try std.fmt.allocPrint(a, "kanit run{s}{s}", .{ if (wf_arg != null) " " else "", wf_arg orelse "" });
+        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try commands.word(a, r.word) }), "the output of the failed attempt" });
+        const again = try std.fmt.allocPrint(a, "kanit run{s}", .{next.run});
         try hints.append(a, .{ again, if (done == 0) "run again" else if (done == 1) "run again; 1 rule is reused" else try std.fmt.allocPrint(a, "run again; {d} rules are reused", .{done}) });
     }
     var cmd_w: usize = 0;
-    for (hints.items) |h| cmd_w = @max(cmd_w, h[0].len);
+    for (hints.items) |h| cmd_w = @max(cmd_w, names.columns(h[0]));
     for (hints.items, 0..) |h, k| {
         try label(w, style, if (k == 0) "next" else "");
         if (h[0].len == 0) {
@@ -401,7 +408,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
             continue;
         }
         try w.print("{s}{s}{s}", .{ on(style, "\x1b[36m"), h[0], off(style) });
-        try w.splatByteAll(' ', cmd_w - h[0].len + 3);
+        try w.splatByteAll(' ', cmd_w - names.columns(h[0]) + 3);
         try w.print("{s}\n", .{h[1]});
     }
 }

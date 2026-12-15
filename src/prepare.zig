@@ -16,6 +16,7 @@ const std = @import("std");
 const toml = @import("toml");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
+const hints = @import("hints.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -173,26 +174,16 @@ const Scope = struct {
             var out: std.ArrayList(u8) = .empty;
             for (list, 0..) |p, k| {
                 if (k > 0) try out.append(a, ' ');
-                try shellWord(a, &out, p);
+                try hints.shellWord(a, &out, p);
             }
             return out.items;
         }
         const v = (try self.get(a, name)) orelse return null;
         var out: std.ArrayList(u8) = .empty;
-        try shellWord(a, &out, v);
+        try hints.shellWord(a, &out, v);
         return out.items;
     }
 };
-
-fn shellWord(a: Allocator, out: *std.ArrayList(u8), v: []const u8) Error!void {
-    const plain = v.len > 0 and for (v) |c| {
-        if (!(std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "_-./:=@%+,", c) != null)) break false;
-    } else true;
-    if (plain) return out.appendSlice(a, v);
-    try out.append(a, '\'');
-    for (v) |c| if (c == '\'') try out.appendSlice(a, "'\\''") else try out.append(a, c);
-    try out.append(a, '\'');
-}
 
 fn isIdent(s: []const u8) bool {
     if (s.len == 0 or !(std.ascii.isAlphabetic(s[0]) or s[0] == '_')) return false;

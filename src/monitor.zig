@@ -28,12 +28,6 @@ fn seconds(ns: i128) f64 {
     return @as(f64, @floatFromInt(@max(ns, 0))) / 1e9;
 }
 
-pub fn shownPath(a: Allocator, path: []const u8) []const u8 {
-    const here = sys.cwd(a) catch return path;
-    const below = here.len > 1 and path.len > here.len + 1 and std.mem.startsWith(u8, path, here) and path[here.len] == '/';
-    return if (below) path[here.len + 1 ..] else path;
-}
-
 pub fn lastLine(gpa: Allocator, a: Allocator, path: []const u8, max: usize) []const u8 {
     const lines = lastLines(gpa, a, path, 1, max);
     return if (lines.len == 0) "" else lines[0];

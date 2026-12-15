@@ -470,6 +470,7 @@ pub const Header = struct {
     isolated: bool,
     records: []const u8,
     page: bool,
+    arguments: []const u8 = "",
 };
 
 const header_steps_max = 40;
@@ -540,7 +541,7 @@ pub fn header(w: *Writer, s: Style, h: Header) !void {
     for (h.steps, 0..) |st, k| {
         try w.splatByteAll(' ', indent);
         if (k == header_steps_max) {
-            try w.print("+{d} more steps; kanit plan lists them\n", .{h.steps.len - k});
+            try w.print("+{d} more {s}; kanit plan{s} lists them\n", .{ h.steps.len - k, if (h.steps.len - k == 1) "step" else "steps", h.arguments });
             break;
         }
         if (tools) {

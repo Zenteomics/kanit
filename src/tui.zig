@@ -19,6 +19,7 @@ const term = @import("term.zig");
 const log = @import("log.zig");
 const naming = @import("names.zig");
 const units = @import("units.zig");
+const hints = @import("hints.zig");
 const Allocator = std.mem.Allocator;
 const Tracker = tracker.Tracker;
 const Status = tracker.Status;
@@ -1204,7 +1205,7 @@ fn drawDetails(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *
     if (r.dir.len > 0) {
         l = f.begin();
         Row.label(&l, "files");
-        l.text(monitor.shownPath(a, r.dir));
+        l.text(hints.shownPath(a, r.dir));
         try f.put(&l);
     }
     if (r.cg) |cg| if (r.status.active()) {
@@ -1345,7 +1346,7 @@ fn drawFooter(f: *Frame, ui: *const Ui, now_ns: i128) !void {
         return f.put(&l);
     }
     const Hint = struct { key: []const u8, what: []const u8 };
-    const hints: []const Hint = switch (ui.mode) {
+    const listed: []const Hint = switch (ui.mode) {
         .table => &.{ .{ .key = "q", .what = "quit" }, .{ .key = "?", .what = "keys" }, .{ .key = "enter", .what = "log" }, .{ .key = "i", .what = "details" }, .{ .key = "t", .what = "timeline" }, .{ .key = "S R X", .what = "stop retry cancel" }, .{ .key = "/", .what = "search" }, .{ .key = "s", .what = "sort" }, .{ .key = "a r w f d", .what = "filter" } },
         .timeline => &.{ .{ .key = "q", .what = "back" }, .{ .key = "?", .what = "keys" }, .{ .key = "j k", .what = "move" }, .{ .key = "enter", .what = "log" }, .{ .key = "t", .what = "table" } },
         .log => &.{ .{ .key = "q", .what = "back" }, .{ .key = "?", .what = "keys" }, .{ .key = "o", .what = "stdout/stderr" }, .{ .key = "j k", .what = "rule" } },
@@ -1359,7 +1360,7 @@ fn drawFooter(f: *Frame, ui: *const Ui, now_ns: i128) !void {
         std.fmt.bufPrint(&sb, "{s} | {s} ", .{ @tagName(ui.filter), @tagName(ui.sort) }) catch "";
     const room = f.cols -| (view.len + 1);
     l.text(" ");
-    for (hints) |h| {
+    for (listed) |h| {
         if (l.used + h.key.len + h.what.len + 4 > room) break;
         l.sgr(bold);
         if (!l.color) l.print("[{s}]", .{h.key}) else l.text(h.key);

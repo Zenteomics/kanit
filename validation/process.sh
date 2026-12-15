@@ -1184,6 +1184,18 @@ check "status --launch names a launch that does not exist" '[ $rc = 1 ] && grep 
 rc=$?
 check "an unknown target names the rule probably meant" '[ $rc = 2 ] && grep -q "unknown target .S1__cuont.; did you mean .S1__count.?" typo-target.txt'
 
+new hints
+mkdir -p "from here/data flow" work && cd "from here"
+{ header hints; rule S1__a '[]' '["a.txt"]' '"echo why >&2; exit 3"'; } > "data flow/my flow.toml"
+"$kanit" run "data flow/my flow.toml" "${iso[@]}" -d ../work > hints.txt 2> hints.err
+typed() { sed -n "s/^ .*  \(kanit $1 .*[^ ]\)   .*/\1/p" hints.txt | sed "s|^kanit|$kanit|"; }
+eval "$(typed logs)" > typed-logs.txt; rc1=$?
+eval "$(typed run) -q --json ${iso[*]}" > typed-run.json 2> /dev/null; rc2=$?
+check "the commands a failed launch suggests work as typed from another directory, and run in the same working directory" '[ $rc1 = 0 ] && grep -q "^why$" typed-logs.txt && grep -q "kanit logs -d $(realpath ../work) a/S1" hints.err && [ $rc2 = 1 ] && [ "$(status_of typed-run.json failed)" = 1 ] && [ "$(ls ../work/.kanit/launches | wc -l)" = 2 ] && [ ! -e "data flow/.kanit" ]'
+cd ..
+"$kanit" init --template my.toml > next-init.txt && "$kanit" prepare my.toml -o other.toml > next-prepare.txt
+check "init and prepare name their file in the commands to type next" 'grep -q "then: kanit prepare my.toml$" next-init.txt && grep -q "Next: kanit graph other.toml --by step, then kanit plan other.toml$" next-prepare.txt'
+
 new empty
 "$kanit" report -d . 2> nolaunch.txt
 rc1=$?

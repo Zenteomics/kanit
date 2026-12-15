@@ -38,6 +38,7 @@ const reads = @import("reads.zig");
 const units = @import("units.zig");
 const term = @import("term.zig");
 const schedule = @import("schedule.zig");
+const hints = @import("hints.zig");
 const Allocator = std.mem.Allocator;
 
 pub const version = @import("root.zig").version;
@@ -406,6 +407,7 @@ const Engine = struct {
     footer_text: std.Io.Writer.Allocating,
     ended_log: bool = false,
     latest_shown: []const u8 = "",
+    dir_option: []const u8 = "",
 
     // --- The run log ---
 
@@ -455,11 +457,10 @@ const Engine = struct {
     }
 
     fn hintLogs(self: *Engine, i: usize, dir: []const u8) void {
-        var buf: [256]u8 = undefined;
-        const command = std.fmt.bufPrint(&buf, "kanit logs {s}", .{self.names.word[i]}) catch return;
+        const command = std.fmt.allocPrint(self.a, "kanit logs{s} {s}", .{ self.dir_option, hints.word(self.a, self.names.word[i]) catch return }) catch return;
         var where: [4096]u8 = undefined;
         var latest: [4096]u8 = undefined;
-        const real = std.fmt.bufPrint(&where, "{s}/", .{monitor.shownPath(self.a, dir)}) catch "";
+        const real = std.fmt.bufPrint(&where, "{s}/", .{hints.shownPath(self.a, dir)}) catch "";
         const short = std.fmt.bufPrint(&latest, "{s}{s}/", .{ self.latest_shown, dir[self.launch_dir.len..] }) catch real;
         self.log.hintLine(command, real, short);
     }
@@ -660,7 +661,7 @@ const Engine = struct {
             self.settled(i);
             self.events.emit("task_failed", .{ .rule = r.name, .attempt = @as(?u32, null), .reason = t.reason });
             const w = self.log.text();
-            if (unreadable) w.writeAll(t.reason) catch {} else w.print("missing input {s}", .{monitor.shownPath(self.a, missing.?)}) catch {};
+            if (unreadable) w.writeAll(t.reason) catch {} else w.print("missing input {s}", .{hints.shownPath(self.a, missing.?)}) catch {};
             self.say(.failed, i, .{});
             self.stopAfter(i);
             return;
@@ -1662,7 +1663,7 @@ const Engine = struct {
         self.restorePrevious(i) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => {
-                self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ monitor.shownPath(self.a, t.dir), sys.errorText(err) }) catch {};
+                self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ hints.shownPath(self.a, t.dir), sys.errorText(err) }) catch {};
                 self.say(.warning, i, .{});
             },
         };
@@ -1715,7 +1716,7 @@ const Engine = struct {
         var quoted = false;
         if (block == .stderr) quoted = self.quoteStderr(t.dir, 3);
         if (self.quoteDiagnostics(t.dir, t.diagnostics)) quoted = true;
-        if (block == .memory) self.log.hintLine("raise its memory, or see kanit report --suggest", "", "");
+        if (block == .memory) self.log.hintLine(std.fmt.allocPrint(self.a, "raise its memory, or see kanit report{s} --suggest", .{self.dir_option}) catch "", "", "");
         if (quoted) self.hintLogs(i, t.dir);
         self.stopAfter(i);
     }
@@ -2103,7 +2104,7 @@ const Engine = struct {
         const path = self.page_path orelse return;
         const t0 = sys.monoNs();
         writePage(self.gpa, path, self.launch_dir, .{ .wf = self.wf, .g = self.g }) catch |err| {
-            self.log.text().print("cannot write {s} ({s}); the page stops updating", .{ monitor.shownPath(self.a, path), sys.errorText(err) }) catch {};
+            self.log.text().print("cannot write {s} ({s}); the page stops updating", .{ hints.shownPath(self.a, path), sys.errorText(err) }) catch {};
             self.log.emit(.warning, .{}, .{});
             self.page_path = null;
             return;
@@ -2764,13 +2765,14 @@ fn findBash(gpa: Allocator) ?[:0]const u8 {
 }
 
 pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, opts: Options, environ: *const std.process.Environ.Map) !Outcome {
+    const here = sys.cwd(a) catch "";
     const max_threads = opts.max_threads orelse defaultThreads(opts.ceiling);
     const max_memory = opts.max_memory_mib orelse defaultMemoryMib(gpa, opts.ceiling);
     const max_jobs = opts.jobs orelse max_threads;
 
     records.migrate(gpa, a, wf.root) catch |err| switch (err) {
         error.Busy => {
-            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch, or run again after it ends\n", .{wf.root});
+            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ wf.root, try hints.dirOption(a, here, wf.root) });
             return .failed;
         },
         error.TwoRecordDirs => {
@@ -2783,7 +2785,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     try records.makeRecordsDir(gpa, rec);
     const lock_fd = records.lock(gpa, rec) catch |err| switch (err) {
         error.Busy => {
-            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch, or run again after it ends\n", .{wf.root});
+            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ wf.root, try hints.dirOption(a, here, wf.root) });
             return .failed;
         },
         else => return err,
@@ -3239,7 +3241,8 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         };
         var samples: usize = 0;
         for (engine.tally.samples) |grp| samples += @intFromBool(grp.selected > 0);
-        engine.latest_shown = monitor.shownPath(a, try std.fs.path.join(a, &.{ rec, "latest" }));
+        engine.dir_option = try hints.dirOption(a, here, wf.root);
+        engine.latest_shown = hints.shownPath(a, try std.fs.path.join(a, &.{ rec, "latest" }));
         engine.log.opening(.{
             .version = version,
             .workflow = wf.name,
@@ -3251,6 +3254,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             .isolated = opts.isolation,
             .records = try std.fmt.allocPrint(a, "{s}/", .{engine.latest_shown}),
             .page = engine.page_path != null,
+            .arguments = try hints.runArguments(a, here, wf.root, wf.path),
         });
         engine.next_beat_ns = sys.monoNs() + logging.heartbeat_ns;
     }

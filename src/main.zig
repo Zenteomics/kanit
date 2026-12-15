@@ -416,13 +416,13 @@ fn cmdInit(c: Ctx, args: []const [:0]const u8) !Exit {
         for ([_][]const u8{ path, sheet }) |p| if (sys.exists(c.gpa, p)) return fail("{s} exists; init does not overwrite", .{p});
         sys.writeFile(c.gpa, path, starter_pipeline) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
         sys.writeFile(c.gpa, sheet, "sample\treads\nS1\tdata/S1.txt\nS2\tdata/S2.txt\n") catch |err| return failed("cannot write {s}: {s}", .{ sheet, sys.errorText(err) });
-        try out(c.io, "wrote {s} and {s}; its steps read data/S1.txt and data/S2.txt, which it does not create. Edit them, then: kanit prepare\n", .{ path, sheet });
+        try out(c.io, "wrote {s} and {s}; its steps read data/S1.txt and data/S2.txt, which it does not create. Edit them, then: kanit prepare{s}\n", .{ path, sheet, if (std.mem.eql(u8, path, "pipeline.toml")) "" else try std.fmt.allocPrint(c.a, " {s}", .{try kanit.hints.pathWord(c.a, "", path)}) });
         return .ok;
     }
     const path = file orelse default_workflow;
     if (sys.exists(c.gpa, path)) return fail("{s} exists; init does not overwrite", .{path});
     sys.writeFile(c.gpa, path, starter_workflow) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
-    try out(c.io, "wrote {s}; its example rules read data/S1.txt, which it does not create. Edit it, then: kanit validate {s}\n", .{ path, path });
+    try out(c.io, "wrote {s}; its example rules read data/S1.txt, which it does not create. Edit it, then: kanit validate {s}\n", .{ path, try kanit.hints.pathWord(c.a, "", path) });
     return .ok;
 }
 
@@ -499,7 +499,8 @@ fn cmdPrepare(c: Ctx, args: []const [:0]const u8) !Exit {
     var left_out: std.ArrayList(u8) = .empty;
     for (problem.left_out.items, 0..) |name, k| try left_out.print(c.a, "{s}{s}{s}", .{ if (k == 0) ", leaving out " else ", ", if (steps.contains(name)) "another route of " else "", name });
     if (left_out.items.len > 0) try left_out.appendSlice(c.a, ", whose enabled is false");
-    try out(c.io, "wrote {s}: {d} {s} from {d} {s}{s}. Next: kanit graph --by step, then kanit plan\n", .{ out_path, wf.rules.len, if (wf.rules.len == 1) "rule" else "rules", steps.count(), if (steps.count() == 1) "step" else "steps", left_out.items });
+    const file = try kanit.hints.fileArgument(c.a, cwd, out_path);
+    try out(c.io, "wrote {s}: {d} {s} from {d} {s}{s}. Next: kanit graph{s} --by step, then kanit plan{s}\n", .{ out_path, wf.rules.len, if (wf.rules.len == 1) "rule" else "rules", steps.count(), if (steps.count() == 1) "step" else "steps", left_out.items, file, file });
     return .ok;
 }
 
@@ -965,7 +966,7 @@ fn noAttempts(c: Ctx, rec: []const u8, dir: []const u8, newest: bool) !void {
         const attempts = try std.fs.path.join(c.a, &.{ rec, "launches", names[k], "attempts" });
         const inside = (try sys.dirNames(c.gpa, c.a, attempts)) orelse continue;
         if (inside.len == 0) continue;
-        std.debug.print("kanit: the newest launch that ran attempts is {s}: kanit report --launch {s}\n", .{ names[k], names[k] });
+        std.debug.print("kanit: the newest launch that ran attempts is {s}: kanit report{s} --launch {s}\n", .{ names[k], try kanit.hints.dirOption(c.a, sys.cwd(c.a) catch "", std.fs.path.dirname(rec) orelse rec), names[k] });
         return;
     }
 }
