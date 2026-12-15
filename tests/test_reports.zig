@@ -12,7 +12,7 @@ test "[edge] - [report]: the median of an even count averages the middle values"
     try testing.expectEqual(@as(f64, 2.5), kanit.model.median(&.{ 1, 2, 3, 40 }));
 }
 
-test "an attempt that ran but used almost none of its requests is idle" {
+test "[unit] - [report]: an attempt that ran but used almost none of its requests is idle" {
     const base: kanit.model.Attempt = .{ .rule = "r", .attempt = 1, .status = "completed", .reason = "", .wall_s = 30, .cpu_s = 29, .threads = 1, .request_mib = 3072, .peak_mib = 900, .rss_mib = 880, .oom_kill = 0, .limit_events = 0, .waited_s = 0, .wait_reason = "", .cpu_stall = null, .memory_stall = null, .io_stall = null, .uses_shared = false };
     try testing.expect(!base.idle());
     var client = base;
@@ -28,7 +28,7 @@ test "an attempt that ran but used almost none of its requests is idle" {
     try testing.expect(!failed.idle());
 }
 
-test "html report text is escaped" {
+test "[unit] - [html]: report text is escaped" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     try kanit.html.escape(&out.writer, "a<b> & \"c\" 'd'");

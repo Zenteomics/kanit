@@ -10,7 +10,7 @@ const Scratch = helpers.Scratch;
 const loadText = helpers.loadText;
 const head = helpers.head;
 
-test "event times parse back to the epoch nanoseconds they were written from" {
+test "[property] - [events]: times parse back to the epoch nanoseconds they were written from" {
     const ns: i128 = 1_792_782_446_812_000_000;
     var buf: [32]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
@@ -28,7 +28,7 @@ const ev_rules =
     "{\"v\":1,\"time\":\"2026-01-01T00:00:02.000Z\",\"event\":\"task_started\",\"rule\":\"trim\",\"attempt\":1,\"directory\":\"\"}\n" ++
     "{\"v\":1,\"time\":\"2026-01-01T00:00:04.000Z\",\"event\":\"task_finished\",\"rule\":\"trim\",\"attempt\":1,\"status\":\"failed\",\"reason\":\"exited with status 3\"}\n";
 
-test "the watch tracker applies only complete lines and keeps reading where it stopped" {
+test "[edge] - [tracker]: only complete lines apply, and reading resumes where it stopped" {
     var s = try Scratch.init();
     defer s.deinit();
     const cut = ev_rules.len - 30;
@@ -47,7 +47,7 @@ test "the watch tracker applies only complete lines and keeps reading where it s
     try testing.expectEqualStrings("memory", t.rules.items[1].reason);
 }
 
-test "watch keys decode from raw terminal input" {
+test "[unit] - [watch]: keys decode from raw terminal input" {
     const tui = kanit.tui;
     var used: usize = 0;
     try testing.expectEqual(tui.Key.up, tui.decode("\x1b[A", &used).?);
@@ -64,7 +64,7 @@ test "watch keys decode from raw terminal input" {
     try testing.expectEqual(@as(usize, 0), used);
 }
 
-test "the watch selection moves, scrolls and survives filters" {
+test "[unit] - [watch]: the selection moves, scrolls and survives filters" {
     const tui = kanit.tui;
     var ui: tui.Ui = .{};
     const rows = [_]usize{ 4, 0, 2, 7, 5 };
@@ -150,7 +150,7 @@ test "[unit] - [watch]: a frame fits the terminal width, cuts long names with a 
     try testing.expect(std.mem.indexOf(u8, out.written(), "!!!!") != null);
 }
 
-test "the watch lists every selected rule and searches and sorts them" {
+test "[unit] - [watch]: the list holds every selected rule, and searches and sorts them" {
     var s = try Scratch.init();
     defer s.deinit();
     const ev = "{\"v\":1,\"time\":\"2026-01-01T00:00:00.000Z\",\"event\":\"launch_started\",\"selected\":3,\"rules\":[\"zeta\",\"alpha_1\",\"alpha_2\"]}\n" ++

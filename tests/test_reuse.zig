@@ -15,7 +15,7 @@ const Scratch = helpers.Scratch;
 const loadText = helpers.loadText;
 const head = helpers.head;
 
-test "the rule key changes with each of its parts" {
+test "[property] - [rule key]: the key changes with each of its parts" {
     var s = try Scratch.init();
     defer s.deinit();
     _ = try s.file("in.txt", "data");
@@ -55,7 +55,7 @@ test "the rule key changes with each of its parts" {
     try testing.expectEqualStrings(base.command, rewritten.command);
 }
 
-test "state round-trips through its file and refuses other versions" {
+test "[property] - [state]: the state round-trips through its file and refuses other versions" {
     var s = try Scratch.init();
     defer s.deinit();
     var st = try state.load(testing.allocator, s.path);
@@ -133,7 +133,7 @@ test "[regression] - [state]: identities recorded with the device number match w
     try testing.expectEqualStrings("52:7:3:100:200", old.data.files.map.get("/w/x").?);
 }
 
-test "the key of a fixed rule matches its pinned value" {
+test "[unit] - [rule key]: a fixed rule's key matches its pinned value" {
     var s = try Scratch.init();
     defer s.deinit();
     var problem: workflow.Problem = .{};
@@ -149,7 +149,7 @@ test "the key of a fixed rule matches its pinned value" {
     try testing.expectEqualStrings("6afec408f376515d3223d573bc55b4311397cd1c83257333f8e1a512b007af46", k.key);
 }
 
-test "the keyed environment lists PATH, locale, time zone and passed names in order" {
+test "[unit] - [environment]: the keyed environment lists PATH, locale, time zone and passed names in order" {
     var env = std.process.Environ.Map.init(testing.allocator);
     defer env.deinit();
     try env.put("PATH", "/usr/bin");
@@ -162,7 +162,7 @@ test "the keyed environment lists PATH, locale, time zone and passed names in or
     try testing.expectEqualStrings("PATH=/usr/bin\nLANG unset\nLC_ALL unset\nTZ=UTC\nMISSING unset\nREF=/data\n", text);
 }
 
-test "environment changes name each variable and describe list entries" {
+test "[unit] - [environment]: changes name each variable and describe list entries" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1520,6 +1520,7 @@ test "[unit] - [clean]: --intermediates removes a marked output its readers comp
     var g = try kanit.graph.build(testing.allocator, &wf, &problem);
     defer g.deinit();
     const rec = try s.dir(".kanit");
+    try s.files.append(testing.allocator, try std.fs.path.join(testing.allocator, &.{ rec, "state.json" }));
     {
         var st = try state.load(testing.allocator, rec);
         defer st.deinit();

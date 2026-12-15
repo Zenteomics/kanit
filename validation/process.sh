@@ -920,6 +920,17 @@ timeout 60 "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> err.txt
 rc=$?
 check "a rule held back by disk stops the launch while the shared input it needs stays loaded" '[ $rc = 1 ] && [ "$(status_of s.json completed)" = 1 ] && jq -r .error s.json | grep -q "rule b cannot start: it waits for disk with nothing running" && grep -q "\"shared_released\"" "$(last_launch)/events.jsonl"'
 
+new disk-reserve
+need=$(( $(df -Pm . | awk 'NR == 2 { print $4 }') * 3 / 5 ))M
+{ header disk-reserve
+  for i in 1 2; do
+    printf '[[rules]]\nname = "d%s"\noutput = ["d%s.txt"]\nshell = "date +%%s.%%N > d%s.txt; sleep 0.5; date +%%s.%%N >> d%s.txt"\ndisk = "%s"\n[rules.resources]\nthreads = 1\nmemory = "64M"\n\n' $i $i $i $i "$need"
+  done
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" --min-free-disk 0 -q --json > s.json
+overlap=$(cat d1.txt d2.txt | paste - - | sort -n | awk 'NR > 1 && $1 < prev { o = 1 } { prev = $2 } END { print o + 0 }')
+check "two rules whose disk requests do not fit together run one after the other, and the wait names disk" '[ "$(status_of s.json completed)" = 2 ] && [ "$overlap" = 0 ] && grep -q "\"reason\":\"disk\"" "$(last_launch)/events.jsonl"'
+
 new groups
 { printf '[workflow]\nname = "groups"\nversion = "1"\n\n[resource_groups.disk]\nmax = 1\n\n'
   for i in 1 2 3; do
@@ -1015,6 +1026,9 @@ capped_mib=$(jq -r 'select(.event == "launch_started") | .max_memory_mib' "$(las
 systemd-run --user --scope -q -p MemoryMax=512M "$kanit" run wf.toml --max-memory 1G -q --json > over.json 2> over.err
 over_rc=$?
 check "a run inside a caller's memory limit takes three quarters of it as its default budget and refuses a larger one" '[ "$(status_of capped.json completed)" = 1 ] && [ "$capped_mib" = 384 ] && [ $over_rc = 2 ] && grep -q "is more than the 512 MiB the cgroup kanit starts in allows" over.err'
+systemd-run --user --scope -q -p MemoryMax=2G "$kanit" run wf.toml --rerun -q --json > handed.json 2> handed.err
+handed_mib=$(jq -r 'select(.event == "launch_started") | .max_memory_mib' "$(last_launch)/events.jsonl")
+check "an isolated run keeps the budget its caller's limit gives, not one from its own scope" '[ "$(status_of handed.json completed)" = 1 ] && [ "$handed_mib" = 1536 ]'
 
 new stage-marker
 { header stage-marker; rule a '[]' '["a.txt"]' '"cat /proc/self/cgroup > a.txt"'; } > wf.toml

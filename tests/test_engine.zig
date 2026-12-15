@@ -10,14 +10,14 @@ const Scratch = helpers.Scratch;
 const loadText = helpers.loadText;
 const head = helpers.head;
 
-test "pressure totals are read from their some and full lines" {
+test "[unit] - [pressure]: totals are read from their some and full lines" {
     const text = "some avg10=0.00 avg60=0.10 avg300=0.00 total=1234\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=56\n";
     try testing.expectEqual(@as(?u64, 1234), kanit.cgroup.pressureTotal(text, "some"));
     try testing.expectEqual(@as(?u64, 56), kanit.cgroup.pressureTotal(text, "full"));
     try testing.expectEqual(@as(?u64, null), kanit.cgroup.pressureTotal("garbage\n", "some"));
 }
 
-test "container mounts list each directory once with the access it needs" {
+test "[unit] - [container]: mounts list each directory once with the access it needs" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -50,7 +50,7 @@ test "container mounts list each directory once with the access it needs" {
     try testing.expectEqual(@as(usize, 4), nested.len);
 }
 
-test "a rule that joins a service depends on the rules writing what the service loads" {
+test "[unit] - [graph]: a rule that joins a service depends on the rules writing what the service loads" {
     const svc = "[shared.idx]\npath = \"idx\"\ncontainer = \"img\"\ncommand = \"load idx\"\nmemory = \"1G\"\n\n" ++
         "[[rules]]\nname = \"build\"\noutput = [\"idx/SA\"]\nshell = \"true\"\nmemory = \"1M\"\n";
     const user = "[[rules]]\nname = \"use\"\noutput = [\"u\"]\ncontainer = \"img\"\nshell = \"true\"\n[rules.resources]\nmemory = \"1M\"\nshared = [\"idx\"]\n";
@@ -91,7 +91,7 @@ test "[regression] - [workflow]: a file mounted into a service is an input of ev
     try testing.expectEqualSlices(usize, &.{0}, g.parents[1]);
 }
 
-test "a directory input depends on every rule writing inside it, and not on a sibling" {
+test "[unit] - [graph]: a directory input depends on every rule writing inside it, and not on a sibling" {
     var s = try Scratch.init();
     defer s.deinit();
     var problem: workflow.Problem = .{};
@@ -107,7 +107,7 @@ test "a directory input depends on every rule writing inside it, and not on a si
     try testing.expect(g.produces(wf.rules[3].input_abs[0]));
 }
 
-test "a service runs in a shareable IPC namespace in its own /tmp and waits on its stop FIFO" {
+test "[unit] - [container]: a service runs in a shareable IPC namespace in its own /tmp and waits on its stop FIFO" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -140,7 +140,7 @@ test "[unit] - [containers]: an image's inspect line gives its ID and the regist
     try testing.expect(kanit.container.parseInspect(a, "") == null);
 }
 
-test "an image mount becomes a read-only volume at its target" {
+test "[unit] - [container]: an image mount becomes a read-only volume at its target" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -151,7 +151,7 @@ test "an image mount becomes a read-only volume at its target" {
     try testing.expect(found);
 }
 
-test "removing a launch directory does not follow symlinks out of it" {
+test "[edge] - [clean]: removing a launch directory does not follow symlinks out of it" {
     var s = try Scratch.init();
     defer s.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -472,6 +472,26 @@ test "[unit] - [cgroup]: a caller's ceiling reads memory.max and cpu.max, and tr
     try testing.expectEqual(@as(?u64, 2048), back.memory_mib);
     const none = kanit.cgroup.parseCeiling("0,0");
     try testing.expectEqual(@as(?u32, null), none.threads);
+    try testing.expectEqual(@as(?u64, null), none.memory_mib);
+}
+
+test "[unit] - [cgroup]: the ceiling is the tightest limit along the caller's cgroup path" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    _ = try s.dir("a");
+    _ = try s.dir("a/b");
+    _ = try s.file("memory.max", "max\n");
+    _ = try s.file("a/memory.max", "1073741824\n");
+    _ = try s.file("a/cpu.max", "400000 100000\n");
+    _ = try s.file("a/b/memory.max", "2147483648\n");
+    _ = try s.file("a/b/cpu.max", "200000 100000\n");
+    const c = kanit.cgroup.ceilingOf(testing.allocator, s.path, "1:name=systemd:/x\n0::/a/b\n");
+    try testing.expectEqual(@as(?u64, 1024), c.memory_mib);
+    try testing.expectEqual(@as(?u32, 2), c.threads);
+    const top = kanit.cgroup.ceilingOf(testing.allocator, s.path, "0::/\n");
+    try testing.expectEqual(@as(?u64, null), top.memory_mib);
+    try testing.expectEqual(@as(?u32, null), top.threads);
+    const none = kanit.cgroup.ceilingOf(testing.allocator, s.path, "1:name=systemd:/a\n");
     try testing.expectEqual(@as(?u64, null), none.memory_mib);
 }
 

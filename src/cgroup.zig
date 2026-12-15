@@ -72,19 +72,23 @@ pub fn cpuCeiling(text: []const u8) ?u32 {
 }
 
 pub fn callerCeiling(gpa: Allocator) Ceiling {
-    var c: Ceiling = .{};
-    const self_cg = sys.readFile(gpa, "/proc/self/cgroup", 1 << 16) catch return c;
+    const self_cg = sys.readFile(gpa, "/proc/self/cgroup", 1 << 16) catch return .{};
     defer gpa.free(self_cg);
+    return ceilingOf(gpa, "/sys/fs/cgroup", self_cg);
+}
+
+pub fn ceilingOf(gpa: Allocator, mount: []const u8, self_cg: []const u8) Ceiling {
+    var c: Ceiling = .{};
     var it = std.mem.splitScalar(u8, self_cg, '\n');
     var rel = while (it.next()) |line| {
         if (std.mem.startsWith(u8, line, "0::")) break line[3..];
     } else return c;
     while (true) {
-        if (readCeilingFile(gpa, rel, "memory.max")) |text| {
+        if (readCeilingFile(gpa, mount, rel, "memory.max")) |text| {
             defer gpa.free(text);
             if (memoryCeiling(text)) |m| c.memory_mib = @min(c.memory_mib orelse m, m);
         }
-        if (readCeilingFile(gpa, rel, "cpu.max")) |text| {
+        if (readCeilingFile(gpa, mount, rel, "cpu.max")) |text| {
             defer gpa.free(text);
             if (cpuCeiling(text)) |t| c.threads = @min(c.threads orelse t, t);
         }
@@ -93,8 +97,8 @@ pub fn callerCeiling(gpa: Allocator) Ceiling {
     return c;
 }
 
-fn readCeilingFile(gpa: Allocator, rel: []const u8, file: []const u8) ?[]u8 {
-    const path = std.fmt.allocPrint(gpa, "/sys/fs/cgroup{s}/{s}", .{ if (std.mem.eql(u8, rel, "/")) "" else rel, file }) catch return null;
+fn readCeilingFile(gpa: Allocator, mount: []const u8, rel: []const u8, file: []const u8) ?[]u8 {
+    const path = std.fmt.allocPrint(gpa, "{s}{s}/{s}", .{ mount, if (std.mem.eql(u8, rel, "/")) "" else rel, file }) catch return null;
     defer gpa.free(path);
     return sys.readFile(gpa, path, 4096) catch null;
 }

@@ -12,7 +12,7 @@ const loadText = helpers.loadText;
 const expectInvalid = helpers.expectInvalid;
 const head = helpers.head;
 
-test "memory requests use K, M, G and T suffixes and default to MiB" {
+test "[unit] - [workflow]: memory requests use K, M, G and T suffixes and default to MiB" {
     try testing.expectEqual(@as(?u64, 64), workflow.parseMemoryMib("64M"));
     try testing.expectEqual(@as(?u64, 64), workflow.parseMemoryMib("64"));
     try testing.expectEqual(@as(?u64, 2048), workflow.parseMemoryMib("2G"));
@@ -34,7 +34,7 @@ test "[edge] - [workflow]: sizes stop at 1024T, so reservations cannot overflow"
     try testing.expectEqual(@as(?u64, null), workflow.parseMemoryMib("18446744073709551615M"));
 }
 
-test "durations accept bare seconds and unit sequences" {
+test "[unit] - [workflow]: durations accept bare seconds and unit sequences" {
     try testing.expectEqual(@as(?u64, 90), workflow.parseDuration("90"));
     try testing.expectEqual(@as(?u64, 90), workflow.parseDuration("90s"));
     try testing.expectEqual(@as(?u64, 5400), workflow.parseDuration("1h30m"));
@@ -45,7 +45,7 @@ test "durations accept bare seconds and unit sequences" {
     try testing.expectEqual(@as(?u64, null), workflow.parseDuration("10m5"));
 }
 
-test "closest key hint uses edit distance" {
+test "[unit] - [workflow]: the closest key hint uses edit distance" {
     const keys = [_][]const u8{ "input", "output", "shell", "memory" };
     try testing.expectEqualStrings("output", workflow.closest(&keys, "outptu").?);
     try testing.expectEqualStrings("shell", workflow.closest(&keys, "shel").?);
@@ -54,7 +54,7 @@ test "closest key hint uses edit distance" {
     try testing.expectEqual(@as(usize, 0), workflow.editDistance("", ""));
 }
 
-test "within accepts only a path at or below the root" {
+test "[edge] - [paths]: within accepts only a path at or below the root" {
     try testing.expect(workflow.within("/w", "/w"));
     try testing.expect(workflow.within("/w", "/w/a/b"));
     try testing.expect(!workflow.within("/w", "/work/a"));
@@ -183,7 +183,7 @@ test "[unit] - [workflow]: a shared input's path is an input of the rules that u
     try testing.expectEqualStrings("ref/star", wf.rules[2].input[0]);
 }
 
-test "format 1 rejects unknown keys, bad values and unsafe paths" {
+test "[failure] - [workflow]: format 1 rejects unknown keys, bad values and unsafe paths" {
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nimage = \"img\"\n", "unknown key 'image'");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemroy = \"1M\"\n", "did you mean 'memory'?");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\n", "must declare memory");
@@ -214,7 +214,7 @@ test "format 1 rejects unknown keys, bad values and unsafe paths" {
     try expectInvalid("[workflow\nname = 1\n", "line 1");
 }
 
-test "graph order puts producers first and detects cycles" {
+test "[unit] - [graph]: the order puts producers first and detects cycles" {
     var s = try Scratch.init();
     defer s.deinit();
     var problem: workflow.Problem = .{};
@@ -312,7 +312,7 @@ test "[failure] - [workflow]: a label must be a short string without control cha
     try expectInvalid(rule ++ "categry = \"qc\"\n", "did you mean 'category'?");
 }
 
-test "rule line numbers stay right across many rules" {
+test "[edge] - [workflow]: rule line numbers stay right across many rules" {
     const rule = "[[rules]]\nname = \"r\"\noutput = [\"o\"]\nshell = \"true\"\nmemory = \"1M\"\n";
     try expectInvalid(head ++ rule ++ "[[rules]]\nname = \"s\"\noutput = [\"p\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"t\"\noutput = [\"q\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++ rule, "line 20: duplicate rule name 'r'");
@@ -423,12 +423,12 @@ test "[failure] - [workflow]: a rule cannot write inside its own directory input
     try testing.expect(std.mem.indexOf(u8, msg, "rule ok") == null);
 }
 
-test "a shared timeout belongs to a service" {
+test "[failure] - [workflow]: a shared timeout belongs to a service" {
     try expectInvalid(head ++ "[shared.ref]\npath = \"ref\"\ntimeout = \"1m\"\n", "timeout limits a service's loading");
     try expectInvalid(head ++ "[shared.svc]\ncontainer = \"img\"\ncommand = \"load\"\nmemory = \"1G\"\ntimeout = \"soon\"\n", "invalid timeout 'soon'");
 }
 
-test "a workflow error shows its source line, with a caret under a known column" {
+test "[unit] - [workflow]: an error shows its source line, with a caret under a known column" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     try workflow.snippet(&out.writer, "a = 1\noutput = [\"a\" \"b\"]\n", 2, 15);
@@ -443,7 +443,7 @@ test "[failure] - [workflow]: a bad comment after an array element or inline-tab
     try expectInvalid(head ++ "a = { b = \"x\" # c\x01\n}\n", "control character U+0001 not allowed in comment");
 }
 
-test "service retries and mounts need a service" {
+test "[failure] - [workflow]: service retries and mounts need a service" {
     try expectInvalid(head ++ "[shared.svc]\ncontainer = \"img\"\ncommand = \"load\"\nmemory = \"1G\"\nretries = 4\n", "retries must be between 0 and 3");
     try expectInvalid(head ++ "[shared.ref]\npath = \"ref\"\nretries = 1\n", "retries start a service again");
     try expectInvalid(head ++ "[shared.ref]\npath = \"ref\"\nmounts = { \"a\" = \"/b\" }\n", "mounts place host files inside a service's image");
