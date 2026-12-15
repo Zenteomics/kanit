@@ -291,7 +291,7 @@ pub fn writeBottlenecks(gpa: Allocator, a: Allocator, w: *std.Io.Writer, launch_
     if (idle > 0) try w.print("note: {d} {s} used almost none of {s} requests while running (idle): such an attempt waited, or handed its work to a process outside its cgroup, so its counters size nothing\n", .{ idle, if (idle == 1) "attempt" else "attempts", if (idle == 1) "its" else "their" });
 
     try writeLimits(w, &l);
-    try writePath(w, &l);
+    try writePath(a, w, &l);
     try writeWaits(w, &l);
     try writeSteps(w, &l);
     try writeTime(a, w, &l);
@@ -414,13 +414,11 @@ fn writeLimits(w: *std.Io.Writer, l: *const model.Launch) !void {
     }
 }
 
-fn writePath(w: *std.Io.Writer, l: *const model.Launch) !void {
+fn writePath(a: Allocator, w: *std.Io.Writer, l: *const model.Launch) !void {
     try w.writeAll("\ncritical path (the longest chain of work in this launch, and when each rule waited once ready)\n");
     if (l.snapshot_problem) |why| return w.print("  none: the workflow snapshot cannot be read: {s}\n", .{why});
     if (l.path.len == 0) return w.writeAll("  none: no attempt ran\n");
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const n = try naming.Names.init(arena.allocator(), l.rules);
+    const n = try naming.Names.init(a, l.rules);
     for (l.path) |p| {
         try w.writeAll("  at ");
         try units.right(w, 8, units.duration, .{p.start_s});

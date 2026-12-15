@@ -521,9 +521,9 @@ fn tickLabel(buf: []u8, s: u64) []const u8 {
     return r catch "";
 }
 
-const State = struct { tag: []const u8, tint: []const u8 };
+const Badge = struct { tag: []const u8, tint: []const u8 };
 
-fn state(s: Status) State {
+fn badge(s: Status) Badge {
     return switch (s) {
         .running => .{ .tag = "RUN", .tint = yellow },
         .cancelling => .{ .tag = "STOP", .tint = magenta },
@@ -851,7 +851,7 @@ fn drawTable(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *co
 
 fn ruleRow(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, links: *const Links, s0: log.Style, ri: usize, selected: bool, now_ns: i128, live: bool) !void {
     const r = &t.rules.items[ri];
-    const st = state(r.status);
+    const st = badge(r.status);
     var s = s0;
     if (selected) {
         s.color = false;
@@ -1039,7 +1039,7 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
             l.text("> ");
             l.sgr(reset);
         } else l.text("  ");
-        l.sgr(if (selected) reverse else if (r.status == .pending) dim else if (r.status == .completed or r.status == .reused) "" else state(r.status).tint);
+        l.sgr(if (selected) reverse else if (r.status == .pending) dim else if (r.status == .completed or r.status == .reused) "" else badge(r.status).tint);
         l.name(r.shown, name_w);
         l.sgr(reset);
         l.text(" ");
@@ -1078,7 +1078,7 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
 fn drawDetails(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *Ui, space: usize, now_ns: i128, live: bool) !void {
     const ri = ui.selected orelse return;
     const r = &t.rules.items[ri];
-    const st = state(r.status);
+    const st = badge(r.status);
     var b: [4][32]u8 = undefined;
     var l = f.begin();
     l.sgr(bold);
@@ -1253,7 +1253,7 @@ fn drawLog(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *Ui, 
     l.sgr(bold);
     l.print("  {s}", .{r.shown});
     l.sgr(reset ++ dim);
-    l.print("   attempt {d}   {s}   {s}", .{ r.attempt, state(r.status).tag, stream });
+    l.print("   attempt {d}   {s}   {s}", .{ r.attempt, badge(r.status).tag, stream });
     l.sgr(reset);
     l.sgr(dim);
     l.print("  o: {s}", .{if (ui.stderr) "stdout" else "stderr"});

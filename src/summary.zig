@@ -244,7 +244,6 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     const outcome: []const u8 = if (live) "running" else if (sum) |v| (str(v, "status") orelse "?") else tr.final_status;
     const elapsed: f64 = if (sum) |v| (fields.float(v, "elapsed_s") orelse 0) else if (tr.started_ns > 0) @as(f64, @floatFromInt((if (live) sys.realNs() else tr.last_ns) - tr.started_ns)) / 1e9 else 0;
 
-    // --- Outcome ---
     try w.splatByteAll(' ', label_column);
     if (style.color) {
         const tone = if (std.mem.eql(u8, outcome, "completed")) "\x1b[32;1m" else if (std.mem.eql(u8, outcome, "running")) "\x1b[33;1m" else if (std.mem.eql(u8, outcome, "interrupted") or std.mem.eql(u8, outcome, "stopped")) "\x1b[35;1m" else "\x1b[31;1m";
@@ -282,10 +281,8 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
         try w.print("{s}{s}{s}\n", .{ on(style, "\x1b[31m"), e, off(style) });
     };
 
-    // --- Shape ---
     if (snap) |sn| try shape(a, w, style, sn.names, rows, live);
 
-    // --- Failures ---
     var shown: usize = 0;
     var failed_total: usize = 0;
     var first_failed: ?Row = null;
@@ -312,7 +309,6 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
         try w.print("and {d} more; kanit report lists every attempt\n", .{failed_total - shown});
     }
 
-    // --- Blocked ---
     var blocked_shown: usize = 0;
     for (rows) |r| {
         if (r.status != .blocked) continue;
@@ -332,7 +328,6 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
         try w.print("and {d} more\n", .{blocked_n - blocked_shown});
     }
 
-    // --- Slowest ---
     if (!live) {
         var top: [3]?Row = .{ null, null, null };
         for (rows) |r| {
@@ -357,10 +352,8 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
         }
     }
 
-    // --- Tools ---
     if (snap) |sn| if (sn.tools.len > 0) try toolsLine(gpa, a, w, style, launch_dir, sn.tools);
 
-    // --- Records ---
     const rec = std.fs.path.dirname(std.fs.path.dirname(launch_dir) orelse launch_dir) orelse launch_dir;
     const latest = try std.fs.path.join(a, &.{ rec, "latest" });
     const target = sys.readlink(a, latest) catch "";
@@ -376,7 +369,6 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
         try w.print(" of replaced outputs kept; {s}kanit clean --previous{s} removes them\n", .{ on(style, "\x1b[36m"), off(style) });
     };
 
-    // --- Next ---
     const wf_arg = workflowArg(gpa, a, launch_dir);
     var hints: std.ArrayList([2][]const u8) = .empty;
     if (live) {
