@@ -312,6 +312,56 @@ test "[property] - [command line]: every option the help lists is one its comman
     }
 }
 
+fn completionLine(command: []const u8) ?[]const u8 {
+    const block = cli.bash_completion[std.mem.indexOf(u8, cli.bash_completion, "    case $cmd in\n").?..];
+    var lines = std.mem.splitScalar(u8, block, '\n');
+    while (lines.next()) |line| {
+        const names = line[0 .. std.mem.indexOfScalar(u8, line, ')') orelse continue];
+        var it = std.mem.tokenizeAny(u8, names, " |");
+        while (it.next()) |name| if (std.mem.eql(u8, name, command)) return line;
+    }
+    return null;
+}
+
+fn hasWord(text: []const u8, word: []const u8) bool {
+    var it = std.mem.tokenizeAny(u8, text, " \"|()\\\n");
+    while (it.next()) |w| if (std.mem.eql(u8, w, word)) return true;
+    return false;
+}
+
+test "[property] - [bash completion]: every option the help lists is offered, and one that takes a value is known to take it" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const script = cli.bash_completion;
+    const skipped = script[std.mem.indexOf(u8, script, "-d | --workdir) wd=").?..std.mem.indexOf(u8, script, "((i++)) ;;\n            *.toml").?];
+    const valued = script[std.mem.indexOf(u8, script, "    case $prev in\n").?..std.mem.indexOf(u8, script, "    local opts=").?];
+    var bad: usize = 0;
+    for (cli.commands) |c| {
+        const line = completionLine(c.name) orelse {
+            std.debug.print("completion has no line for {s}\n", .{c.name});
+            return error.TestUnexpectedResult;
+        };
+        const own = std.mem.indexOf(u8, line, "opts=") != null and std.mem.indexOf(u8, line, "$opts") == null;
+        const shared: []const u8 = if (own) "" else "-d --workdir";
+        for (try cli.optionNames(arena.allocator(), &c)) |flag| if (!hasWord(line, flag) and !hasWord(shared, flag)) {
+            std.debug.print("completion does not offer {s} for {s}\n", .{ flag, c.name });
+            bad += 1;
+        };
+        for (c.options) |o| {
+            var words = std.mem.tokenizeAny(u8, o.flag, ", ");
+            var last: []const u8 = "";
+            while (words.next()) |w| last = w;
+            if (last[0] == '-' or last[0] == '[') continue;
+            words.reset();
+            while (words.next()) |w| if (w[0] == '-' and !(hasWord(skipped, w) and hasWord(valued, w))) {
+                std.debug.print("completion takes the value of {s} {s} for a word\n", .{ c.name, w });
+                bad += 1;
+            };
+        }
+    }
+    try testing.expectEqual(@as(usize, 0), bad);
+}
+
 test "[unit] - [command line]: the help lists every command, and each command's help starts with its usage" {
     var text: std.Io.Writer.Allocating = .init(testing.allocator);
     defer text.deinit();

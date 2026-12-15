@@ -15,6 +15,7 @@ const version = @import("root.zig").version;
 const Allocator = std.mem.Allocator;
 
 pub const default_workflow = "workflow.toml";
+pub const bash_completion = @embedFile("templates/completion.bash");
 
 // --- Help ---
 

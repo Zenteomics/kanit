@@ -32,6 +32,7 @@ Two changes need action:
 ### Fixed
 
 - Bash completion offers launch IDs for `--launch` and `report --compare` in a working directory whose records are in `.kanit/`.
+- Bash completion offers `clean --intermediates` and `clean --step`, and rule names after `logs -n N`.
 - The starter files of `kanit init` and `kanit init --template` name `.kanit/` as the directory to add to `.gitignore`.
 - The commands kanit suggests work as typed. After a launch in another directory, `run`, `status` and the run log left it out, so the suggested `kanit run` could run the workflow in the wrong directory; they now name it with `-d`, and quote a name the shell would split.
 - `kanit prepare -o FILE` and `kanit init --template FILE` name the file in the commands to type next.

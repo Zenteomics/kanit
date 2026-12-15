@@ -404,7 +404,6 @@ fn cmdControl(c: Ctx, args: []const [:0]const u8) !Exit {
 const default_workflow = cli.default_workflow;
 const starter_workflow = @embedFile("templates/workflow.toml");
 const starter_pipeline = @embedFile("templates/pipeline.toml");
-const bash_completion = @embedFile("templates/completion.bash");
 
 fn cmdInit(c: Ctx, args: []const [:0]const u8) !Exit {
     var ia: cli.Init = .{};
@@ -526,7 +525,7 @@ fn cmdSchema(c: Ctx, args: []const [:0]const u8) !Exit {
 
 fn cmdCompletion(c: Ctx, args: []const [:0]const u8) !Exit {
     if (cli.completionShell(c.parser(), args)) |e| return e;
-    try out(c.io, "{s}", .{bash_completion});
+    try out(c.io, "{s}", .{cli.bash_completion});
     return .ok;
 }
 
