@@ -53,7 +53,7 @@ test {
     _ = @import("test_flat.zig");
 }
 
-test "the version is a semantic version" {
+test "[unit] - [version]: the version is a semantic version" {
     var it = std.mem.splitScalar(u8, kanit.version, '.');
     var parts: usize = 0;
     while (it.next()) |p| : (parts += 1) _ = try std.fmt.parseInt(u32, p, 10);
