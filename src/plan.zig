@@ -10,6 +10,7 @@ const records = @import("records.zig");
 const container = @import("container.zig");
 const process = @import("process.zig");
 const naming = @import("names.zig");
+const logging = @import("log.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Decision = struct {
@@ -93,7 +94,7 @@ pub const Context = struct {
             const devnull = try sys.openRead(self.gpa, "/dev/null");
             defer sys.close(devnull);
             var unresolved: ?container.Unresolved = null;
-            images = try container.resolveImages(self.gpa, self.a, podman, refs, &envp, devnull, &unresolved, null);
+            images = try container.resolveImages(self.a, podman, refs, &envp, devnull, &unresolved, null);
             if (unresolved) |u| std.debug.print("kanit: a run would refuse: {s}\n", .{try u.text(self.a)});
         }
         return container.ruleExtras(self.a, self.wf, &images);
@@ -190,11 +191,6 @@ fn grouped(ctx: *const Context, mask: []const bool) bool {
     return steps < selected;
 }
 
-fn pad(w: *std.Io.Writer, text: []const u8, width: usize) !void {
-    try w.writeAll(text);
-    try w.splatByteAll(' ', width -| naming.columns(text));
-}
-
 pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, mask: []const bool) !void {
     if (!grouped(ctx, mask)) return printRules(w, ctx, ds, mask);
     const n = &ctx.names;
@@ -218,8 +214,8 @@ pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
         tool_w = @max(tool_w, naming.columns(st.tool orelse ""));
     };
     if (tool_w > 0) tool_w = @max(tool_w, 4);
-    try pad(w, "STEP", step_w + 2);
-    if (tool_w > 0) try pad(w, "TOOL", tool_w + 2);
+    try logging.pad(w, "STEP", step_w + 2);
+    if (tool_w > 0) try logging.pad(w, "TOOL", tool_w + 2);
     try w.writeAll("RULES    RUN  REUSE  WHY\n");
     var runs: usize = 0;
     var reuse: usize = 0;
@@ -227,8 +223,8 @@ pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
         if (r.rules == 0) continue;
         runs += r.run;
         reuse += r.rules - r.run;
-        try pad(w, st.name, step_w + 2);
-        if (tool_w > 0) try pad(w, st.tool orelse "", tool_w + 2);
+        try logging.pad(w, st.name, step_w + 2);
+        if (tool_w > 0) try logging.pad(w, st.tool orelse "", tool_w + 2);
         try w.print("{d:>5}  {d:>5}  {d:>5}  ", .{ r.rules, r.run, r.rules - r.run });
         if (r.run == 0) {
             try w.writeAll("unchanged\n");
@@ -254,8 +250,8 @@ pub fn printRules(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, 
     const n = &ctx.names;
     const widths = n.widths(mask);
     const step_w = @max(widths.step, 4);
-    try pad(w, if (widths.sample > 0) "STEP" else "RULE", step_w + 2);
-    if (widths.sample > 0) try pad(w, "SAMPLE", @max(widths.sample, 6) + 2);
+    try logging.pad(w, if (widths.sample > 0) "STEP" else "RULE", step_w + 2);
+    if (widths.sample > 0) try logging.pad(w, "SAMPLE", @max(widths.sample, 6) + 2);
     try w.writeAll("DECISION  WHY\n");
     var runs: usize = 0;
     var reuse: usize = 0;
@@ -263,9 +259,9 @@ pub fn printRules(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, 
         if (!mask[i]) continue;
         const d = ds[i];
         if (d.run) runs += 1 else reuse += 1;
-        try pad(w, n.step[i], step_w + 2);
-        if (widths.sample > 0) try pad(w, n.sample[i], @max(widths.sample, 6) + 2);
-        try pad(w, if (d.run) "run" else "reuse", 10);
+        try logging.pad(w, n.step[i], step_w + 2);
+        if (widths.sample > 0) try logging.pad(w, n.sample[i], @max(widths.sample, 6) + 2);
+        try logging.pad(w, if (d.run) "run" else "reuse", 10);
         try w.print("{s}\n", .{d.reason});
     }
     try w.print("{d} to run, {d} to reuse\n", .{ runs, reuse });
@@ -415,9 +411,9 @@ pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.I
     const widths = n.widths(mask);
     for (found.items) |f| {
         var row: std.Io.Writer.Allocating = .init(a);
-        try pad(&row.writer, f.kind, 12);
-        try pad(&row.writer, n.step[f.rule], widths.step + 2);
-        if (widths.sample > 0) try pad(&row.writer, n.sample[f.rule], widths.sample + 2);
+        try logging.pad(&row.writer, f.kind, 12);
+        try logging.pad(&row.writer, n.step[f.rule], widths.step + 2);
+        if (widths.sample > 0) try logging.pad(&row.writer, n.sample[f.rule], widths.sample + 2);
         if (f.path) |p| try row.writer.writeAll(shown(wf.root, p));
         if (std.mem.eql(u8, f.kind, "content")) try row.writer.writeAll(" differs from its stored digest");
         try w.print("{s}\n", .{std.mem.trimEnd(u8, row.written(), " ")});

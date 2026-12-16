@@ -45,15 +45,15 @@ pub fn parseInspect(a: Allocator, line: []const u8) ?Inspected {
     return .{ .id = id, .digests = digests };
 }
 
-pub fn resolveImages(gpa: Allocator, a: Allocator, podman: []const u8, refs: []const []const u8, envp: *const process.Vec, devnull: sys.Fd, unresolved: *?Unresolved, digests: ?*std.StringHashMapUnmanaged([]const []const u8)) !std.StringHashMapUnmanaged([]const u8) {
+pub fn resolveImages(a: Allocator, podman: []const u8, refs: []const []const u8, envp: *const process.Vec, devnull: sys.Fd, unresolved: *?Unresolved, digests: ?*std.StringHashMapUnmanaged([]const []const u8)) !std.StringHashMapUnmanaged([]const u8) {
     var ids: std.StringHashMapUnmanaged([]const u8) = .empty;
     for (refs) |ref| {
         if (ids.contains(ref)) continue;
         var status: u32 = 0;
-        const out = process.capture(gpa, a, &.{ podman, "image", "inspect", "--format", "{{.Id}} {{json .RepoDigests}}", ref }, envp, devnull, &status) catch |err| switch (err) {
+        const out = process.capture(a, &.{ podman, "image", "inspect", "--format", "{{.Id}} {{json .RepoDigests}}", ref }, envp, devnull, &status) catch |err| switch (err) {
             error.CommandFailed => {
                 var exists_status: u32 = 0;
-                _ = process.capture(gpa, a, &.{ podman, "image", "exists", ref }, envp, devnull, &exists_status) catch {};
+                _ = process.capture(a, &.{ podman, "image", "exists", ref }, envp, devnull, &exists_status) catch {};
                 const gone = linux.W.IFEXITED(exists_status) and linux.W.EXITSTATUS(exists_status) == 1;
                 unresolved.* = .{ .ref = ref, .missing = gone, .status = status };
                 return ids;
@@ -70,11 +70,11 @@ pub fn resolveImages(gpa: Allocator, a: Allocator, podman: []const u8, refs: []c
     return ids;
 }
 
-pub fn removeLeftovers(gpa: Allocator, a: Allocator, podman: []const u8, root: []const u8, envp: *const process.Vec, devnull: sys.Fd) !usize {
+pub fn removeLeftovers(a: Allocator, podman: []const u8, root: []const u8, envp: *const process.Vec, devnull: sys.Fd) !usize {
     var status: u32 = 0;
     var found: usize = 0;
     for (0..3) |round| {
-        const ids = listLeftovers(gpa, a, podman, root, envp, devnull) catch return found;
+        const ids = listLeftovers(a, podman, root, envp, devnull) catch return found;
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(a, &.{ podman, "rm", "--force", "--ignore", "--depend", "--time", "0" });
         const fixed = argv.items.len;
@@ -85,17 +85,17 @@ pub fn removeLeftovers(gpa: Allocator, a: Allocator, podman: []const u8, root: [
             const pause: linux.timespec = .{ .sec = 0, .nsec = 200 * std.time.ns_per_ms };
             _ = linux.nanosleep(&pause, null);
         }
-        _ = process.capture(gpa, a, argv.items, envp, devnull, &status) catch {};
+        _ = process.capture(a, argv.items, envp, devnull, &status) catch {};
     }
     return found;
 }
 
-pub fn listLeftovers(gpa: Allocator, a: Allocator, podman: []const u8, root: []const u8, envp: *const process.Vec, devnull: sys.Fd) ![]const []const u8 {
+pub fn listLeftovers(a: Allocator, podman: []const u8, root: []const u8, envp: *const process.Vec, devnull: sys.Fd) ![]const []const u8 {
     var ids: std.ArrayList([]const u8) = .empty;
     for ([_][]const u8{ "kanit", "workz" }) |prefix| {
         var status: u32 = 0;
         const label = try std.fmt.allocPrint(a, "label={s}.workdir={s}", .{ prefix, root });
-        const out = try process.capture(gpa, a, &.{ podman, "ps", "--all", "--quiet", "--filter", label }, envp, devnull, &status);
+        const out = try process.capture(a, &.{ podman, "ps", "--all", "--quiet", "--filter", label }, envp, devnull, &status);
         var it = std.mem.tokenizeAny(u8, out, " \n");
         while (it.next()) |id| {
             for (ids.items) |seen| {

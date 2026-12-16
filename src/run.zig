@@ -2282,7 +2282,7 @@ const Engine = struct {
             if (v.exit_code != 0) return "failed";
             const head = sys.readHead(self.gpa, v.file, version_output_max) catch return "";
             defer self.gpa.free(head);
-            const text = logging.versionText(self.names.tool[i], firstLine(head));
+            const text = logging.versionText(self.names.tool[i], logging.firstLine(head));
             return self.a.dupe(u8, logging.cut(text, 40)) catch "";
         }
         return "";
@@ -2618,15 +2618,6 @@ fn budgetReason(reason: []const u8) bool {
 const version_output_max = 4096;
 const versions_wait_ns: i128 = 5 * std.time.ns_per_s;
 
-fn firstLine(text: []const u8) []const u8 {
-    var it = std.mem.tokenizeAny(u8, text, "\r\n");
-    while (it.next()) |l| {
-        const t = std.mem.trim(u8, l, " \t");
-        if (t.len > 0) return t;
-    }
-    return "";
-}
-
 const diagnostics_max = 64 * 1024;
 
 const sample_interval_ns: i128 = 5 * std.time.ns_per_s;
@@ -2641,7 +2632,7 @@ fn protectScope(gpa: Allocator, a: Allocator, tree: cgroup.Tree, mib: u64, path_
     const unit = std.fs.path.basename(tree.root);
     const prop = std.fmt.allocPrint(a, "MemoryLow={d}M", .{mib}) catch return false;
     var status: u32 = 0;
-    _ = process.capture(gpa, a, &.{ systemctl, "--user", "set-property", "--runtime", unit, prop }, envp, devnull, &status) catch return false;
+    _ = process.capture(a, &.{ systemctl, "--user", "set-property", "--runtime", unit, prop }, envp, devnull, &status) catch return false;
     return true;
 }
 
@@ -2940,9 +2931,9 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         podman = (try container.findPodman(gpa, a, environ.get("PATH") orelse "/usr/bin:/bin")) orelse
             return refusal.refuse(.invalid, "the workflow has container rules but podman is not on PATH");
         var unresolved: ?container.Unresolved = null;
-        images = try container.resolveImages(gpa, a, podman.?, refs, &host_envp, devnull, &unresolved, &image_digests);
+        images = try container.resolveImages(a, podman.?, refs, &host_envp, devnull, &unresolved, &image_digests);
         if (unresolved) |u| return refusal.refuse(.invalid, try u.text(a));
-        const removed = try container.removeLeftovers(gpa, a, podman.?, wf.root, &host_envp, devnull);
+        const removed = try container.removeLeftovers(a, podman.?, wf.root, &host_envp, devnull);
         events.emit("containers_checked", .{ .images = images.count(), .leftovers_removed = removed, .seconds = @as(f64, @floatFromInt(sys.monoNs() - tc)) / 1e9 });
     }
     const extras = try container.ruleExtras(a, wf, &images);

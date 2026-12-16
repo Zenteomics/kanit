@@ -114,7 +114,7 @@ fn chosen(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, mas
     }
     if (opts.users) |name| {
         const si = wf.sharedIndex(name) orelse return error.UnknownShared;
-        for (sel, wf.rules, 0..) |*s, r, i| s.* = s.* and (usesShared(r, name) or loads(wf, g, i, si));
+        for (sel, wf.rules, 0..) |*s, r, i| s.* = s.* and (usesShared(r, name) or loads(wf, i, si));
     }
     if (opts.why) |pair| {
         const path = try whyPath(a, wf, g, mask, pair[0], pair[1]);
@@ -143,12 +143,11 @@ fn usesShared(r: workflow.Rule, name: []const u8) bool {
     return false;
 }
 
-fn loads(wf: *const workflow.Workflow, g: *const graph.Graph, i: usize, si: usize) bool {
+fn loads(wf: *const workflow.Workflow, i: usize, si: usize) bool {
     const s = wf.shared[si];
     if (!s.isService()) return false;
     const sp = s.path_abs orelse return false;
     for (wf.rules[i].output_abs) |o| if (workflow.within(sp, o)) return true;
-    _ = g;
     return false;
 }
 
@@ -286,7 +285,7 @@ pub fn build(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, 
                     .path = if (s.path_abs) |p| workflow.keyPath(wf.root, p) else null,
                     .memory_mib = s.memory_mib,
                 });
-                for (g.order) |p| if (sel[p] and loads(wf, g, p, si))
+                for (g.order) |p| if (sel[p] and loads(wf, p, si))
                     try Add.edge(a, &edges, &edge_ids, .{ .source = unit[p], .target = id, .kind = .loads });
             }
             try Add.edge(a, &edges, &edge_ids, .{ .source = id, .target = unit[i], .kind = if (s.isService()) .joins else .maps });

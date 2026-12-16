@@ -79,9 +79,9 @@ pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*
         defer sys.close(devnull);
         const envp = try process.Vec.init(a, try state.hostEnv(a, environ, &.{}));
         result.containers = if (opts.dry_run)
-            (try container.listLeftovers(gpa, a, podman, root, &envp, devnull)).len
+            (try container.listLeftovers(a, podman, root, &envp, devnull)).len
         else
-            try container.removeLeftovers(gpa, a, podman, root, &envp, devnull);
+            try container.removeLeftovers(a, podman, root, &envp, devnull);
     }
 
     const pending = try records.pendingAttempts(gpa, a, rec, null);

@@ -180,7 +180,7 @@ pub fn findProgram(gpa: Allocator, a: Allocator, path_env: []const u8, name: []c
     return null;
 }
 
-pub fn capture(gpa: Allocator, a: Allocator, argv: []const []const u8, envp: *const Vec, devnull: sys.Fd, status: *u32) ![]u8 {
+pub fn capture(a: Allocator, argv: []const []const u8, envp: *const Vec, devnull: sys.Fd, status: *u32) ![]u8 {
     var pipe: [2]i32 = undefined;
     _ = try sys.check(linux.pipe2(&pipe, .{ .CLOEXEC = true }));
     defer sys.close(pipe[0]);
@@ -208,7 +208,6 @@ pub fn capture(gpa: Allocator, a: Allocator, argv: []const []const u8, envp: *co
         if (linux.errno(rc) == .INTR) continue;
         break;
     }
-    _ = gpa;
     if (!linux.W.IFEXITED(status.*) or linux.W.EXITSTATUS(status.*) != 0) return error.CommandFailed;
     if (read_failed) return error.CommandFailed;
     return out.items;

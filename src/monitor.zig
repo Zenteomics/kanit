@@ -7,14 +7,12 @@ const sys = @import("sys.zig");
 const records = @import("records.zig");
 const cgroup = @import("cgroup.zig");
 const tui = @import("tui.zig");
-const log = @import("log.zig");
 const term = @import("term.zig");
 const model = @import("model.zig");
 const units = @import("units.zig");
 const fields = @import("fields.zig");
 const tracker = @import("tracker.zig");
 const summary = @import("summary.zig");
-const naming = @import("names.zig");
 const logging = @import("log.zig");
 const Allocator = std.mem.Allocator;
 const Tracker = tracker.Tracker;
@@ -70,7 +68,7 @@ pub fn findLaunch(gpa: Allocator, a: Allocator, root: []const u8, launch: ?[]con
     };
 }
 
-pub fn watch(gpa: Allocator, io: std.Io, dir: []const u8, once: bool, interval_ms: u64, style: log.Style) !bool {
+pub fn watch(gpa: Allocator, io: std.Io, dir: []const u8, once: bool, interval_ms: u64, style: logging.Style) !bool {
     var tr = try Tracker.init(gpa, dir);
     defer tr.deinit();
     var late: tui.Late = .{};

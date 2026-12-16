@@ -125,7 +125,7 @@ fn label(w: *Writer, s: logging.Style, name: []const u8) !void {
 }
 
 fn nameCell(w: *Writer, s: logging.Style, text: []const u8, width: usize) !void {
-    if (names.columns(text) <= width or width == 0) return pad(w, text, width);
+    if (names.columns(text) <= width or width == 0) return logging.pad(w, text, width);
     const head = logging.cut(text, width - 1);
     try w.print("{s}{s}", .{ head, s.marks.more });
     try w.splatByteAll(' ', width - 1 - names.columns(head));
@@ -133,11 +133,6 @@ fn nameCell(w: *Writer, s: logging.Style, text: []const u8, width: usize) !void 
 
 fn nameWidth(s: logging.Style, longest: usize, most: usize) usize {
     return if (s.cols > 0) @min(longest, most) else longest;
-}
-
-fn pad(w: *Writer, text: []const u8, width: usize) !void {
-    try w.writeAll(text);
-    try w.splatByteAll(' ', width -| names.columns(text));
 }
 
 fn on(s: logging.Style, code: []const u8) []const u8 {
@@ -509,9 +504,9 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
         for (cells) |cell| present[@intFromEnum(cell)] = true;
         try w.splatByteAll(' ', label_column);
         try w.print("{s}", .{on(style, "\x1b[2m")});
-        try pad(w, "samples", name_w + 2);
+        try logging.pad(w, "samples", name_w + 2);
         for (steps.items, 0..) |st, col| {
-            if (col + 1 < steps.items.len) try pad(w, n.steps[st].name, names.columns(n.steps[st].name) + 2) else try w.writeAll(n.steps[st].name);
+            if (col + 1 < steps.items.len) try logging.pad(w, n.steps[st].name, names.columns(n.steps[st].name) + 2) else try w.writeAll(n.steps[st].name);
         }
         try w.print("{s}\n", .{off(style)});
         for (0..height) |row| {
@@ -525,7 +520,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
                 try w.print("{s}\n", .{name});
                 continue;
             }
-            try pad(w, name, name_w + 2);
+            try logging.pad(w, name, name_w + 2);
             for (steps.items[0..last], 0..) |st, col| {
                 const cell = cells[row * steps.items.len + col];
                 try mark(w, style, cell);
@@ -603,7 +598,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
             sw.print("slowest {s} ", .{if (r.sample.len > 0) r.sample else r.word}) catch {};
             units.duration(&sw, r.wall_s) catch {};
             if (style.cols == 0 or at + names.columns(sw.buffered()) < style.cols) {
-                try pad(w, bw.buffered(), 32);
+                try logging.pad(w, bw.buffered(), 32);
                 try w.writeAll(sw.buffered());
             } else try w.writeAll(bw.buffered());
         } else try w.writeAll(bw.buffered());
