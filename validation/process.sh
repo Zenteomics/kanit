@@ -1184,14 +1184,28 @@ check "status --launch names a launch that does not exist" '[ $rc = 1 ] && grep 
 rc=$?
 check "an unknown target names the rule probably meant" '[ $rc = 2 ] && grep -q "unknown target .S1__cuont.; did you mean .S1__count.?" typo-target.txt'
 
+new hints
+mkdir -p "from here/data flow" work && cd "from here"
+{ header hints; rule S1__a '[]' '["a.txt"]' '"echo why >&2; exit 3"'; } > "data flow/my flow.toml"
+"$kanit" run "data flow/my flow.toml" "${iso[@]}" -d ../work > hints.txt 2> hints.err
+typed() { sed -n "s/^ .*  \(kanit $1 .*[^ ]\)   .*/\1/p" hints.txt | sed "s|^kanit|$kanit|"; }
+eval "$(typed logs)" > typed-logs.txt; rc1=$?
+eval "$(typed run) -q --json ${iso[*]}" > typed-run.json 2> /dev/null; rc2=$?
+check "the commands a failed launch suggests work as typed from another directory, and run in the same working directory" '[ $rc1 = 0 ] && grep -q "^why$" typed-logs.txt && grep -q "kanit logs -d $(realpath ../work) a/S1" hints.err && [ $rc2 = 1 ] && [ "$(status_of typed-run.json failed)" = 1 ] && [ "$(ls ../work/.kanit/launches | wc -l)" = 2 ] && [ ! -e "data flow/.kanit" ]'
+cd ..
+"$kanit" init --template my.toml > next-init.txt && "$kanit" prepare my.toml -o other.toml > next-prepare.txt
+"$kanit" validate "from here/data flow/my flow.toml" > one.txt
+check "init and prepare name their file in the commands to type next, and validate counts one rule as one" 'grep -q "^valid: hints (1 rule, 1 selected, 0 groups, 0 shared)$" one.txt && grep -q "then: kanit prepare my.toml$" next-init.txt && grep -q "Next: kanit graph other.toml --by step, then kanit plan other.toml$" next-prepare.txt'
+
 new empty
 "$kanit" report -d . 2> nolaunch.txt
 rc1=$?
+"$kanit" logs -d . a/S1 2> nosample.txt
 "$kanit" logs -d . x 2> noattempt.txt
 rc2=$?
 "$kanit" status --history x 2> hist-x.txt
 rc3=$?
-check "commands with nothing recorded exit 1, and --history x says it takes a number" '[ $rc1 = 1 ] && [ $rc2 = 1 ] && grep -q "no launch recorded" nolaunch.txt && [ $rc3 = 2 ] && grep -q "history takes a whole number of launches, and no workflow file x exists" hist-x.txt'
+check "commands with nothing recorded exit 1, and --history x says it takes a number" '[ $rc1 = 1 ] && [ $rc2 = 1 ] && grep -q "no launch recorded" nolaunch.txt && grep -q "no launch recorded" nosample.txt && [ $rc3 = 2 ] && grep -q "history takes a whole number of launches, and no workflow file x exists" hist-x.txt'
 mkdir cl && cd cl && touch afile
 { header cl; rule a '[]' '["a.txt"]' '"touch a.txt"'; rule b '["a.txt"]' '["b.txt"]' '"touch b.txt"'; } > wf.toml
 "$kanit" plan .. 2> dir-wf.txt; r1=$?
@@ -1217,7 +1231,7 @@ wait_until 50 'grep -qs working .kanit/launches/*/attempts/w/001/stderr.log'
 "$kanit" control -d . stop nosuch 2> ctl.txt
 ctl_rc=$?
 wait $runner
-check "status --json describes a running launch, and control refuses a rule it does not run" 'jq -e ".status == \"running\" and .counts.running == 1 and (.counts | has(\"not_started\")) and .finished == null and .failures == [] and .changed_outputs == [] and .engine_key == 4 and (.engine | startswith(\"kanit \"))" running.json > /dev/null && [ $ctl_rc = 1 ] && grep -q "rule nosuch is not part of the running launch" ctl.txt'
+check "status --json describes a running launch, and control refuses a rule it does not run" 'jq -e ".v == 1 and .status == \"running\" and .counts.running == 1 and (.counts | has(\"not_started\")) and .finished == null and .failures == [] and .changed_outputs == [] and .engine_key == 4 and (.engine | startswith(\"kanit \"))" running.json > /dev/null && [ $ctl_rc = 1 ] && grep -q "rule nosuch is not part of the running launch" ctl.txt'
 check "watch --once shows the running rule with its memory and last output, in the run log's columns" 'grep -qE "^  RUN +w " view.txt && grep -q working view.txt && grep -qE "[0-9] [KMG]iB / +64 MiB" view.txt && grep -qE "^  STATUS  STEP" view.txt'
 
 new logs-command

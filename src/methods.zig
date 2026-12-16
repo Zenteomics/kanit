@@ -103,15 +103,6 @@ fn optStr(v: ?Value, key: []const u8) ?[]const u8 {
     return if (s.len > 0) s else null;
 }
 
-fn firstLine(text: []const u8) []const u8 {
-    var it = std.mem.tokenizeAny(u8, text, "\r\n");
-    while (it.next()) |line| {
-        const t = std.mem.trim(u8, line, " \t");
-        if (t.len > 0) return t;
-    }
-    return "";
-}
-
 fn versionOf(l: *const Launch, command: []const u8, image: ?[]const u8) ?[]const u8 {
     const top = l.versions orelse return null;
     const list = if (top == .object) (fields.get(top, "commands") orelse return null) else top;
@@ -122,7 +113,7 @@ fn versionOf(l: *const Launch, command: []const u8, image: ?[]const u8) ?[]const
         const same = if (img) |x| (image != null and eql(u8, x, image.?)) else image == null;
         if (!same) continue;
         if (fields.int(e, "exit_code") != 0) return null;
-        const line = logging.printable(firstLine(str(e, "output")));
+        const line = logging.printable(logging.firstLine(str(e, "output")));
         return if (line.len > 0) line else null;
     }
     return null;

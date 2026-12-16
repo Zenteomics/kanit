@@ -65,7 +65,7 @@ pub fn removeAt(gpa: Allocator, parent: sys.Fd, name: [:0]const u8, dry: bool, d
 
 pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*const workflow.Workflow, environ: *const std.process.Environ.Map, w: *std.Io.Writer) !Result {
     var result: Result = .{};
-    try records.migrate(gpa, a, root);
+    if (opts.dry_run) _ = try records.earlierDir(gpa, a, root) else try records.migrate(gpa, a, root);
     const rec = try records.recordsDir(a, root);
     if (!sys.exists(gpa, rec)) return result;
     const lock = records.lock(gpa, rec) catch |err| switch (err) {
@@ -79,9 +79,9 @@ pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*
         defer sys.close(devnull);
         const envp = try process.Vec.init(a, try state.hostEnv(a, environ, &.{}));
         result.containers = if (opts.dry_run)
-            (try container.listLeftovers(gpa, a, podman, root, &envp, devnull)).len
+            (try container.listLeftovers(a, podman, root, &envp, devnull)).len
         else
-            try container.removeLeftovers(gpa, a, podman, root, &envp, devnull);
+            try container.removeLeftovers(a, podman, root, &envp, devnull);
     }
 
     const pending = try records.pendingAttempts(gpa, a, rec, null);

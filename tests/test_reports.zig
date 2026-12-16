@@ -630,7 +630,7 @@ test "[unit] - [report]: the bottleneck report leads with its verdict, and a com
 
     out.clearRetainingCapacity();
     try kanit.report.writeCompare(testing.allocator, a, &out.writer, one, two, null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\nbudget   1 threads, 1.0 GiB, 1 jobs against 2 threads, 1.0 GiB, 2 jobs\n") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\nbudget   1 thread, 1.0 GiB, 1 job against 2 threads, 1.0 GiB, 2 jobs\n") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "note: the budgets differ") != null);
 }
 
@@ -1308,7 +1308,7 @@ test "[unit] - [report]: a comparison of equal budgets prints no budget note and
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     try kanit.report.writeCompare(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "one" }), try std.fs.path.join(a, &.{ s.path, "two" }), null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\nbudget   1 threads, 1.0 GiB, 1 jobs against 1 threads, 1.0 GiB, 1 jobs\n") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\nbudget   1 thread, 1.0 GiB, 1 job against 1 thread, 1.0 GiB, 1 job\n") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "note: the budgets differ") == null);
     try testing.expect(lineStarting(out.written(), "  elapsed s ") != null);
     const row = lineStarting(out.written(), "  p1 ") orelse return error.TestUnexpectedResult;

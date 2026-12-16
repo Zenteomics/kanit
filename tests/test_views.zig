@@ -343,11 +343,14 @@ test "[unit] - [watch]: the text view of a launch whose engine died says it did 
     try testing.expect(std.mem.indexOf(u8, text, "  STOP    align_sample_with_a_long_name") != null);
 }
 
+const launch_at = ".kanit/launches/20260101T000000.000-0a0b0c0d";
+
 fn summaryLaunch(s: *Scratch, events: []const u8, summary: ?[]const u8) ![]const u8 {
-    const launch = try s.dir("launch");
-    _ = try s.file("launch/events.jsonl", events);
-    if (summary) |text| _ = try s.file("launch/summary.json", text);
-    const wf = try s.file("launch/workflow", helpers.head ++
+    for ([_][]const u8{ ".kanit", ".kanit/launches" }) |d| _ = try s.dir(d);
+    const launch = try s.dir(launch_at);
+    _ = try s.file(launch_at ++ "/events.jsonl", events);
+    if (summary) |text| _ = try s.file(launch_at ++ "/summary.json", text);
+    const wf = try s.file(launch_at ++ "/workflow", helpers.head ++
         "[[rules]]\nname = \"S1__trim\"\noutput = [\"t1\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"S2__trim\"\noutput = [\"t2\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
         "[[rules]]\nname = \"S1__align\"\ninput = [\"t1\"]\noutput = [\"a1\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
@@ -355,7 +358,7 @@ fn summaryLaunch(s: *Scratch, events: []const u8, summary: ?[]const u8) ![]const
         "[[rules]]\nname = \"merge\"\ninput = [\"a1\", \"a2\"]\noutput = [\"m\"]\nshell = \"true\"\nmemory = \"1M\"\n");
     _ = wf;
     var buf: [512]u8 = undefined;
-    _ = try s.file("launch/launch.json", try std.fmt.bufPrint(&buf, "{{\"workdir\":\"{s}\",\"workflow\":\"{s}/workflow.toml\"}}", .{ s.path, s.path }));
+    _ = try s.file(launch_at ++ "/launch.json", try std.fmt.bufPrint(&buf, "{{\"workdir\":\"{s}\",\"workflow\":\"{s}/workflow.toml\"}}", .{ s.path, s.path }));
     return launch;
 }
 
@@ -421,8 +424,60 @@ test "[unit] - [summary]: an ended launch shows its counts, a sample matrix, its
         \\          slowest      align/S1 3.0 s   trim/S1 1.0 s
         \\
     , out.written()[0..std.mem.indexOf(u8, out.written(), "          records").?]);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "          next         kanit logs align/S2 ") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\n          next         kanit logs ") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "run again; 3 rules are reused\n") != null);
+}
+
+fn hintsFrom(a: std.mem.Allocator, launch: []const u8, here: []const u8) ![]const u8 {
+    var src: kanit.summary.Source = undefined;
+    try src.load(testing.allocator, launch);
+    defer src.deinit();
+    src.here = here;
+    var out: std.Io.Writer.Allocating = .init(a);
+    try kanit.summary.render(&src, &out.writer, .{});
+    const text = out.written();
+    return text[std.mem.indexOf(u8, text, "          next ").?..];
+}
+
+fn expectHints(a: std.mem.Allocator, launch: []const u8, here: []const u8, logs: []const u8, run: []const u8) !void {
+    const got = try hintsFrom(a, launch, here);
+    errdefer std.debug.print("{s}", .{got});
+    for ([_][]const u8{ logs, run }) |command| try testing.expect(std.mem.indexOf(u8, got, try std.fmt.allocPrint(a, " {s}   ", .{command})) != null);
+}
+
+test "[unit] - [summary]: the commands to type next name the working directory and the workflow file the reader is not in" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const launch = try summaryLaunch(&s, summary_events ++ event("06", "\"event\":\"launch_finished\",\"status\":\"failed\""), "{\"status\":\"failed\",\"elapsed_s\":6.0}");
+    const name = std.fs.path.basename(s.path);
+    try expectHints(a, launch, s.path, "kanit logs align/S2", "kanit run");
+    try expectHints(a, launch, "/var/tmp", try std.fmt.allocPrint(a, "kanit logs -d {s} align/S2", .{name}), try std.fmt.allocPrint(a, "kanit run {s}/workflow.toml", .{name}));
+    try expectHints(a, launch, "/usr", try std.fmt.allocPrint(a, "kanit logs -d {s} align/S2", .{s.path}), try std.fmt.allocPrint(a, "kanit run {s}/workflow.toml", .{s.path}));
+
+    const elsewhere = try std.fmt.allocPrint(a, "{{\"workdir\":\"{s}\",\"workflow\":\"/var/tmp/my flow.toml\"}}", .{s.path});
+    try sys.writeFile(testing.allocator, try std.fs.path.join(a, &.{ launch, "launch.json" }), elsewhere);
+    try expectHints(a, launch, "/var/tmp", try std.fmt.allocPrint(a, "kanit logs -d {s} align/S2", .{name}), try std.fmt.allocPrint(a, "kanit run 'my flow.toml' -d {s}", .{name}));
+    try expectHints(a, launch, s.path, "kanit logs align/S2", "kanit run '/var/tmp/my flow.toml' -d .");
+
+    try sys.writeFile(testing.allocator, try std.fs.path.join(a, &.{ launch, "launch.json" }), "{\"workdir\":\"/moved/away\",\"workflow\":\"/moved/away/workflow.toml\"}");
+    try expectHints(a, launch, s.path, "kanit logs align/S2", "kanit run");
+}
+
+test "[unit] - [summary]: a word the shell would split is quoted, and a path that starts with a dash stays a path" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqualStrings("align/S1", try kanit.hints.word(a, "align/S1"));
+    try testing.expectEqualStrings("'it'\\''s $HOME'", try kanit.hints.word(a, "it's $HOME"));
+    try testing.expectEqualStrings("''", try kanit.hints.word(a, ""));
+    try testing.expectEqualStrings("./-odd.toml", try kanit.hints.pathWord(a, "/w", "/w/-odd.toml"));
+    try testing.expectEqualStrings("/work", kanit.hints.shownFrom("/w", "/work"));
+    try testing.expectEqualStrings("", try kanit.hints.dirOption(a, "/w", "/w"));
+    try testing.expectEqualStrings(" -d /w", try kanit.hints.dirOption(a, "", "/w"));
+    try testing.expectEqualStrings("", try kanit.hints.fileArgument(a, "/w", "/w/workflow.toml"));
 }
 
 test "[unit] - [summary]: a launch whose engine ended without recording its end reads as unfinished" {
@@ -431,7 +486,11 @@ test "[unit] - [summary]: a launch whose engine ended without recording its end 
     const launch = try summaryLaunch(&s, summary_events, null);
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try kanit.summary.write(testing.allocator, &out.writer, launch, .{});
+    var src: kanit.summary.Source = undefined;
+    try src.load(testing.allocator, launch);
+    defer src.deinit();
+    src.here = s.path;
+    try kanit.summary.render(&src, &out.writer, .{});
     const text = out.written();
     try testing.expect(std.mem.startsWith(u8, text, "          unfinished   3 of 5 rules done in 5.0 s: 1 reused, 1 failed, 1 blocked\n"));
     try testing.expect(std.mem.indexOf(u8, text, "          next         kanit logs align/S2") != null);
@@ -458,6 +517,21 @@ test "[failure] - [run]: status --history keeps a row for a launch whose summary
     defer json.deinit();
     try kanit.monitor.history(testing.allocator, &json.writer, s.path, 1, true);
     try testing.expectEqualStrings("[{\"launch\":\"C\",\"status\":\"unreadable\",\"elapsed_s\":null,\"completed\":0,\"reused\":0,\"failed\":0,\"blocked\":0,\"cancelled\":0,\"error\":null}]\n", json.written());
+}
+
+test "[unit] - [run]: status --history --json keeps a launch's whole error, and the table its first 100 bytes" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/A" }) |d| _ = try s.dir(d);
+    const why = "x" ** 100 ++ " and the end";
+    _ = try s.file(".kanit/launches/A/summary.json", "{\"status\":\"refused\",\"elapsed_s\":1,\"error\":\"" ++ why ++ "\"}");
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try kanit.monitor.history(testing.allocator, &out.writer, s.path, 10, true);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\"error\":\"" ++ why ++ "\"") != null);
+    out.clearRetainingCapacity();
+    try kanit.monitor.history(testing.allocator, &out.writer, s.path, 10, false);
+    try testing.expect(std.mem.endsWith(u8, out.written(), "  " ++ "x" ** 100 ++ "\n"));
 }
 
 test "[edge] - [run]: program output becomes valid UTF-8 and cuts never split a character" {

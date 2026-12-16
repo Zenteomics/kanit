@@ -418,6 +418,15 @@ fn mentions(text: []const u8, word: []const u8) bool {
     return false;
 }
 
+pub fn firstLine(text: []const u8) []const u8 {
+    var it = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (it.next()) |part| {
+        const t = std.mem.trim(u8, part, " \t");
+        if (t.len > 0) return t;
+    }
+    return "";
+}
+
 pub fn versionText(tool: []const u8, printed: []const u8) []const u8 {
     const named = tool.len > 0 and printed.len > tool.len and std.ascii.startsWithIgnoreCase(printed, tool);
     var i: usize = 0;
@@ -470,6 +479,7 @@ pub const Header = struct {
     isolated: bool,
     records: []const u8,
     page: bool,
+    arguments: []const u8 = "",
 };
 
 const header_steps_max = 40;
@@ -540,7 +550,7 @@ pub fn header(w: *Writer, s: Style, h: Header) !void {
     for (h.steps, 0..) |st, k| {
         try w.splatByteAll(' ', indent);
         if (k == header_steps_max) {
-            try w.print("+{d} more steps; kanit plan lists them\n", .{h.steps.len - k});
+            try w.print("+{d} more {s}; kanit plan{s} lists them\n", .{ h.steps.len - k, units.plural(h.steps.len - k, "step", "steps"), h.arguments });
             break;
         }
         if (tools) {

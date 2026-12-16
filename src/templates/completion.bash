@@ -16,7 +16,7 @@ _kanit() {
             -d | --workdir) wd=${COMP_WORDS[i+1]}; ((i++)) ;;
             -t | --target | --rerun-rule | --pass-env | -j | --jobs | --max-threads | --max-memory | -r | --retry | --retry-on | --min-free-disk | \
                 --timeout | --grace | --input-manifest | --slice | --launch | --attempt | --format | -o | --output | --params | \
-                --compare | --keep | --interval | --threads | --layer | --by | --focus | --why | --users) ((i++)) ;;
+                --compare | --keep | --step | -n | --lines | --interval | --threads | --layer | --by | --focus | --why | --users) ((i++)) ;;
             *.toml | *.toml\" | *.toml\') wf=${COMP_WORDS[i]//\\/}; wf=${wf#[\"\']}; wf=${wf%[\"\']} ;;
             -*) ;;
             *) words+=("${COMP_WORDS[i]}") ;;
@@ -31,7 +31,7 @@ _kanit() {
             return ;;
         --pass-env) COMPREPLY=($(compgen -e -- "$cur")); return ;;
         -j | --jobs | --max-threads | --max-memory | -r | --retry | --retry-on | --min-free-disk | --timeout | --grace | --slice | --attempt | \
-            --keep | --interval | --threads | --why | --users)
+            --keep | --step | -n | --lines | --interval | --threads | --why | --users)
             COMPREPLY=(); return ;;
         -d | --workdir) compopt -o filenames 2> /dev/null; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
         --input-manifest | -o | --output | --params) compopt -o filenames 2> /dev/null; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
@@ -61,7 +61,7 @@ _kanit() {
         status) opts="$opts --history --json --launch --no-color" ;;
         report) opts="$opts --launch --format --json --bottlenecks --suggest --compare --methods -o --output" ;;
         logs) opts="$opts --launch --attempt --stdout --stderr -n --lines -f --follow" ;;
-        clean) opts="$opts --keep --previous --dry-run" ;;
+        clean) opts="$opts --keep --previous --intermediates --step --dry-run" ;;
         control) ;;
         init) opts="-h --help --template" ;;
         completion) COMPREPLY=($(compgen -W "bash" -- "$cur")); return ;;

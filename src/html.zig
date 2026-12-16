@@ -519,7 +519,7 @@ const Page = struct {
         if (boxes.len > 0) try w.writeAll("<p class=\"layers\"><input type=\"checkbox\" id=\"layer-shared\" checked><label for=\"layer-shared\">shared inputs: each held once, the steps using it, the step writing what a service loads</label></p>\n");
         try w.writeAll("<div class=\"wide\">");
         try w.print("<div class=\"drawing\" style=\"aspect-ratio:{d:.0}/{d:.0};min-width:{d:.0}px\">", .{ width, height, @min(width, 900) });
-        try w.print("<svg viewBox=\"0 0 {d:.0} {d:.0}\" style=\"min-width:{d:.0}px\" role=\"img\" aria-label=\"The pipeline: {d} steps\">\n", .{ width, height, @min(width, 900), l.steps.len });
+        try w.print("<svg viewBox=\"0 0 {d:.0} {d:.0}\" style=\"min-width:{d:.0}px\" role=\"img\" aria-label=\"The pipeline: {d} {s}\">\n", .{ width, height, @min(width, 900), l.steps.len, units.plural(l.steps.len, "step", "steps") });
         try w.writeAll("<defs><pattern id=\"hatch\" width=\"4\" height=\"4\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\"><line class=\"hatch\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"4\"/></pattern>");
         try w.writeAll("<marker id=\"arrow\" viewBox=\"0 0 6 6\" refX=\"6\" refY=\"3\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path class=\"arrow\" d=\"M0,0 L6,3 L0,6 z\"/></marker></defs>\n");
         for (l.steps, 0..) |s, si| for (s.parents.items) |pi| {
@@ -999,7 +999,7 @@ const Page = struct {
         const top: f64 = 46;
         const height = top + @as(f64, @floatFromInt(n)) * row_h + 8;
         try w.print("<div class=\"drawing\" style=\"aspect-ratio:{d:.0}/{d:.0}\">", .{ width, height });
-        try w.print("<svg viewBox=\"0 0 {d:.0} {d:.0}\" role=\"img\" aria-label=\"Timeline of {d} attempts\">\n", .{ width, height, n });
+        try w.print("<svg viewBox=\"0 0 {d:.0} {d:.0}\" role=\"img\" aria-label=\"Timeline of {d} {s}\">\n", .{ width, height, n, units.plural(n, "attempt", "attempts") });
         try w.writeAll("<defs><marker id=\"dim\" viewBox=\"0 0 8 8\" refX=\"7\" refY=\"4\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto-start-reverse\"><path class=\"arrow\" d=\"M0,1 L8,4 L0,7 z\"/></marker></defs>");
         var buf: [32]u8 = undefined;
         var fw: std.Io.Writer = .fixed(&buf);

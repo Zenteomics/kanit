@@ -87,7 +87,7 @@ pub fn main(init: std.process.Init) !u8 {
     const code: Exit = if ((eq(u8, cmd, "version") or eq(u8, cmd, "--version")) and rest.len > 0) fail("version takes no arguments; run kanit version", .{}) else if (eq(u8, cmd, "version") or eq(u8, cmd, "--version")) blk: {
         try out(init.io, "kanit {s}\n", .{kanit.version});
         break :blk .ok;
-    } else if (eq(u8, cmd, "help") or eq(u8, cmd, "--help") or eq(u8, cmd, "-h")) try cmdHelp(ctx, rest) else if (eq(u8, cmd, "validate")) try cmdValidate(ctx, rest) else if (eq(u8, cmd, "graph")) try cmdGraph(ctx, rest) else if (eq(u8, cmd, "plan") or eq(u8, cmd, "dry-run")) try cmdPlan(ctx, rest, null) else if (eq(u8, cmd, "explain")) try cmdExplain(ctx, rest) else if (eq(u8, cmd, "verify")) try cmdVerify(ctx, rest) else if (eq(u8, cmd, "run")) try cmdRun(ctx, rest) else if (eq(u8, cmd, "watch")) try cmdWatch(ctx, rest, false) else if (eq(u8, cmd, "status")) try cmdWatch(ctx, rest, true) else if (eq(u8, cmd, "report")) try cmdReport(ctx, rest) else if (eq(u8, cmd, "clean")) try cmdClean(ctx, rest) else if (eq(u8, cmd, "logs")) try cmdLogs(ctx, rest) else if (eq(u8, cmd, "init")) try cmdInit(ctx, rest) else if (eq(u8, cmd, "schema")) try cmdSchema(ctx, rest) else if (eq(u8, cmd, "prepare")) try cmdPrepare(ctx, rest) else if (eq(u8, cmd, "control")) try cmdControl(ctx, rest) else if (eq(u8, cmd, "completion")) try cmdCompletion(ctx, rest) else if (eq(u8, cmd, "__rules")) try cmdRules(ctx, rest) else if (eq(u8, cmd, "__hold")) hold(a, rest) else if (eq(u8, cmd, "__netns")) netns(rest) else if (eq(u8, cmd, "__guard")) guard(a) else ctx.parser().unknownCommand();
+    } else if (eq(u8, cmd, "help") or eq(u8, cmd, "--help") or eq(u8, cmd, "-h")) try cmdHelp(ctx, rest) else if (eq(u8, cmd, "validate")) try cmdValidate(ctx, rest) else if (eq(u8, cmd, "graph")) try cmdGraph(ctx, rest) else if (eq(u8, cmd, "plan") or eq(u8, cmd, "dry-run")) try cmdPlan(ctx, rest) else if (eq(u8, cmd, "explain")) try cmdExplain(ctx, rest) else if (eq(u8, cmd, "verify")) try cmdVerify(ctx, rest) else if (eq(u8, cmd, "run")) try cmdRun(ctx, rest) else if (eq(u8, cmd, "watch")) try cmdWatch(ctx, rest, false) else if (eq(u8, cmd, "status")) try cmdWatch(ctx, rest, true) else if (eq(u8, cmd, "report")) try cmdReport(ctx, rest) else if (eq(u8, cmd, "clean")) try cmdClean(ctx, rest) else if (eq(u8, cmd, "logs")) try cmdLogs(ctx, rest) else if (eq(u8, cmd, "init")) try cmdInit(ctx, rest) else if (eq(u8, cmd, "schema")) try cmdSchema(ctx, rest) else if (eq(u8, cmd, "prepare")) try cmdPrepare(ctx, rest) else if (eq(u8, cmd, "control")) try cmdControl(ctx, rest) else if (eq(u8, cmd, "completion")) try cmdCompletion(ctx, rest) else if (eq(u8, cmd, "__rules")) try cmdRules(ctx, rest) else if (eq(u8, cmd, "__hold")) hold(a, rest) else if (eq(u8, cmd, "__netns")) netns(rest) else if (eq(u8, cmd, "__guard")) guard(a) else ctx.parser().unknownCommand();
     return @intFromEnum(code);
 }
 
@@ -223,7 +223,11 @@ fn cmdValidate(c: Ctx, args: []const [:0]const u8) !Exit {
     var text: std.Io.Writer.Allocating = .init(c.gpa);
     defer text.deinit();
     const w = &text.writer;
-    try w.print("valid: {s} ({d} rules, {d} selected, {d} groups, {d} shared)\n", .{ l.wf.name, l.wf.rules.len, selected, l.wf.groups.len, l.wf.shared.len });
+    try w.print("valid: {s} (", .{l.wf.name});
+    try kanit.units.count(w, l.wf.rules.len, "rule", "rules");
+    try w.print(", {d} selected, ", .{selected});
+    try kanit.units.count(w, l.wf.groups.len, "group", "groups");
+    try w.print(", {d} shared)\n", .{l.wf.shared.len});
     try kanit.lint.notes(c.a, w, &l.wf, l.mask);
     var missing: usize = 0;
     if (v.inputs) missing = try kanit.lint.missingInputs(c.gpa, w, &l.wf, &l.g, l.mask);
@@ -278,7 +282,7 @@ fn planContext(c: Ctx, l: *Loaded, st: *state.State, ids: *state.Identities, pas
     return ctx;
 }
 
-fn cmdPlan(c: Ctx, args: []const [:0]const u8, _: ?void) !Exit {
+fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     var pa: cli.Plan = .{};
     if (try pa.parse(c.parser(), args)) |e| return e;
     var l = (try load(c, &pa.common)) orelse return .usage;
@@ -404,7 +408,6 @@ fn cmdControl(c: Ctx, args: []const [:0]const u8) !Exit {
 const default_workflow = cli.default_workflow;
 const starter_workflow = @embedFile("templates/workflow.toml");
 const starter_pipeline = @embedFile("templates/pipeline.toml");
-const bash_completion = @embedFile("templates/completion.bash");
 
 fn cmdInit(c: Ctx, args: []const [:0]const u8) !Exit {
     var ia: cli.Init = .{};
@@ -416,13 +419,13 @@ fn cmdInit(c: Ctx, args: []const [:0]const u8) !Exit {
         for ([_][]const u8{ path, sheet }) |p| if (sys.exists(c.gpa, p)) return fail("{s} exists; init does not overwrite", .{p});
         sys.writeFile(c.gpa, path, starter_pipeline) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
         sys.writeFile(c.gpa, sheet, "sample\treads\nS1\tdata/S1.txt\nS2\tdata/S2.txt\n") catch |err| return failed("cannot write {s}: {s}", .{ sheet, sys.errorText(err) });
-        try out(c.io, "wrote {s} and {s}; its steps read data/S1.txt and data/S2.txt, which it does not create. Edit them, then: kanit prepare\n", .{ path, sheet });
+        try out(c.io, "wrote {s} and {s}; its steps read data/S1.txt and data/S2.txt, which it does not create. Edit them, then: kanit prepare{s}\n", .{ path, sheet, if (std.mem.eql(u8, path, "pipeline.toml")) "" else try std.fmt.allocPrint(c.a, " {s}", .{try kanit.hints.pathWord(c.a, "", path)}) });
         return .ok;
     }
     const path = file orelse default_workflow;
     if (sys.exists(c.gpa, path)) return fail("{s} exists; init does not overwrite", .{path});
     sys.writeFile(c.gpa, path, starter_workflow) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
-    try out(c.io, "wrote {s}; its example rules read data/S1.txt, which it does not create. Edit it, then: kanit validate {s}\n", .{ path, path });
+    try out(c.io, "wrote {s}; its example rules read data/S1.txt, which it does not create. Edit it, then: kanit validate {s}\n", .{ path, try kanit.hints.pathWord(c.a, "", path) });
     return .ok;
 }
 
@@ -499,7 +502,8 @@ fn cmdPrepare(c: Ctx, args: []const [:0]const u8) !Exit {
     var left_out: std.ArrayList(u8) = .empty;
     for (problem.left_out.items, 0..) |name, k| try left_out.print(c.a, "{s}{s}{s}", .{ if (k == 0) ", leaving out " else ", ", if (steps.contains(name)) "another route of " else "", name });
     if (left_out.items.len > 0) try left_out.appendSlice(c.a, ", whose enabled is false");
-    try out(c.io, "wrote {s}: {d} {s} from {d} {s}{s}. Next: kanit graph --by step, then kanit plan\n", .{ out_path, wf.rules.len, if (wf.rules.len == 1) "rule" else "rules", steps.count(), if (steps.count() == 1) "step" else "steps", left_out.items });
+    const file = try kanit.hints.fileArgument(c.a, cwd, out_path);
+    try out(c.io, "wrote {s}: {d} {s} from {d} {s}{s}. Next: kanit graph{s} --by step, then kanit plan{s}\n", .{ out_path, wf.rules.len, if (wf.rules.len == 1) "rule" else "rules", steps.count(), if (steps.count() == 1) "step" else "steps", left_out.items, file, file });
     return .ok;
 }
 
@@ -525,7 +529,7 @@ fn cmdSchema(c: Ctx, args: []const [:0]const u8) !Exit {
 
 fn cmdCompletion(c: Ctx, args: []const [:0]const u8) !Exit {
     if (cli.completionShell(c.parser(), args)) |e| return e;
-    try out(c.io, "{s}", .{bash_completion});
+    try out(c.io, "{s}", .{cli.bash_completion});
     return .ok;
 }
 
@@ -580,7 +584,10 @@ fn cmdLogs(c: Ctx, args: []const [:0]const u8) !Exit {
         if (!any) return failed("no rule failed in launch {s}; kanit logs RULE prints any rule's output", .{std.fs.path.basename(launch_dir)});
         return .ok;
     }
-    const rule = kanit.names.resolve(c.gpa, c.a, named, la.rule) orelse return failed("no rule {s} in the newest launch's workflow", .{la.rule});
+    const rule = kanit.names.resolve(c.gpa, c.a, named, la.rule) orelse {
+        if (named == null) return failed("no launch recorded in {s}; kanit run starts one", .{rec});
+        return failed("no rule {s} in the workflow of launch {s}", .{ la.rule, std.fs.path.basename(named.?) });
+    };
     const fresh = if (opts.follow and opts.launch == null and opts.attempt == null) try kanit.logs.awaitAttempt(c.gpa, c.a, root, rule) else null;
     const dir = fresh orelse (try kanit.logs.find(c.gpa, c.a, root, rule, opts)) orelse {
         if (opts.attempt) |n| return failed("no attempt {d} of rule {s} recorded in {s}", .{ n, rule, rec });
@@ -778,7 +785,7 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) !Exit {
         opts.rerun = true;
     }
     opts.ceiling = if (try insideOwnScope(c)) if (c.env.get("KANIT_LIMITS")) |text| kanit.cgroup.parseCeiling(text) else kanit.cgroup.callerCeiling(c.gpa) else kanit.cgroup.callerCeiling(c.gpa);
-    if (opts.max_threads) |n| if (opts.ceiling.threads) |cap| if (n > cap) return fail("--max-threads {d} is more than the {d} threads the cgroup kanit starts in allows", .{ n, cap });
+    if (opts.max_threads) |n| if (opts.ceiling.threads) |cap| if (n > cap) return fail("--max-threads {d} is more than the {d} {s} the cgroup kanit starts in allows", .{ n, cap, kanit.units.plural(cap, "thread", "threads") });
     if (opts.max_memory_mib) |m| if (opts.ceiling.memory_mib) |cap| if (m > cap) return fail("--max-memory {d}M is more than the {d} MiB the cgroup kanit starts in allows", .{ m, cap });
     if (opts.input_manifest) |m| opts.input_manifest = try sys.absolute(c.a, try sys.cwd(c.a), m);
     if (opts.isolation and !try insideOwnScope(c)) return isolate(c, opts);
@@ -965,7 +972,7 @@ fn noAttempts(c: Ctx, rec: []const u8, dir: []const u8, newest: bool) !void {
         const attempts = try std.fs.path.join(c.a, &.{ rec, "launches", names[k], "attempts" });
         const inside = (try sys.dirNames(c.gpa, c.a, attempts)) orelse continue;
         if (inside.len == 0) continue;
-        std.debug.print("kanit: the newest launch that ran attempts is {s}: kanit report --launch {s}\n", .{ names[k], names[k] });
+        std.debug.print("kanit: the newest launch that ran attempts is {s}: kanit report{s} --launch {s}\n", .{ names[k], try kanit.hints.dirOption(c.a, sys.cwd(c.a) catch "", std.fs.path.dirname(rec) orelse rec), names[k] });
         return;
     }
 }

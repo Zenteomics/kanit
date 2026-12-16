@@ -38,6 +38,7 @@ const reads = @import("reads.zig");
 const units = @import("units.zig");
 const term = @import("term.zig");
 const schedule = @import("schedule.zig");
+const hints = @import("hints.zig");
 const Allocator = std.mem.Allocator;
 
 pub const version = @import("root.zig").version;
@@ -406,6 +407,7 @@ const Engine = struct {
     footer_text: std.Io.Writer.Allocating,
     ended_log: bool = false,
     latest_shown: []const u8 = "",
+    dir_option: []const u8 = "",
 
     // --- The run log ---
 
@@ -455,11 +457,10 @@ const Engine = struct {
     }
 
     fn hintLogs(self: *Engine, i: usize, dir: []const u8) void {
-        var buf: [256]u8 = undefined;
-        const command = std.fmt.bufPrint(&buf, "kanit logs {s}", .{self.names.word[i]}) catch return;
+        const command = std.fmt.allocPrint(self.a, "kanit logs{s} {s}", .{ self.dir_option, hints.word(self.a, self.names.word[i]) catch return }) catch return;
         var where: [4096]u8 = undefined;
         var latest: [4096]u8 = undefined;
-        const real = std.fmt.bufPrint(&where, "{s}/", .{monitor.shownPath(self.a, dir)}) catch "";
+        const real = std.fmt.bufPrint(&where, "{s}/", .{hints.shownPath(self.a, dir)}) catch "";
         const short = std.fmt.bufPrint(&latest, "{s}{s}/", .{ self.latest_shown, dir[self.launch_dir.len..] }) catch real;
         self.log.hintLine(command, real, short);
     }
@@ -660,7 +661,7 @@ const Engine = struct {
             self.settled(i);
             self.events.emit("task_failed", .{ .rule = r.name, .attempt = @as(?u32, null), .reason = t.reason });
             const w = self.log.text();
-            if (unreadable) w.writeAll(t.reason) catch {} else w.print("missing input {s}", .{monitor.shownPath(self.a, missing.?)}) catch {};
+            if (unreadable) w.writeAll(t.reason) catch {} else w.print("missing input {s}", .{hints.shownPath(self.a, missing.?)}) catch {};
             self.say(.failed, i, .{});
             self.stopAfter(i);
             return;
@@ -705,7 +706,7 @@ const Engine = struct {
         var mib = self.reservedOf(i);
         for (r.shared_index) |hi| mib += self.holders[hi].reserve_mib;
         if (!schedule.neverFits(self.budget, r.threads, mib)) return null;
-        return std.fmt.allocPrint(self.a, "it needs {d} threads and {d} MiB; the run allows {d} threads and {d} MiB", .{ r.threads, mib, self.budget.threads, self.budget.memory_mib }) catch "it needs more than the run allows";
+        return std.fmt.allocPrint(self.a, "it needs {d} {s} and {d} MiB; the run allows {d} {s} and {d} MiB", .{ r.threads, units.plural(r.threads, "thread", "threads"), mib, self.budget.threads, units.plural(self.budget.threads, "thread", "threads"), self.budget.memory_mib }) catch "it needs more than the run allows";
     }
 
     fn blocker(self: *Engine, i: usize) ?[]const u8 {
@@ -1662,7 +1663,7 @@ const Engine = struct {
         self.restorePrevious(i) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => {
-                self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ monitor.shownPath(self.a, t.dir), sys.errorText(err) }) catch {};
+                self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ hints.shownPath(self.a, t.dir), sys.errorText(err) }) catch {};
                 self.say(.warning, i, .{});
             },
         };
@@ -1715,7 +1716,7 @@ const Engine = struct {
         var quoted = false;
         if (block == .stderr) quoted = self.quoteStderr(t.dir, 3);
         if (self.quoteDiagnostics(t.dir, t.diagnostics)) quoted = true;
-        if (block == .memory) self.log.hintLine("raise its memory, or see kanit report --suggest", "", "");
+        if (block == .memory) self.log.hintLine(std.fmt.allocPrint(self.a, "raise its memory, or see kanit report{s} --suggest", .{self.dir_option}) catch "", "", "");
         if (quoted) self.hintLogs(i, t.dir);
         self.stopAfter(i);
     }
@@ -2103,7 +2104,7 @@ const Engine = struct {
         const path = self.page_path orelse return;
         const t0 = sys.monoNs();
         writePage(self.gpa, path, self.launch_dir, .{ .wf = self.wf, .g = self.g }) catch |err| {
-            self.log.text().print("cannot write {s} ({s}); the page stops updating", .{ monitor.shownPath(self.a, path), sys.errorText(err) }) catch {};
+            self.log.text().print("cannot write {s} ({s}); the page stops updating", .{ hints.shownPath(self.a, path), sys.errorText(err) }) catch {};
             self.log.emit(.warning, .{}, .{});
             self.page_path = null;
             return;
@@ -2281,7 +2282,7 @@ const Engine = struct {
             if (v.exit_code != 0) return "failed";
             const head = sys.readHead(self.gpa, v.file, version_output_max) catch return "";
             defer self.gpa.free(head);
-            const text = logging.versionText(self.names.tool[i], firstLine(head));
+            const text = logging.versionText(self.names.tool[i], logging.firstLine(head));
             return self.a.dupe(u8, logging.cut(text, 40)) catch "";
         }
         return "";
@@ -2617,15 +2618,6 @@ fn budgetReason(reason: []const u8) bool {
 const version_output_max = 4096;
 const versions_wait_ns: i128 = 5 * std.time.ns_per_s;
 
-fn firstLine(text: []const u8) []const u8 {
-    var it = std.mem.tokenizeAny(u8, text, "\r\n");
-    while (it.next()) |l| {
-        const t = std.mem.trim(u8, l, " \t");
-        if (t.len > 0) return t;
-    }
-    return "";
-}
-
 const diagnostics_max = 64 * 1024;
 
 const sample_interval_ns: i128 = 5 * std.time.ns_per_s;
@@ -2640,7 +2632,7 @@ fn protectScope(gpa: Allocator, a: Allocator, tree: cgroup.Tree, mib: u64, path_
     const unit = std.fs.path.basename(tree.root);
     const prop = std.fmt.allocPrint(a, "MemoryLow={d}M", .{mib}) catch return false;
     var status: u32 = 0;
-    _ = process.capture(gpa, a, &.{ systemctl, "--user", "set-property", "--runtime", unit, prop }, envp, devnull, &status) catch return false;
+    _ = process.capture(a, &.{ systemctl, "--user", "set-property", "--runtime", unit, prop }, envp, devnull, &status) catch return false;
     return true;
 }
 
@@ -2764,13 +2756,14 @@ fn findBash(gpa: Allocator) ?[:0]const u8 {
 }
 
 pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, opts: Options, environ: *const std.process.Environ.Map) !Outcome {
+    const here = sys.cwd(a) catch "";
     const max_threads = opts.max_threads orelse defaultThreads(opts.ceiling);
     const max_memory = opts.max_memory_mib orelse defaultMemoryMib(gpa, opts.ceiling);
     const max_jobs = opts.jobs orelse max_threads;
 
     records.migrate(gpa, a, wf.root) catch |err| switch (err) {
         error.Busy => {
-            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch, or run again after it ends\n", .{wf.root});
+            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ wf.root, try hints.dirOption(a, here, wf.root) });
             return .failed;
         },
         error.TwoRecordDirs => {
@@ -2783,7 +2776,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     try records.makeRecordsDir(gpa, rec);
     const lock_fd = records.lock(gpa, rec) catch |err| switch (err) {
         error.Busy => {
-            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch, or run again after it ends\n", .{wf.root});
+            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ wf.root, try hints.dirOption(a, here, wf.root) });
             return .failed;
         },
         else => return err,
@@ -2897,7 +2890,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             named += 1;
             try opts_text.writer.print("{s}--rerun-rule {s}", .{ if (named == 1) "" else " ", c.rule });
         }
-        if (rules_n > named) try opts_text.writer.print(" (and {d} more rules)", .{rules_n - named});
+        if (rules_n > named) try opts_text.writer.print(" (and {d} more {s})", .{ rules_n - named, units.plural(rules_n - named, "rule", "rules") });
         return refused.refuse(.failed, try std.fmt.allocPrint(a, "{s} changed outside kanit ({s}{s}); to run {s} again, keeping the earlier bytes in previous/, run with {s}, or with --rerun for every rule", .{ which, if (changed == 1) "" else "first ", first_changed, if (changed == 1) "the rule that wrote it" else "the rules that wrote them", opts_text.written() }));
     }
 
@@ -2938,9 +2931,9 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         podman = (try container.findPodman(gpa, a, environ.get("PATH") orelse "/usr/bin:/bin")) orelse
             return refusal.refuse(.invalid, "the workflow has container rules but podman is not on PATH");
         var unresolved: ?container.Unresolved = null;
-        images = try container.resolveImages(gpa, a, podman.?, refs, &host_envp, devnull, &unresolved, &image_digests);
+        images = try container.resolveImages(a, podman.?, refs, &host_envp, devnull, &unresolved, &image_digests);
         if (unresolved) |u| return refusal.refuse(.invalid, try u.text(a));
-        const removed = try container.removeLeftovers(gpa, a, podman.?, wf.root, &host_envp, devnull);
+        const removed = try container.removeLeftovers(a, podman.?, wf.root, &host_envp, devnull);
         events.emit("containers_checked", .{ .images = images.count(), .leftovers_removed = removed, .seconds = @as(f64, @floatFromInt(sys.monoNs() - tc)) / 1e9 });
     }
     const extras = try container.ruleExtras(a, wf, &images);
@@ -3220,9 +3213,10 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     engine.page_path = try std.fs.path.join(a, &.{ launch.dir, "report.html" });
     {
         var budget: std.Io.Writer.Allocating = .init(a);
-        try budget.writer.print("{d} threads, ", .{max_threads});
+        try units.count(&budget.writer, max_threads, "thread, ", "threads, ");
         try units.size(&budget.writer, @floatFromInt(max_memory));
-        try budget.writer.print(", {d} jobs", .{max_jobs});
+        try budget.writer.writeAll(", ");
+        try units.count(&budget.writer, max_jobs, "job", "jobs");
         if (opts.max_threads == null and opts.max_memory_mib == null) try budget.writer.writeAll(" (the defaults)");
         engine.measureVersions() catch {};
         var steps: std.ArrayList(logging.StepLine) = .empty;
@@ -3239,7 +3233,8 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         };
         var samples: usize = 0;
         for (engine.tally.samples) |grp| samples += @intFromBool(grp.selected > 0);
-        engine.latest_shown = monitor.shownPath(a, try std.fs.path.join(a, &.{ rec, "latest" }));
+        engine.dir_option = try hints.dirOption(a, here, wf.root);
+        engine.latest_shown = hints.shownPath(a, try std.fs.path.join(a, &.{ rec, "latest" }));
         engine.log.opening(.{
             .version = version,
             .workflow = wf.name,
@@ -3251,6 +3246,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             .isolated = opts.isolation,
             .records = try std.fmt.allocPrint(a, "{s}/", .{engine.latest_shown}),
             .page = engine.page_path != null,
+            .arguments = try hints.runArguments(a, here, wf.root, wf.path),
         });
         engine.next_beat_ns = sys.monoNs() + logging.heartbeat_ns;
     }

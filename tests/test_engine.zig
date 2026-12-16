@@ -413,6 +413,27 @@ test "[failure] - [clean]: --previous does not follow a launch directory that is
     try testing.expectEqual(@as(usize, 1), r.previous);
 }
 
+test "[unit] - [clean]: a dry run leaves the records of an earlier kanit in .workz and lists what a clean would remove" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ ".workz", ".workz/launches", ".workz/launches/L1", ".workz/launches/L2" }) |d| _ = try s.dir(d);
+    _ = try s.file(".workz/lock", "");
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+
+    const r = try cleanScratch(&s, a, .{ .keep = 1, .dry_run = true }, &out.writer);
+
+    try testing.expectEqual(@as(usize, 1), r.launches);
+    try testing.expectEqualStrings("would remove launch L1\n", out.written());
+    try testing.expect((try sys.lstat(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".workz" }))).?.isDir());
+    try testing.expect(!sys.exists(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit" })));
+    _ = try s.dir(".kanit");
+    try testing.expectError(error.TwoRecordDirs, kanit.clean.run(testing.allocator, a, s.path, .{ .dry_run = true }, null, &std.process.Environ.Map.init(testing.allocator), &out.writer));
+}
+
 fn launchesFixture(s: *Scratch, a: std.mem.Allocator) !void {
     for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/L1", ".kanit/launches/L2", ".kanit/launches/L3", ".kanit/launches/L4" }) |d| _ = try s.dir(d);
     for ([_][]const u8{ "L1", "L2", "L3", "L4" }) |n| _ = try s.file(try std.fmt.allocPrint(a, ".kanit/launches/{s}/f", .{n}), "data");

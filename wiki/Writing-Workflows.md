@@ -193,7 +193,7 @@ kanit plan workflow.toml --summary
 ```
 
 ```text
-valid: rnaseq (7 rules, 7 selected, 1 groups, 1 shared)
+valid: rnaseq (7 rules, 7 selected, 1 group, 1 shared)
      4 run   a producer runs
      3 run   no completed record
 7 to run, 0 to reuse

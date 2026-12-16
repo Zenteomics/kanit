@@ -917,6 +917,25 @@ test "[unit] - [plan]: a budget names each rule that does not fit and counts the
     try testing.expectEqualStrings("\nbudget: 1 thread, 100 MiB\n1 reused rule needs no budget\nevery rule fits\n", out.written());
 }
 
+test "[edge] - [plan]: a budget lists ten rules that do not fit and counts one more as one rule" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(a, head);
+    for (0..11) |k| try text.print(a, "[[rules]]\nname = \"r{d}\"\noutput = [\"{d}.txt\"]\nshell = \"true\"\nmemory = \"64M\"\n", .{ k, k });
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, text.items, &problem);
+    defer wf.deinit();
+    var out: std.Io.Writer.Allocating = .init(a);
+
+    _ = try plan.printBudget(testing.allocator, a, &out.writer, &wf, &(@as([11]bool, @splat(true))), 0, .{ .threads = 2, .memory_mib = 32, .defaults = false });
+
+    try testing.expect(std.mem.indexOf(u8, out.written(), "does not fit: r9 needs 1 thread and 64 MiB\nand 1 more rule that does not fit\nlargest: ") != null);
+}
+
 test "[failure] - [plan]: a budget names a shared input it cannot measure and refuses the launch" {
     var s = try Scratch.init();
     defer s.deinit();

@@ -197,9 +197,9 @@ fn reserved(rows: []const Attempt) f64 {
 }
 
 fn budget(w: *std.Io.Writer, l: *const model.Launch) !void {
-    try w.print("{d:.0} threads, ", .{l.max_threads});
+    try w.print("{d:.0} {s}, ", .{ l.max_threads, if (l.max_threads == 1) "thread" else "threads" });
     try units.size(w, l.max_memory_mib);
-    try w.print(", {d:.0} jobs", .{l.max_jobs});
+    try w.print(", {d:.0} {s}", .{ l.max_jobs, if (l.max_jobs == 1) "job" else "jobs" });
 }
 
 pub fn writeCompare(gpa: Allocator, a: Allocator, w: *std.Io.Writer, was_dir: []const u8, now_dir: []const u8, unread: ?*std.ArrayList([]const u8)) !void {

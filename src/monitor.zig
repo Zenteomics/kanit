@@ -7,14 +7,12 @@ const sys = @import("sys.zig");
 const records = @import("records.zig");
 const cgroup = @import("cgroup.zig");
 const tui = @import("tui.zig");
-const log = @import("log.zig");
 const term = @import("term.zig");
 const model = @import("model.zig");
 const units = @import("units.zig");
 const fields = @import("fields.zig");
 const tracker = @import("tracker.zig");
 const summary = @import("summary.zig");
-const naming = @import("names.zig");
 const logging = @import("log.zig");
 const Allocator = std.mem.Allocator;
 const Tracker = tracker.Tracker;
@@ -26,12 +24,6 @@ const float = fields.float;
 
 fn seconds(ns: i128) f64 {
     return @as(f64, @floatFromInt(@max(ns, 0))) / 1e9;
-}
-
-pub fn shownPath(a: Allocator, path: []const u8) []const u8 {
-    const here = sys.cwd(a) catch return path;
-    const below = here.len > 1 and path.len > here.len + 1 and std.mem.startsWith(u8, path, here) and path[here.len] == '/';
-    return if (below) path[here.len + 1 ..] else path;
 }
 
 pub fn lastLine(gpa: Allocator, a: Allocator, path: []const u8, max: usize) []const u8 {
@@ -76,7 +68,7 @@ pub fn findLaunch(gpa: Allocator, a: Allocator, root: []const u8, launch: ?[]con
     };
 }
 
-pub fn watch(gpa: Allocator, io: std.Io, dir: []const u8, once: bool, interval_ms: u64, style: log.Style) !bool {
+pub fn watch(gpa: Allocator, io: std.Io, dir: []const u8, once: bool, interval_ms: u64, style: logging.Style) !bool {
     var tr = try Tracker.init(gpa, dir);
     defer tr.deinit();
     var late: tui.Late = .{};
@@ -156,7 +148,7 @@ pub fn history(gpa: Allocator, w: *std.Io.Writer, root: []const u8, n: usize, js
             .failed = cnt(counts, "failed"),
             .blocked = cnt(counts, "blocked"),
             .cancelled = cnt(counts, "cancelled") + cnt(counts, "not_started"),
-            .@"error" = if (str(v, "error")) |e| try a.dupe(u8, sys.utf8Prefix(e, 100)) else null,
+            .@"error" = if (str(v, "error")) |e| try a.dupe(u8, e) else null,
         });
     }
     if (json) {
@@ -172,7 +164,7 @@ pub fn history(gpa: Allocator, w: *std.Io.Writer, root: []const u8, n: usize, js
         try w.print("{s:<30} {s:<13} ", .{ r.launch, r.status });
         try units.right(w, 8, units.duration, .{r.elapsed_s.?});
         try w.print(" {d:>10} {d:>7} {d:>7} {d:>8} {d:>10}", .{ r.completed, r.reused, r.failed, r.blocked, r.cancelled });
-        if (r.@"error") |e| try w.print("  {s}", .{e});
+        if (r.@"error") |e| try w.print("  {s}", .{sys.utf8Prefix(e, 100)});
         try w.writeAll("\n");
     }
 }
@@ -231,6 +223,7 @@ fn runningJson(gpa: Allocator, dir: []const u8, status_text: []const u8) !bool {
     const waiting = tr.count(.waiting) + tr.count(.retrying);
     const pending = tr.count(.pending);
     const doc = .{
+        .v = @as(u32, records.record_version),
         .engine = tr.engine,
         .engine_key = tr.engine_key,
         .launch = std.fs.path.basename(dir),
