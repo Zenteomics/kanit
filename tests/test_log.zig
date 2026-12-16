@@ -174,16 +174,19 @@ test "[unit] - [log]: a header of rules that are their own steps without tools h
     try expectText(
         \\kanit 0.7.0   w   launch L
         \\          plan         2 rules
-        \\          budget       1 threads, 1.0 GiB, 1 jobs, no isolation
+        \\          budget       1 thread, 1.0 GiB, 1 job, no isolation
         \\          records      .kanit/latest/   log launch.log
         \\
-    , log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "w", .launch = "L", .rules = 2, .samples = 0, .steps = &solo, .budget = "1 threads, 1.0 GiB, 1 jobs", .isolated = false, .records = ".kanit/latest/", .page = false } });
+    , log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "w", .launch = "L", .rules = 2, .samples = 0, .steps = &solo, .budget = "1 thread, 1.0 GiB, 1 job", .isolated = false, .records = ".kanit/latest/", .page = false } });
     var many: [50]log.StepLine = undefined;
     var name_buf: [50][8]u8 = undefined;
     for (&many, 0..) |*st, k| st.* = .{ .name = std.fmt.bufPrint(&name_buf[k], "step{d:0>2}", .{k}) catch unreachable, .rules = 20 };
     const got = try render(log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "w", .launch = "L", .rules = 1000, .samples = 20, .steps = &many, .budget = "b", .isolated = true, .records = "r", .page = false } });
     defer testing.allocator.free(got);
     try testing.expect(std.mem.indexOf(u8, got, "          step39     20\n          +10 more steps; kanit plan lists them\n") != null);
+    const one = try render(log.header, .{ plain, log.Header{ .version = "0.7.0", .workflow = "w", .launch = "L", .rules = 1000, .samples = 20, .steps = many[0..41], .budget = "b", .isolated = true, .records = "r", .page = false, .arguments = " sub/w.toml" } });
+    defer testing.allocator.free(one);
+    try testing.expect(std.mem.indexOf(u8, one, "          +1 more step; kanit plan sub/w.toml lists them\n") != null);
 }
 
 test "[unit] - [log]: a step name of any length keeps the header and the column header whole" {

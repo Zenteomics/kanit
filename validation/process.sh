@@ -1194,16 +1194,18 @@ eval "$(typed run) -q --json ${iso[*]}" > typed-run.json 2> /dev/null; rc2=$?
 check "the commands a failed launch suggests work as typed from another directory, and run in the same working directory" '[ $rc1 = 0 ] && grep -q "^why$" typed-logs.txt && grep -q "kanit logs -d $(realpath ../work) a/S1" hints.err && [ $rc2 = 1 ] && [ "$(status_of typed-run.json failed)" = 1 ] && [ "$(ls ../work/.kanit/launches | wc -l)" = 2 ] && [ ! -e "data flow/.kanit" ]'
 cd ..
 "$kanit" init --template my.toml > next-init.txt && "$kanit" prepare my.toml -o other.toml > next-prepare.txt
-check "init and prepare name their file in the commands to type next" 'grep -q "then: kanit prepare my.toml$" next-init.txt && grep -q "Next: kanit graph other.toml --by step, then kanit plan other.toml$" next-prepare.txt'
+"$kanit" validate "from here/data flow/my flow.toml" > one.txt
+check "init and prepare name their file in the commands to type next, and validate counts one rule as one" 'grep -q "^valid: hints (1 rule, 1 selected, 0 groups, 0 shared)$" one.txt && grep -q "then: kanit prepare my.toml$" next-init.txt && grep -q "Next: kanit graph other.toml --by step, then kanit plan other.toml$" next-prepare.txt'
 
 new empty
 "$kanit" report -d . 2> nolaunch.txt
 rc1=$?
+"$kanit" logs -d . a/S1 2> nosample.txt
 "$kanit" logs -d . x 2> noattempt.txt
 rc2=$?
 "$kanit" status --history x 2> hist-x.txt
 rc3=$?
-check "commands with nothing recorded exit 1, and --history x says it takes a number" '[ $rc1 = 1 ] && [ $rc2 = 1 ] && grep -q "no launch recorded" nolaunch.txt && [ $rc3 = 2 ] && grep -q "history takes a whole number of launches, and no workflow file x exists" hist-x.txt'
+check "commands with nothing recorded exit 1, and --history x says it takes a number" '[ $rc1 = 1 ] && [ $rc2 = 1 ] && grep -q "no launch recorded" nolaunch.txt && grep -q "no launch recorded" nosample.txt && [ $rc3 = 2 ] && grep -q "history takes a whole number of launches, and no workflow file x exists" hist-x.txt'
 mkdir cl && cd cl && touch afile
 { header cl; rule a '[]' '["a.txt"]' '"touch a.txt"'; rule b '["a.txt"]' '["b.txt"]' '"touch b.txt"'; } > wf.toml
 "$kanit" plan .. 2> dir-wf.txt; r1=$?

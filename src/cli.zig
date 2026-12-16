@@ -568,6 +568,13 @@ pub const Parser = struct {
         return cmd.common == .all;
     }
 
+    fn optionalValue(p: Parser, arg: []const u8) bool {
+        const cmd = command(p.name) orelse return false;
+        return for (cmd.options) |o| {
+            if (std.mem.startsWith(u8, o.flag, arg) and std.mem.startsWith(u8, o.flag[arg.len..], " [")) break true;
+        } else false;
+    }
+
     fn words(p: Parser, args: Args, c: *Common, extra: anytype) !?Exit {
         var i: usize = 0;
         var words_only = false;
@@ -602,7 +609,10 @@ pub const Parser = struct {
             }
             if (eq_at == null) {
                 i += used - 1;
-            } else if (used == 1) return p.fail("{s} takes no value", .{arg});
+            } else if (used == 1) {
+                if (p.optionalValue(arg)) return p.fail("{s}: invalid value '{s}' (use a whole number)", .{ arg, word[eq_at.? + 1 ..] });
+                return p.fail("{s} takes no value", .{arg});
+            }
         }
         return null;
     }

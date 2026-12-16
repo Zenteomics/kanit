@@ -223,7 +223,11 @@ fn cmdValidate(c: Ctx, args: []const [:0]const u8) !Exit {
     var text: std.Io.Writer.Allocating = .init(c.gpa);
     defer text.deinit();
     const w = &text.writer;
-    try w.print("valid: {s} ({d} rules, {d} selected, {d} groups, {d} shared)\n", .{ l.wf.name, l.wf.rules.len, selected, l.wf.groups.len, l.wf.shared.len });
+    try w.print("valid: {s} (", .{l.wf.name});
+    try kanit.units.count(w, l.wf.rules.len, "rule", "rules");
+    try w.print(", {d} selected, ", .{selected});
+    try kanit.units.count(w, l.wf.groups.len, "group", "groups");
+    try w.print(", {d} shared)\n", .{l.wf.shared.len});
     try kanit.lint.notes(c.a, w, &l.wf, l.mask);
     var missing: usize = 0;
     if (v.inputs) missing = try kanit.lint.missingInputs(c.gpa, w, &l.wf, &l.g, l.mask);
@@ -580,7 +584,10 @@ fn cmdLogs(c: Ctx, args: []const [:0]const u8) !Exit {
         if (!any) return failed("no rule failed in launch {s}; kanit logs RULE prints any rule's output", .{std.fs.path.basename(launch_dir)});
         return .ok;
     }
-    const rule = kanit.names.resolve(c.gpa, c.a, named, la.rule) orelse return failed("no rule {s} in the newest launch's workflow", .{la.rule});
+    const rule = kanit.names.resolve(c.gpa, c.a, named, la.rule) orelse {
+        if (named == null) return failed("no launch recorded in {s}; kanit run starts one", .{rec});
+        return failed("no rule {s} in the workflow of launch {s}", .{ la.rule, std.fs.path.basename(named.?) });
+    };
     const fresh = if (opts.follow and opts.launch == null and opts.attempt == null) try kanit.logs.awaitAttempt(c.gpa, c.a, root, rule) else null;
     const dir = fresh orelse (try kanit.logs.find(c.gpa, c.a, root, rule, opts)) orelse {
         if (opts.attempt) |n| return failed("no attempt {d} of rule {s} recorded in {s}", .{ n, rule, rec });
@@ -778,7 +785,7 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) !Exit {
         opts.rerun = true;
     }
     opts.ceiling = if (try insideOwnScope(c)) if (c.env.get("KANIT_LIMITS")) |text| kanit.cgroup.parseCeiling(text) else kanit.cgroup.callerCeiling(c.gpa) else kanit.cgroup.callerCeiling(c.gpa);
-    if (opts.max_threads) |n| if (opts.ceiling.threads) |cap| if (n > cap) return fail("--max-threads {d} is more than the {d} threads the cgroup kanit starts in allows", .{ n, cap });
+    if (opts.max_threads) |n| if (opts.ceiling.threads) |cap| if (n > cap) return fail("--max-threads {d} is more than the {d} {s} the cgroup kanit starts in allows", .{ n, cap, kanit.units.plural(cap, "thread", "threads") });
     if (opts.max_memory_mib) |m| if (opts.ceiling.memory_mib) |cap| if (m > cap) return fail("--max-memory {d}M is more than the {d} MiB the cgroup kanit starts in allows", .{ m, cap });
     if (opts.input_manifest) |m| opts.input_manifest = try sys.absolute(c.a, try sys.cwd(c.a), m);
     if (opts.isolation and !try insideOwnScope(c)) return isolate(c, opts);

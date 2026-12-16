@@ -575,7 +575,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
     for (steps.items, 0..) |st, k| {
         if (k == steps_max) {
             try label(w, style, "");
-            try w.print("and {d} more steps\n", .{steps.items.len - k});
+            try w.print("and {d} more {s}\n", .{ steps.items.len - k, units.plural(steps.items.len - k, "step", "steps") });
             break;
         }
         try label(w, style, if (k == 0) "steps" else "");

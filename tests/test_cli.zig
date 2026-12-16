@@ -173,6 +173,7 @@ test "[failure] - [command line]: an option needs its value, refuses one it does
     try expectRefused(&.{ "run", "-d" }, "kanit: -d needs a value\n");
     try expectRefused(&.{ "run", "--target" }, "kanit: --target needs a value\n");
     try expectRefused(&.{ "run", "--keep-going=yes" }, "kanit: --keep-going takes no value\n");
+    try expectRefused(&.{ "status", "--history=x" }, "kanit: --history: invalid value 'x' (use a whole number)\n");
     try expectRefused(&.{ "run", "--jbos", "2" }, "kanit: unknown option '--jbos' for run; did you mean '--jobs'?\nRun 'kanit help run' for its options.\n");
     try expectRefused(&.{ "run", "--zzzz" }, "kanit: unknown option '--zzzz' for run\nRun 'kanit help run' for its options.\n");
     try expectRefused(&.{ "status", "-t", "a" }, "kanit: unknown option '-t' for status\nRun 'kanit help status' for its options.\n");

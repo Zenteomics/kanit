@@ -214,7 +214,7 @@ fn subst(a: Allocator, problem: *Problem, scope: Scope, key: []const u8, s: []co
             const name = if (quote) written[0 .. written.len - 2] else written;
             if (isIdent(name)) {
                 if (quote and !command)
-                    return fail(a, problem, "{s}: {s} names {{{s}}}; :q quotes a value for the shell, in shell and a service's command only", .{ scope.place, key, written });
+                    return fail(a, problem, "{s}: {s} names {{{s}}}; :q quotes a value for the shell, in shell, version and a service's command only", .{ scope.place, key, written });
                 if (try (if (quote) scope.quoted(a, name) else scope.get(a, name))) |v| {
                     try out.appendSlice(a, v);
                     i = close + 1;

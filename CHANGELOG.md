@@ -37,6 +37,7 @@ Two changes need action:
 - The commands kanit suggests work as typed. After a launch in another directory, `run`, `status` and the run log left it out, so the suggested `kanit run` could run the workflow in the wrong directory; they now name it with `-d`, and quote a name the shell would split.
 - `kanit prepare -o FILE` and `kanit init --template FILE` name the file in the commands to type next.
 - `kanit clean --dry-run` leaves records in `.workz/` where they are, instead of moving them to `.kanit/`.
+- Messages say what kanit does: `prepare` lists `version` among the keys that take `{name:q}`, `status --history=x` asks for a number, `logs` names the missing records in a directory without launches, and counts of one read as one.
 
 ## [0.8.0] - 2026-11-15
 

@@ -484,7 +484,7 @@ pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const w
         try units.size(w, @floatFromInt(need));
         try w.writeAll("\n");
     }
-    if (refused > 10) try w.print("and {d} more rules that do not fit\n", .{refused - 10});
+    if (refused > 10) try w.print("and {d} more {s} not fit\n", .{ refused - 10, if (refused == 11) "rule that does" else "rules that do" });
     if (largest) |i| {
         try w.print("largest: {s} needs {d} {s} and ", .{ wf.rules[i].name, wf.rules[i].threads, if (wf.rules[i].threads == 1) "thread" else "threads" });
         try units.size(w, @floatFromInt(largest_need));

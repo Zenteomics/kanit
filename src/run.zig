@@ -706,7 +706,7 @@ const Engine = struct {
         var mib = self.reservedOf(i);
         for (r.shared_index) |hi| mib += self.holders[hi].reserve_mib;
         if (!schedule.neverFits(self.budget, r.threads, mib)) return null;
-        return std.fmt.allocPrint(self.a, "it needs {d} threads and {d} MiB; the run allows {d} threads and {d} MiB", .{ r.threads, mib, self.budget.threads, self.budget.memory_mib }) catch "it needs more than the run allows";
+        return std.fmt.allocPrint(self.a, "it needs {d} {s} and {d} MiB; the run allows {d} {s} and {d} MiB", .{ r.threads, units.plural(r.threads, "thread", "threads"), mib, self.budget.threads, units.plural(self.budget.threads, "thread", "threads"), self.budget.memory_mib }) catch "it needs more than the run allows";
     }
 
     fn blocker(self: *Engine, i: usize) ?[]const u8 {
@@ -2899,7 +2899,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             named += 1;
             try opts_text.writer.print("{s}--rerun-rule {s}", .{ if (named == 1) "" else " ", c.rule });
         }
-        if (rules_n > named) try opts_text.writer.print(" (and {d} more rules)", .{rules_n - named});
+        if (rules_n > named) try opts_text.writer.print(" (and {d} more {s})", .{ rules_n - named, units.plural(rules_n - named, "rule", "rules") });
         return refused.refuse(.failed, try std.fmt.allocPrint(a, "{s} changed outside kanit ({s}{s}); to run {s} again, keeping the earlier bytes in previous/, run with {s}, or with --rerun for every rule", .{ which, if (changed == 1) "" else "first ", first_changed, if (changed == 1) "the rule that wrote it" else "the rules that wrote them", opts_text.written() }));
     }
 
@@ -3222,9 +3222,10 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     engine.page_path = try std.fs.path.join(a, &.{ launch.dir, "report.html" });
     {
         var budget: std.Io.Writer.Allocating = .init(a);
-        try budget.writer.print("{d} threads, ", .{max_threads});
+        try units.count(&budget.writer, max_threads, "thread, ", "threads, ");
         try units.size(&budget.writer, @floatFromInt(max_memory));
-        try budget.writer.print(", {d} jobs", .{max_jobs});
+        try budget.writer.writeAll(", ");
+        try units.count(&budget.writer, max_jobs, "job", "jobs");
         if (opts.max_threads == null and opts.max_memory_mib == null) try budget.writer.writeAll(" (the defaults)");
         engine.measureVersions() catch {};
         var steps: std.ArrayList(logging.StepLine) = .empty;

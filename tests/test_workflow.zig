@@ -927,7 +927,7 @@ test "[unit] - [prepare]: {name:q} quotes a value for the shell, path by path fo
 
     const outside = try s.file("outside.toml", "[workflow]\nname = \"p\"\n[samples]\nnames = [\"S1\"]\n[[steps]]\nname = \"a\"\nfor_each = \"sample\"\noutput = [\"{sample:q}.txt\"]\nshell = \"true\"\n");
     try testing.expectError(error.Invalid, kanit.prepare.compile(testing.allocator, arena.allocator(), outside, "outside.toml", &problem));
-    try testing.expect(std.mem.indexOf(u8, problem.message, "output names {sample:q}") != null);
+    try testing.expect(std.mem.indexOf(u8, problem.message, "output names {sample:q}; :q quotes a value for the shell, in shell, version and a service's command only") != null);
 }
 
 test "[unit] - [prepare]: a shell placeholder one typo away from a known name is noted once" {
