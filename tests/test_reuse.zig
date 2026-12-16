@@ -953,18 +953,16 @@ test "[failure] - [plan]: a budget names a shared input it cannot measure and re
     try testing.expectEqualStrings("\nbudget: 2 threads, 100 MiB\ncannot measure shared input ref (missing-ref): no such file or directory: run would refuse the launch\n", out.written());
 }
 
-test "[failure] - [plan]: an input directory nested past 64 levels stops planning and names the directory" {
+test "[failure] - [plan]: an input directory that cannot be read stops planning and is named" {
     var s = try Scratch.init();
     defer s.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var rel: []const u8 = "deep";
-    _ = try s.dir(rel);
-    for (0..70) |_| {
-        rel = try std.fmt.allocPrint(a, "{s}/d", .{rel});
-        _ = try s.dir(rel);
-    }
+    _ = try s.dir("deep");
+    const locked = try a.dupeZ(u8, try s.dir("deep/locked"));
+    _ = try sys.check(std.os.linux.fchmodat(std.os.linux.AT.FDCWD, locked, 0));
+    defer _ = std.os.linux.fchmodat(std.os.linux.AT.FDCWD, locked, 0o700);
     var problem: workflow.Problem = .{};
     var wf = try loadText(&s, head ++ "[[rules]]\nname = \"r\"\ninput = [\"deep\"]\noutput = [\"r.txt\"]\nshell = \"touch r.txt\"\nmemory = \"1M\"\n", &problem);
     defer wf.deinit();
@@ -981,9 +979,30 @@ test "[failure] - [plan]: an input directory nested past 64 levels stops plannin
     @memset(mask, true);
 
     try testing.expectError(error.Unreadable, ctx.decideAll(mask));
-    const want = try std.fmt.allocPrint(a, "cannot read input {s}/deep: ", .{s.path});
-    try testing.expect(std.mem.startsWith(u8, ids.problem, want));
-    try testing.expect(std.mem.indexOf(u8, ids.problem, "nests directories more than 64 levels deep") != null);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(a, "cannot read input {s}/deep: {s}: permission denied, or a read-only file system", .{ s.path, locked }), ids.problem);
+}
+
+test "[edge] - [identity]: a directory input is read to its last level, however deep it is" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var rel: []const u8 = "deep";
+    _ = try s.dir(rel);
+    for (0..300) |_| {
+        rel = try std.fmt.allocPrint(a, "{s}/d", .{rel});
+        _ = try s.dir(rel);
+    }
+    const bottom = try s.file(try std.fmt.allocPrint(a, "{s}/f", .{rel}), "one");
+    const top = try std.fs.path.join(a, &.{ s.path, "deep" });
+    var ids = state.Identities.init(testing.allocator);
+    defer ids.deinit();
+    const before = (try ids.get(top)).?;
+    try sys.writeFile(testing.allocator, bottom, "another");
+    var again = state.Identities.init(testing.allocator);
+    defer again.deinit();
+    try testing.expect(!std.mem.eql(u8, before, (try again.get(top)).?));
 }
 
 test "[unit] - [plan]: a regenerated cutoff output with the same bytes keeps its consumer reused" {

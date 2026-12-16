@@ -39,8 +39,7 @@ fn openDir(gpa: Allocator, path: []const u8) !sys.Fd {
     return @intCast(try sys.check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true }, 0)));
 }
 
-pub fn removeAt(gpa: Allocator, parent: sys.Fd, name: [:0]const u8, dry: bool, depth: usize) !u64 {
-    if (depth > 64) return error.DirectoryTooDeep;
+pub fn removeAt(gpa: Allocator, parent: sys.Fd, name: [:0]const u8, dry: bool) !u64 {
     var st: linux.Statx = undefined;
     _ = try sys.check(linux.statx(parent, name, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .SIZE = true }, &st));
     if (st.mode & 0o170000 != 0o040000) {
@@ -51,14 +50,9 @@ pub fn removeAt(gpa: Allocator, parent: sys.Fd, name: [:0]const u8, dry: bool, d
     defer sys.close(fd);
     if (!dry) _ = linux.fchmod(fd, 0o700);
     var total: u64 = 0;
-    var names: std.ArrayList([:0]u8) = .empty;
-    defer {
-        for (names.items) |n| gpa.free(n);
-        names.deinit(gpa);
-    }
-    var entries: sys.DirEntries = .{ .fd = fd };
-    while (try entries.next()) |e| try names.append(gpa, try gpa.dupeZ(u8, e.name));
-    for (names.items) |entry| total += try removeAt(gpa, fd, entry, dry, depth + 1);
+    const entries = try sys.listEntries(gpa, fd);
+    defer sys.freeEntries(gpa, entries);
+    for (entries) |e| total += try removeAt(gpa, fd, e.name, dry);
     if (!dry) _ = try sys.check(linux.unlinkat(parent, name, linux.AT.REMOVEDIR));
     return total;
 }
@@ -118,7 +112,7 @@ pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*
             result.kept_for_recovery += 1;
             continue;
         }
-        result.bytes += removeAt(gpa, launches_fd, try a.dupeZ(u8, name), opts.dry_run, 0) catch |err| switch (err) {
+        result.bytes += removeAt(gpa, launches_fd, try a.dupeZ(u8, name), opts.dry_run) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => {
                 try w.print("cannot remove launch {s}: {s}\n", .{ name, sys.errorText(err) });
@@ -279,7 +273,7 @@ fn removeScratch(gpa: Allocator, a: Allocator, rec: []const u8, dry: bool, resul
                 if (!completed(gpa, a, attempt)) continue;
                 const fd = openBelow(rule_fd, n) orelse continue;
                 defer sys.close(fd);
-                const bytes = removeAt(gpa, fd, "scratch", dry, 0) catch |err| switch (err) {
+                const bytes = removeAt(gpa, fd, "scratch", dry) catch |err| switch (err) {
                     error.FileNotFound => continue,
                     error.OutOfMemory => return err,
                     else => {
@@ -330,7 +324,7 @@ fn removePrevious(gpa: Allocator, a: Allocator, rec: []const u8, pending: []cons
                 }
                 const fd = openBelow(rule_fd, n) orelse continue;
                 defer sys.close(fd);
-                bytes += removeAt(gpa, fd, "previous", dry, 0) catch |err| switch (err) {
+                bytes += removeAt(gpa, fd, "previous", dry) catch |err| switch (err) {
                     error.FileNotFound => continue,
                     error.OutOfMemory => return err,
                     else => {

@@ -908,7 +908,7 @@ fn note(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, link
             try w.print("{s}after {s}{s}", .{ s.on(dim), p, s.off() });
         },
         .blocked => {
-            if (cause(t, links, r.name, 0)) |c| try w.print("after {s} {s}", .{ c.word, c.what }) else try w.writeAll("after a rule it needs did not complete");
+            if (cause(t, links, r.name)) |c| try w.print("after {s} {s}", .{ c.word, c.what }) else try w.writeAll("after a rule it needs did not complete");
         },
         .failed, .retrying => try w.print("{s}{s}{s}", .{ s.on(red), r.reason, s.off() }),
         .cancelled => try w.writeAll(if (std.mem.startsWith(u8, r.reason, "cancelled: ")) r.reason["cancelled: ".len..] else r.reason),
@@ -927,18 +927,20 @@ fn firstUnfinished(t: *const Tracker, links: *const Links, name: []const u8) ?[]
 
 const Cause = struct { word: []const u8, what: []const u8 };
 
-fn cause(t: *const Tracker, links: *const Links, name: []const u8, depth: usize) ?Cause {
-    if (depth > 64) return null;
-    const parents = links.after.get(name) orelse return null;
-    for (parents) |p| {
-        const i = t.index.get(p) orelse continue;
-        const pr = &t.rules.items[i];
-        switch (pr.status) {
-            .failed => return .{ .word = pr.shown, .what = "failed" },
-            .cancelled => return .{ .word = pr.shown, .what = "was stopped" },
-            .blocked => if (cause(t, links, p, depth + 1)) |c| return c,
-            else => {},
+fn cause(t: *const Tracker, links: *const Links, name: []const u8) ?Cause {
+    var at = name;
+    for (0..t.rules.items.len) |_| {
+        var next: ?[]const u8 = null;
+        for (links.after.get(at) orelse return null) |p| {
+            const pr = &t.rules.items[t.index.get(p) orelse continue];
+            switch (pr.status) {
+                .failed => return .{ .word = pr.shown, .what = "failed" },
+                .cancelled => return .{ .word = pr.shown, .what = "was stopped" },
+                .blocked => next = next orelse p,
+                else => {},
+            }
         }
+        at = next orelse return null;
     }
     return null;
 }

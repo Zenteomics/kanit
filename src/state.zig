@@ -356,7 +356,7 @@ fn identityText(a: Allocator, gpa: Allocator, path: []const u8, failed: *?[]u8) 
         for (lines.items) |l| gpa.free(l);
         lines.deinit(gpa);
     }
-    try walk(gpa, path, path.len, &lines, 0, true, failed);
+    try walk(gpa, path, path.len, &lines, true, failed);
     std.mem.sort([]u8, lines.items, {}, lessString);
     var h = std.crypto.hash.sha2.Sha256.init(.{});
     for (lines.items) |l| h.update(l);
@@ -366,7 +366,6 @@ fn identityText(a: Allocator, gpa: Allocator, path: []const u8, failed: *?[]u8) 
 pub fn walkErrorText(a: Allocator, err: anyerror, path: []const u8) ![]const u8 {
     return switch (err) {
         error.NestedDirectorySymlink => std.fmt.allocPrint(a, "{s} is a symlink to a directory; declare the directory it names as an input of its own", .{path}),
-        error.DirectoryTooDeep => std.fmt.allocPrint(a, "{s} nests directories more than 64 levels deep", .{path}),
         else => std.fmt.allocPrint(a, "{s}: {s}", .{ path, sys.errorText(err) }),
     };
 }
@@ -375,25 +374,27 @@ fn lessString(_: void, x: []u8, y: []u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
-fn walk(gpa: Allocator, dir: []const u8, base_len: usize, lines: *std.ArrayList([]u8), depth: usize, dirs: bool, failed: *?[]u8) !void {
+fn walk(gpa: Allocator, dir: []const u8, base_len: usize, lines: *std.ArrayList([]u8), dirs: bool, failed: *?[]u8) !void {
     errdefer if (failed.* == null) {
         failed.* = gpa.dupe(u8, dir) catch null;
     };
-    if (depth > 64) return error.DirectoryTooDeep;
     const linux = std.os.linux;
     const p = try sys.z(gpa, dir);
     defer gpa.free(p);
     const fd: sys.Fd = @intCast(try sys.check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0)));
-    defer sys.close(fd);
-    var entries: sys.DirEntries = .{ .fd = fd };
-    while (try entries.next()) |e| {
+    const entries = entries: {
+        defer sys.close(fd);
+        break :entries try sys.listEntries(gpa, fd);
+    };
+    defer sys.freeEntries(gpa, entries);
+    for (entries) |e| {
         const child = try std.fs.path.join(gpa, &.{ dir, e.name });
         defer gpa.free(child);
         if (std.mem.eql(u8, e.name, ".kanit") or std.mem.eql(u8, e.name, ".workz")) continue;
         const is_dir = e.kind == 4 or (e.kind == 0 and ((try sys.lstat(gpa, child)) orelse continue).isDir());
         if (is_dir) {
             if (dirs) try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}/\tdir\n", .{child[base_len..]}));
-            try walk(gpa, child, base_len, lines, depth + 1, dirs, failed);
+            try walk(gpa, child, base_len, lines, dirs, failed);
             continue;
         }
         const id = (try sys.stat(gpa, child)) orelse {
@@ -438,7 +439,7 @@ pub fn listFiles(gpa: Allocator, path: []const u8, out: *std.ArrayList([]u8), fa
         for (lines.items) |l| gpa.free(l);
         lines.deinit(gpa);
     }
-    try walk(gpa, path, path.len, &lines, 0, false, failed);
+    try walk(gpa, path, path.len, &lines, false, failed);
     for (lines.items) |l| {
         const rel = l[0..std.mem.indexOfScalar(u8, l, '\t').?];
         try out.append(gpa, try std.fmt.allocPrint(gpa, "{s}{s}", .{ path, rel }));

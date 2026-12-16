@@ -23,7 +23,7 @@ pub const Watch = struct {
         const fd: sys.Fd = @intCast(try sys.check(linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK)));
         var self: Watch = .{ .fd = fd };
         errdefer self.deinit(gpa);
-        try self.addTree(gpa, root, 0);
+        try self.addTree(gpa, root);
         return self;
     }
 
@@ -34,20 +34,22 @@ pub const Watch = struct {
         sys.close(self.fd);
     }
 
-    fn addTree(self: *Watch, gpa: Allocator, dir: []const u8, depth: usize) !void {
-        if (depth > 64) return;
+    fn addTree(self: *Watch, gpa: Allocator, dir: []const u8) !void {
         try self.add(gpa, dir);
         const p = try sys.z(gpa, dir);
         defer gpa.free(p);
         const dfd: sys.Fd = @intCast(sys.check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true, .NOFOLLOW = true }, 0)) catch return);
-        defer sys.close(dfd);
-        var entries: sys.DirEntries = .{ .fd = dfd };
-        while (try entries.next()) |e| {
+        const entries = entries: {
+            defer sys.close(dfd);
+            break :entries try sys.listEntries(gpa, dfd);
+        };
+        defer sys.freeEntries(gpa, entries);
+        for (entries) |e| {
             if (records(e.name)) continue;
             const child = try std.fs.path.join(gpa, &.{ dir, e.name });
             defer gpa.free(child);
             const is_dir = e.kind == 4 or (e.kind == 0 and ((try sys.lstat(gpa, child)) orelse continue).isDir());
-            if (is_dir) try self.addTree(gpa, child, depth + 1);
+            if (is_dir) try self.addTree(gpa, child);
         }
     }
 
@@ -81,7 +83,7 @@ pub const Watch = struct {
                 if (name.len == 0) continue;
                 const path = try std.fs.path.join(scratch, &.{ dir, name });
                 if (ev.mask & linux.IN.ISDIR != 0) {
-                    if (ev.mask & linux.IN.CREATE != 0 and !records(name)) try self.addTree(gpa, path, 0);
+                    if (ev.mask & linux.IN.CREATE != 0 and !records(name)) try self.addTree(gpa, path);
                     continue;
                 }
                 if (ev.mask & linux.IN.CLOSE_NOWRITE != 0) try read.append(scratch, path);

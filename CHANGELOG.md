@@ -13,6 +13,7 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 ### Fixed
 
 - **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.
+- **Deep folders**: an input folder can nest as deep as its paths allow, and `run --check-reads` watches all of it. kanit refused more than 64 levels, and left them unwatched.
 - **Bottleneck report** (`report --bottlenecks`): it no longer fails when a resource group has a long name.
 
 ## [0.9.0] - 2026-12-15

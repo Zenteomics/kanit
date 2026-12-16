@@ -19,6 +19,8 @@ pub const Error = error{
     NoChild,
     NoProcess,
     InvalidArgument,
+    PathTooLong,
+    TooManyOpenFiles,
     Unexpected,
 };
 
@@ -41,6 +43,8 @@ pub fn check(rc: usize) Error!usize {
         .CHILD => error.NoChild,
         .SRCH => error.NoProcess,
         .INVAL => error.InvalidArgument,
+        .NAMETOOLONG => error.PathTooLong,
+        .MFILE, .NFILE => error.TooManyOpenFiles,
         else => error.Unexpected,
     };
 }
@@ -58,9 +62,10 @@ pub fn errorText(err: anyerror) []const u8 {
         error.NotDir => "a part of the path is not a directory",
         error.IsDir => "it is a directory",
         error.NoSpace => "no space left on the device",
+        error.PathTooLong => "the path, or a name in it, is longer than the file system takes",
+        error.TooManyOpenFiles => "too many open files",
         error.FileTooBig => "the file is too large",
         error.NestedDirectorySymlink => "it holds a symlink to a directory; declare that directory on its own",
-        error.DirectoryTooDeep => "its directories nest more than 64 levels deep",
         else => @errorName(err),
     };
 }
@@ -520,6 +525,30 @@ pub fn dirNames(gpa: Allocator, a: Allocator, path: []const u8) !?[]const []cons
         }
     }.lt);
     return names.items;
+}
+
+pub const Listed = struct { name: [:0]u8, kind: u8 };
+
+pub fn listEntries(gpa: Allocator, fd: Fd) ![]Listed {
+    var list: std.ArrayList(Listed) = .empty;
+    errdefer {
+        for (list.items) |e| gpa.free(e.name);
+        list.deinit(gpa);
+    }
+    var entries: DirEntries = .{ .fd = fd };
+    while (try entries.next()) |e| {
+        const name = try gpa.dupeZ(u8, e.name);
+        list.append(gpa, .{ .name = name, .kind = e.kind }) catch |err| {
+            gpa.free(name);
+            return err;
+        };
+    }
+    return list.toOwnedSlice(gpa);
+}
+
+pub fn freeEntries(gpa: Allocator, list: []Listed) void {
+    for (list) |e| gpa.free(e.name);
+    gpa.free(list);
 }
 
 pub const DirEntries = struct {

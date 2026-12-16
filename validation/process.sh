@@ -1084,11 +1084,12 @@ rc3=$?
 chmod 755 locked
 check "a check run warns about a directory it cannot watch" '[ $rc3 = 0 ] && grep -q "could not watch 1 directory" err3.txt'
 new input-errors
-mkdir -p deep && p=deep && for i in $(seq 70); do p="$p/d"; done && mkdir -p "$p"
+mkdir -p deep/locked && chmod 000 deep/locked
 { header input-errors; rule r '["deep"]' '["r.txt"]' '"touch r.txt"'; } > wf.toml
 "$kanit" run wf.toml --no-isolation -q --json > s.json 2> r.err
 rrc=$?
-check "an input that cannot be read refuses the launch, which keeps its summary" '[ $rrc = 2 ] && grep -q "nests directories more than 64 levels deep" r.err && [ "$(jq -r .status s.json)" = refused ]'
+chmod 755 deep/locked
+check "an input that cannot be read refuses the launch, which keeps its summary" '[ $rrc = 2 ] && grep -q "deep/locked: permission denied" r.err && [ "$(jq -r .status s.json)" = refused ]'
 
 new plan-missing
 { header plan-missing; rule count '["reads/s9.txt"]' '["c.txt"]' '"wc -l reads/s9.txt > c.txt"'; } > wf.toml

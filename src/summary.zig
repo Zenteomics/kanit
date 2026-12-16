@@ -414,8 +414,7 @@ fn cause(tr: *const tracker.Tracker, snap: ?Snapshot, r: Row) ?Root {
     const sn = snap orelse return null;
     if (sn.parents.len == 0) return null;
     var at = r.index orelse return null;
-    var hops: usize = 0;
-    while (hops < 10_000) : (hops += 1) {
+    for (0..sn.parents.len) |_| {
         var next: ?usize = null;
         for (sn.parents[at]) |p| {
             const ti = tr.index.get(sn.names.rule[p]) orelse continue;
