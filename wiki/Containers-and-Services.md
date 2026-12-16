@@ -113,7 +113,7 @@ kanit run workflow.toml --max-threads 4 --max-memory 4G
 ```
 
 ```text
-kanit 0.8.0   star-shared   launch 20261108T121727.146-6881d0a6
+kanit 0.9.0   star-shared   launch 20261108T121727.146-6881d0a6
           plan         2 rules: 1 step
           budget       4 threads, 4.0 GiB, 4 jobs, isolated
           records      .kanit/latest/   log launch.log   page report.html
@@ -137,6 +137,7 @@ Both alignments report `Found genome in shared memory` in their STAR logs. The g
 ### How a service runs
 
 - **Start.** Before the first rule that lists the service in `resources.shared` starts, kanit runs `command` in a container of the image with a shareable IPC namespace, its own cgroup limited to `memory` (with isolation), `/tmp` as its working directory, and the working directory and `path` mounted read-only.
+- **Environment.** The command gets the image's own environment, `TZ`, `LANG`, `LC_ALL` and the names given with `--pass-env`, as a container rule does, and `KANIT_SHARED`, the service's name, and `KANIT_MEMORY_MIB`, its declared memory. `KANIT_SERVICE_STOP` is for kanit's own script, which waits on it to end the container.
 - **Ready.** The service is ready when `command` exits 0. Its users then start and join its IPC namespace, so they see the shared memory it created. The container stays up, holding that memory, until kanit stops it.
 - **Memory.** The service's `memory`, and 32 MiB for its Podman client, count once against the budget while it runs. With isolation, the shared memory it holds is charged to its cgroup, not to its users; without isolation nothing limits it. A user's own request covers only what it uses besides the index.
 - **Lifetime.** The service stays up while a rule that has yet to run needs it, so later users do not load it again. It gives way when a waiting rule needs its memory and no user is running, and it stops after its last user.
