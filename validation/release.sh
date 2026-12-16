@@ -212,6 +212,12 @@ timed "validate $rules rules" "$release" validate big.toml > /dev/null
 vrc=$?
 timed "plan $rules rules" "$release" plan big.toml --summary > /dev/null
 prc=$?
+pad=$(head -c 7000 /dev/zero | tr '\0' x)
+bash "$graph" 10000 200 long.toml "touch {output} # $pad"
+large=$(stat -c %s long.toml)
+timed "validate $((large >> 20)) MiB of rules" "$release" validate long.toml > /dev/null
+lrc=$?
+check "a workflow of more than 64 MiB validates" '[ "$large" -gt $((64 << 20)) ] && [ $lrc = 0 ]'
 mkdir run && cd run || exit 2
 bash "$graph" "$run_rules" 100 wf.toml
 timed "run $run_rules rules" "$release" run wf.toml --no-isolation -j 4 --max-threads 4 --max-memory 2G -q --json > first.json

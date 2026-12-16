@@ -29,8 +29,6 @@ const Allocator = std.mem.Allocator;
 pub const event_version = 1;
 pub const record_version = 1;
 
-pub const launch_record_max: usize = 256 << 20;
-
 pub fn recordsDir(a: Allocator, root: []const u8) ![]const u8 {
     const current = try std.fs.path.join(a, &.{ root, ".kanit" });
     if (sys.exists(a, current)) return current;
@@ -71,7 +69,7 @@ pub fn diagnosticPaths(a: Allocator, dir: []const u8, written: []const []const u
 
 pub fn keptDiagnostics(gpa: Allocator, a: Allocator, dir: []const u8) ![]const []const u8 {
     const path = try std.fs.path.join(a, &.{ dir, "record.json" });
-    const bytes = sys.readFile(gpa, path, 16 << 20) catch |err| return if (err == error.OutOfMemory) err else &.{};
+    const bytes = sys.readFile(gpa, path) catch |err| return if (err == error.OutOfMemory) err else &.{};
     defer gpa.free(bytes);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{ .allocate = .alloc_always }) catch |err| return if (err == error.OutOfMemory) err else &.{};
     if (v != .object) return &.{};
@@ -272,7 +270,7 @@ pub const Journal = struct {
     pub fn unfinished(gpa: Allocator, a: Allocator, records: []const u8) ![]const []const u8 {
         const p = try std.fs.path.join(gpa, &.{ records, "journal" });
         defer gpa.free(p);
-        const text = sys.readFile(gpa, p, 1 << 30) catch |err| switch (err) {
+        const text = sys.readFile(gpa, p) catch |err| switch (err) {
             error.FileNotFound => return &.{},
             else => return err,
         };

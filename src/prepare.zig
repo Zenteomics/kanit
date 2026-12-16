@@ -50,7 +50,7 @@ fn fail(a: Allocator, problem: *Problem, comptime fmt: []const u8, args: anytype
 pub const Defaults = std.StringArrayHashMapUnmanaged([]const u8);
 
 pub fn readSheet(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, defaults: Defaults, problem: *Problem) Error!Sheet {
-    const raw_bytes = sys.readFile(gpa, path, 64 << 20) catch |err| return fail(a, problem, "cannot read the sample sheet {s}: {s}", .{ shown, sys.errorText(err) });
+    const raw_bytes = sys.readFile(gpa, path) catch |err| return fail(a, problem, "cannot read the sample sheet {s}: {s}", .{ shown, sys.errorText(err) });
     defer gpa.free(raw_bytes);
     const bytes = if (std.mem.startsWith(u8, raw_bytes, "\xef\xbb\xbf")) raw_bytes[3..] else raw_bytes;
     const csv = std.mem.endsWith(u8, path, ".csv");
@@ -490,7 +490,7 @@ pub fn compile(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8
 }
 
 pub fn compileWith(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, run: ?RunFile, problem: *Problem) Error![]const u8 {
-    const source = sys.readFile(gpa, path, 64 << 20) catch |err| return fail(a, problem, "cannot read {s}: {s}", .{ shown, sys.errorText(err) });
+    const source = sys.readFile(gpa, path) catch |err| return fail(a, problem, "cannot read {s}: {s}", .{ shown, sys.errorText(err) });
     defer gpa.free(source);
     var info: toml.ErrorInfo = .{};
     const doc = toml.parseSlice(gpa, source, &info) catch |err| switch (err) {
@@ -510,7 +510,7 @@ pub fn compileWith(gpa: Allocator, a: Allocator, path: []const u8, shown: []cons
     defer if (run_doc) |d| toml.deinit(d, gpa);
     defer gpa.free(run_source);
     if (run) |r| {
-        run_source = sys.readFile(gpa, r.path, 64 << 20) catch |err| return fail(a, problem, "cannot read {s}: {s}", .{ r.shown, sys.errorText(err) });
+        run_source = sys.readFile(gpa, r.path) catch |err| return fail(a, problem, "cannot read {s}: {s}", .{ r.shown, sys.errorText(err) });
         var run_info: toml.ErrorInfo = .{};
         run_doc = toml.parseSlice(gpa, run_source, &run_info) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,

@@ -74,7 +74,7 @@ pub fn awaitAttempt(gpa: Allocator, a: Allocator, root: []const u8, rule: []cons
 }
 
 fn ending(gpa: Allocator, a: Allocator, dir: []const u8) []const u8 {
-    const text = sys.readFile(gpa, std.fs.path.join(a, &.{ dir, "record.json" }) catch return "running", 1 << 20) catch return "running";
+    const text = sys.readFile(gpa, std.fs.path.join(a, &.{ dir, "record.json" }) catch return "running") catch return "running";
     defer gpa.free(text);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{ .allocate = .alloc_always }) catch return "unreadable record";
     const status = a.dupe(u8, fields.str(v, "status") orelse "?") catch return "?";

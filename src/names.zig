@@ -169,7 +169,7 @@ pub fn width(c: u21) usize {
 }
 
 pub fn ofLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) ?Names {
-    const info = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null, 1 << 20) catch return null;
+    const info = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null) catch return null;
     defer gpa.free(info);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, info, .{ .allocate = .alloc_always }) catch return null;
     const workdir = fields.str(v, "workdir") orelse return null;

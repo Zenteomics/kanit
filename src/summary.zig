@@ -71,7 +71,7 @@ const Snapshot = struct {
 };
 
 fn snapshot(gpa: Allocator, a: Allocator, launch_dir: []const u8, need_graph: bool) ?Snapshot {
-    const info = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null, 1 << 20) catch return null;
+    const info = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null) catch return null;
     defer gpa.free(info);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, info, .{ .allocate = .alloc_always }) catch return null;
     const workdir = str(v, "workdir") orelse return null;
@@ -110,7 +110,7 @@ fn suggest(gpa: Allocator, a: Allocator, here: []const u8, launch_dir: []const u
 }
 
 fn recordedWorkflow(gpa: Allocator, a: Allocator, launch_dir: []const u8, root: []const u8) ?[]const u8 {
-    const text = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null, 1 << 20) catch return null;
+    const text = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null) catch return null;
     defer gpa.free(text);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{ .allocate = .alloc_always }) catch return null;
     const path = str(v, "workflow") orelse return null;
@@ -176,7 +176,7 @@ pub const Source = struct {
         self.live = !self.tr.finished and records.launchActive(gpa, launch_dir);
         self.here = sys.cwd(a) catch "";
         if (!self.tr.finished and !self.live) self.tr.markUnfinished();
-        self.summary_text = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "summary.json" }), records.launch_record_max) catch null;
+        self.summary_text = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "summary.json" })) catch null;
         self.sum = if (self.summary_text) |t| std.json.parseFromSliceLeaky(std.json.Value, a, t, .{ .allocate = .alloc_always }) catch null else null;
         var blocked_n: usize = 0;
         for (self.tr.rules.items) |r| blocked_n += @intFromBool(r.status == .blocked);
@@ -607,7 +607,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
 }
 
 fn toolsLine(gpa: Allocator, a: Allocator, w: *Writer, style: logging.Style, launch_dir: []const u8, tools: []const ToolVersion) !void {
-    const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "versions.json" }), 1 << 20) catch return;
+    const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "versions.json" })) catch return;
     defer gpa.free(text);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{ .allocate = .alloc_always }) catch return;
     const list = get(v, "commands") orelse return;

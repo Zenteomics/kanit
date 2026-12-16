@@ -552,7 +552,7 @@ fn loadChecked(gpa: Allocator, path: []const u8, root: []const u8, problem: *Pro
     errdefer wf.arena.deinit();
     const arena = wf.arena.allocator();
 
-    const source = sys.readFile(arena, path, 64 << 20) catch |err| switch (err) {
+    const source = sys.readFile(arena, path) catch |err| switch (err) {
         error.FileNotFound => return problem.set(gpa, "workflow file not found: {s}", .{path}),
         else => return err,
     };

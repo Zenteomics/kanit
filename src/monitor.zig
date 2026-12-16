@@ -120,7 +120,7 @@ pub fn history(gpa: Allocator, w: *std.Io.Writer, root: []const u8, n: usize, js
     while (i > 0 and rows.items.len < n) {
         i -= 1;
         const path = try std.fs.path.join(a, &.{ rec, "launches", names[i], "summary.json" });
-        const text = sys.readFile(gpa, path, records.launch_record_max) catch {
+        const text = sys.readFile(gpa, path) catch {
             try rows.append(a, .{ .launch = names[i], .status = if (live and i == names.len - 1) "running" else "unfinished" });
             continue;
         };
@@ -180,7 +180,7 @@ pub fn status(gpa: Allocator, io: std.Io, dir: []const u8, human: bool, style: l
         try out.interface.flush();
         return sys.exists(gpa, try std.fs.path.join(a, &.{ dir, "summary.json" })) or records.launchActive(gpa, dir);
     }
-    const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ dir, "summary.json" }), records.launch_record_max) catch |err| switch (err) {
+    const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ dir, "summary.json" })) catch |err| switch (err) {
         error.FileNotFound => {
             const active = records.launchActive(gpa, dir);
             if (!active) std.debug.print("kanit: launch {s} did not finish: its engine ended without recording its end\n", .{std.fs.path.basename(dir)});

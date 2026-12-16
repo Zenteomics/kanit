@@ -220,7 +220,7 @@ pub const Tracker = struct {
         const s = scratch.allocator();
         const dir = std.fs.path.dirname(self.events_path) orelse return false;
         const path = std.fs.path.join(s, &.{ dir, "launch.json" }) catch return false;
-        const text = sys.readFile(self.gpa, path, 1 << 20) catch return false;
+        const text = sys.readFile(self.gpa, path) catch return false;
         defer self.gpa.free(text);
         const v = std.json.parseFromSliceLeaky(std.json.Value, s, text, .{}) catch return false;
         const a = self.arena.allocator();

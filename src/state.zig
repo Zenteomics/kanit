@@ -161,7 +161,7 @@ pub fn load(gpa: Allocator, rec: []const u8) !State {
     s.path = try std.fs.path.join(a, &.{ rec, "state.json" });
     s.log_path = try std.fs.path.join(a, &.{ rec, "state.log" });
     s.root = try a.dupe(u8, std.fs.path.dirname(rec) orelse "/");
-    const bytes = sys.readFile(gpa, s.path, 1 << 30) catch |err| switch (err) {
+    const bytes = sys.readFile(gpa, s.path) catch |err| switch (err) {
         error.FileNotFound => {
             try applyLog(&s, gpa);
             try renameAttempts(&s, rec);
@@ -196,7 +196,7 @@ fn renameAttempts(s: *State, rec: []const u8) !void {
 
 fn applyLog(s: *State, gpa: Allocator) !void {
     const a = s.arena.allocator();
-    const text = sys.readFile(gpa, s.log_path, 1 << 30) catch |err| switch (err) {
+    const text = sys.readFile(gpa, s.log_path) catch |err| switch (err) {
         error.FileNotFound => return,
         else => return err,
     };

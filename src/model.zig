@@ -157,7 +157,7 @@ pub fn attempts(gpa: Allocator, a: Allocator, launch_dir: []const u8, unreadable
 }
 
 fn readRecord(gpa: Allocator, a: Allocator, path: []const u8, unreadable: ?*std.ArrayList([]const u8)) !?Attempt {
-    const bytes = sys.readFile(gpa, path, 16 << 20) catch |err| return if (err == error.OutOfMemory) err else null;
+    const bytes = sys.readFile(gpa, path) catch |err| return if (err == error.OutOfMemory) err else null;
     defer gpa.free(bytes);
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
@@ -633,7 +633,7 @@ fn snapshotProblem(a: Allocator, p: *const workflow.Problem, err: anyerror) ![]c
 }
 
 fn readJson(gpa: Allocator, t: Allocator, a: Allocator, path: []const u8, unreadable: *std.ArrayList([]const u8)) !?Value {
-    const bytes = sys.readFile(gpa, path, records.launch_record_max) catch |err| return if (err == error.OutOfMemory) err else null;
+    const bytes = sys.readFile(gpa, path) catch |err| return if (err == error.OutOfMemory) err else null;
     defer gpa.free(bytes);
     const v = std.json.parseFromSliceLeaky(Value, t, bytes, .{ .allocate = .alloc_always }) catch |err| {
         if (err == error.OutOfMemory) return err;

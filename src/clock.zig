@@ -31,7 +31,7 @@ pub const Zone = struct {
     }
 
     fn fromFile(gpa: Allocator, a: Allocator, path: []const u8) ?Zone {
-        const bytes = sys.readFile(gpa, path, 1 << 20) catch return null;
+        const bytes = sys.readFile(gpa, path) catch return null;
         defer gpa.free(bytes);
         return fromBytes(a, bytes) catch null;
     }

@@ -108,7 +108,7 @@ test "[regression] - [state]: a format 1 file is saved as the current format" {
     var old = try state.load(testing.allocator, s.path);
     defer old.deinit();
     try old.save(testing.allocator);
-    const text = try sys.readFile(testing.allocator, try std.fs.path.join(old.allocator(), &.{ s.path, "state.json" }), 1 << 20);
+    const text = try sys.readFile(testing.allocator, try std.fs.path.join(old.allocator(), &.{ s.path, "state.json" }));
     defer testing.allocator.free(text);
     try testing.expect(std.mem.startsWith(u8, text, "{\"format_version\":5,"));
 }
@@ -248,7 +248,7 @@ test "[unit] - [state]: paths inside the working directory are saved relative to
     try testing.expectEqualStrings("/data/ref.fa", e.input_ids[0].path);
     try testing.expect(st.data.files.map.get(out) != null);
     try st.save(testing.allocator);
-    const saved = try sys.readFile(testing.allocator, try std.fs.path.join(st.allocator(), &.{ rec, "state.json" }), 1 << 20);
+    const saved = try sys.readFile(testing.allocator, try std.fs.path.join(st.allocator(), &.{ rec, "state.json" }));
     defer testing.allocator.free(saved);
     try testing.expect(std.mem.indexOf(u8, saved, "\"path\":\"out.txt\"") != null);
     try testing.expect(std.mem.indexOf(u8, saved, "\"attempt\":\".kanit/launches/L/attempts/x/001\"") != null);
@@ -276,7 +276,7 @@ test "[unit] - [state]: manifest entries round-trip relative to the working dire
     try testing.expect(st.data.manifest.map.get(try std.fs.path.join(st.allocator(), &.{ s.path, "in/r1.fq" })) != null);
     try testing.expect(st.data.manifest.map.get("/data/r2.fq") != null);
     try st.save(testing.allocator);
-    const saved = try sys.readFile(testing.allocator, try std.fs.path.join(st.allocator(), &.{ rec, "state.json" }), 1 << 20);
+    const saved = try sys.readFile(testing.allocator, try std.fs.path.join(st.allocator(), &.{ rec, "state.json" }));
     defer testing.allocator.free(saved);
     try testing.expect(std.mem.indexOf(u8, saved, "\"in/r1.fq\"") != null);
     try testing.expect(std.mem.indexOf(u8, saved, "\"/data/r2.fq\"") != null);
@@ -375,7 +375,7 @@ test "[failure] - [sys]: an exclusive write refuses a file or symlink planted at
     try testing.expectError(error.PathAlreadyExists, sys.openWrite(testing.allocator, planted, .exclusive));
     try testing.expectError(error.PathAlreadyExists, sys.openWrite(testing.allocator, target, .exclusive));
 
-    const kept = try sys.readFile(testing.allocator, target, 64);
+    const kept = try sys.readFile(testing.allocator, target);
     defer testing.allocator.free(kept);
     try testing.expectEqualStrings("keep", kept);
 }
@@ -536,7 +536,7 @@ test "[unit] - [state]: the state file keeps its bytes for a fixed record" {
 
     try st.save(testing.allocator);
 
-    const saved = try sys.readFile(testing.allocator, try std.fs.path.join(st.allocator(), &.{ rec, "state.json" }), 1 << 20);
+    const saved = try sys.readFile(testing.allocator, try std.fs.path.join(st.allocator(), &.{ rec, "state.json" }));
     defer testing.allocator.free(saved);
     const golden =
         \\{"format_version":5,"rules":{"a":{"key":"k","command":"c","env":"e","request":"threads=1 memory=1M","writes":"w","inputs":"i","parents":"p","engine":"workz-key 4","outputs":[{"path":"o.txt","id":"5:6:7:8","sha256":null}],"attempt":".kanit/launches/L/attempts/a/001","finished":"2026-01-01T00:00:00.000Z","wall_s":1.5,"input_ids":[{"path":"in.txt","id":"1:2:3:4"}]}},"files":{"in.txt":"1:2:3:4"},"manifest":{},"envs":{"e":"PATH=/bin\n"},"removed":{}}
@@ -1340,7 +1340,7 @@ test "[unit] - [state log]: a save during a launch appends the completed rules, 
     try st.data.envs.map.put(sa, "e", "PATH=/bin\n");
     try st.data.files.map.put(sa, "/w/x", "1:2:3:4:5");
     try st.appendLog(testing.allocator, &.{"x"}, &.{"/w/x"}, &.{"e"});
-    const bytes = try sys.readFile(testing.allocator, log, 1 << 20);
+    const bytes = try sys.readFile(testing.allocator, log);
     defer testing.allocator.free(bytes);
     try testing.expectEqualStrings(
         \\{"v":1,"base":"none"}
@@ -1367,7 +1367,7 @@ test "[edge] - [state log]: a torn last line is ignored, and the next save write
     defer st.deinit();
     try st.data.rules.map.put(st.allocator(), "x", logEntry("k1"));
     try st.appendLog(testing.allocator, &.{"x"}, &.{}, &.{});
-    const whole = try sys.readFile(testing.allocator, log, 1 << 20);
+    const whole = try sys.readFile(testing.allocator, log);
     defer testing.allocator.free(whole);
     const fd = try sys.openWrite(testing.allocator, log, .append);
     try sys.writeAll(fd, "{\"rule\":\"y\",\"ent");
@@ -1377,7 +1377,7 @@ test "[edge] - [state log]: a torn last line is ignored, and the next save write
     try testing.expectEqual(@as(usize, 1), torn.data.rules.map.count());
     try torn.data.rules.map.put(torn.allocator(), "z", logEntry("k2"));
     try torn.appendLog(testing.allocator, &.{"z"}, &.{}, &.{});
-    const after = try sys.readFile(testing.allocator, log, 1 << 20);
+    const after = try sys.readFile(testing.allocator, log);
     defer testing.allocator.free(after);
     try testing.expect(std.mem.startsWith(u8, after, whole));
     try testing.expect(std.mem.indexOf(u8, after, "{\"rule\":\"y\"") == null);

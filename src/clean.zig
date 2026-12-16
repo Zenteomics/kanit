@@ -300,7 +300,7 @@ fn removeScratch(gpa: Allocator, a: Allocator, rec: []const u8, dry: bool, resul
 }
 
 fn completed(gpa: Allocator, a: Allocator, attempt: []const u8) bool {
-    const text = sys.readFile(gpa, std.fs.path.join(a, &.{ attempt, "record.json" }) catch return false, 1 << 24) catch return false;
+    const text = sys.readFile(gpa, std.fs.path.join(a, &.{ attempt, "record.json" }) catch return false) catch return false;
     defer gpa.free(text);
     const r = std.json.parseFromSliceLeaky(struct { status: []const u8 = "" }, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return false;
     return std.mem.eql(u8, r.status, "completed");

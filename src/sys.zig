@@ -134,11 +134,10 @@ pub fn truncateFd(fd: Fd, len: u64) !void {
     _ = try check(linux.ftruncate(fd, @intCast(len)));
 }
 
-pub fn readFile(gpa: Allocator, path: []const u8, limit: usize) ![]u8 {
+pub fn readFile(gpa: Allocator, path: []const u8) ![]u8 {
     const fd = try openRead(gpa, path);
     defer close(fd);
     const size: usize = if (statFd(fd)) |id| @intCast(id.size) else |_| 0;
-    if (size > limit) return error.FileTooBig;
     var list: std.ArrayList(u8) = try .initCapacity(gpa, size + 1);
     errdefer list.deinit(gpa);
     while (true) {
@@ -146,7 +145,6 @@ pub fn readFile(gpa: Allocator, path: []const u8, limit: usize) ![]u8 {
         const n = try read(fd, list.unusedCapacitySlice());
         if (n == 0) break;
         list.items.len += n;
-        if (list.items.len > limit) return error.FileTooBig;
     }
     return list.toOwnedSlice(gpa);
 }

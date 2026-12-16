@@ -147,7 +147,7 @@ fn workdirOf(c: Ctx, here: []const u8, dir: []const u8) !?[]const u8 {
 
 fn showSnippet(c: Ctx, path: []const u8, problem: workflow.Problem) void {
     if (problem.line == 0) return;
-    const source = sys.readFile(c.gpa, path, 64 << 20) catch return;
+    const source = sys.readFile(c.gpa, path) catch return;
     defer c.gpa.free(source);
     var buf: [1024]u8 = undefined;
     var w = std.Io.File.stderr().writerStreaming(c.io, &buf);
@@ -483,7 +483,7 @@ fn cmdPrepare(c: Ctx, args: []const [:0]const u8) !Exit {
     var steps: std.StringHashMapUnmanaged(void) = .empty;
     for (wf.rules) |r| try steps.put(c.a, r.labels.step, {});
     if (check) {
-        const old = sys.readFile(c.gpa, out_path, 64 << 20) catch |err| switch (err) {
+        const old = sys.readFile(c.gpa, out_path) catch |err| switch (err) {
             error.FileNotFound => {
                 try out(c.io, "{s} does not exist: prepare would write {d} {s} from {d} {s}\n", .{ out_path, wf.rules.len, if (wf.rules.len == 1) "rule" else "rules", steps.count(), if (steps.count() == 1) "step" else "steps" });
                 return .failed;
@@ -806,7 +806,7 @@ fn insideOwnScope(c: Ctx) !bool {
     const stage = c.env.get("KANIT_STAGE") orelse return false;
     if (!std.mem.startsWith(u8, stage, "inner:")) return false;
     const unit = stage["inner:".len..];
-    const text = sys.readFile(c.gpa, "/proc/self/cgroup", 1 << 16) catch return false;
+    const text = sys.readFile(c.gpa, "/proc/self/cgroup") catch return false;
     defer c.gpa.free(text);
     const line = std.mem.trimEnd(u8, text, "\n");
     const scope = try std.fmt.allocPrint(c.a, "/{s}.scope", .{unit});
@@ -957,7 +957,7 @@ fn hold(a: std.mem.Allocator, paths: []const [:0]const u8) Exit {
 fn noAttempts(c: Ctx, rec: []const u8, dir: []const u8, newest: bool) !void {
     const id = std.fs.path.basename(dir);
     var why: []const u8 = if (kanit.records.launchActive(c.gpa, dir)) "none has ended yet" else "it ran no rule";
-    if (sys.readFile(c.gpa, try std.fs.path.join(c.a, &.{ dir, "summary.json" }), kanit.records.launch_record_max)) |text| {
+    if (sys.readFile(c.gpa, try std.fs.path.join(c.a, &.{ dir, "summary.json" }))) |text| {
         defer c.gpa.free(text);
         if (std.json.parseFromSliceLeaky(std.json.Value, c.a, text, .{ .allocate = .alloc_always })) |v| {
             if (kanit.fields.str(v, "error")) |e| why = try std.fmt.allocPrint(c.a, "it was {s}: {s}", .{ kanit.fields.str(v, "status") orelse "stopped", e });

@@ -346,6 +346,20 @@ test "[failure] - [process]: a program on PATH must be executable, and a later o
     try testing.expectEqualStrings(real, found.?);
 }
 
+test "[edge] - [files]: a file larger than 64 MiB is read whole" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const path = try s.file("large", "first");
+    const fd = try sys.openWrite(testing.allocator, path, .append);
+    defer sys.close(fd);
+    try sys.truncateFd(fd, (64 << 20) + 1);
+    try sys.writeAll(fd, "last");
+    const bytes = try sys.readFile(testing.allocator, path);
+    defer testing.allocator.free(bytes);
+    try testing.expectEqual(@as(usize, (64 << 20) + 5), bytes.len);
+    try testing.expect(std.mem.startsWith(u8, bytes, "first\x00") and std.mem.endsWith(u8, bytes, "\x00last"));
+}
+
 test "[failure] - [cgroup]: a group whose events cannot be read counts as still populated" {
     var s = try Scratch.init();
     defer s.deinit();

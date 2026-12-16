@@ -19,7 +19,7 @@ pub const Tree = struct {
 pub const SetupError = error{NotDelegated};
 
 pub fn setup(gpa: Allocator, a: Allocator) !Tree {
-    const self_cg = try sys.readFile(gpa, "/proc/self/cgroup", 1 << 16);
+    const self_cg = try sys.readFile(gpa, "/proc/self/cgroup");
     defer gpa.free(self_cg);
     var it = std.mem.splitScalar(u8, self_cg, '\n');
     const rel = while (it.next()) |line| {
@@ -31,7 +31,7 @@ pub fn setup(gpa: Allocator, a: Allocator) !Tree {
     sys.mkdir(gpa, engine) catch return error.NotDelegated;
     const procs_path = try std.fs.path.join(gpa, &.{ root, "cgroup.procs" });
     defer gpa.free(procs_path);
-    const procs = try sys.readFile(gpa, procs_path, 1 << 20);
+    const procs = try sys.readFile(gpa, procs_path);
     defer gpa.free(procs);
     const dest = try std.fs.path.join(gpa, &.{ engine, "cgroup.procs" });
     defer gpa.free(dest);
@@ -72,7 +72,7 @@ pub fn cpuCeiling(text: []const u8) ?u32 {
 }
 
 pub fn callerCeiling(gpa: Allocator) Ceiling {
-    const self_cg = sys.readFile(gpa, "/proc/self/cgroup", 1 << 16) catch return .{};
+    const self_cg = sys.readFile(gpa, "/proc/self/cgroup") catch return .{};
     defer gpa.free(self_cg);
     return ceilingOf(gpa, "/sys/fs/cgroup", self_cg);
 }
@@ -100,7 +100,7 @@ pub fn ceilingOf(gpa: Allocator, mount: []const u8, self_cg: []const u8) Ceiling
 fn readCeilingFile(gpa: Allocator, mount: []const u8, rel: []const u8, file: []const u8) ?[]u8 {
     const path = std.fmt.allocPrint(gpa, "{s}{s}/{s}", .{ mount, if (std.mem.eql(u8, rel, "/")) "" else rel, file }) catch return null;
     defer gpa.free(path);
-    return sys.readFile(gpa, path, 4096) catch null;
+    return sys.readFile(gpa, path) catch null;
 }
 
 pub fn ceilingText(a: Allocator, c: Ceiling) ![]const u8 {

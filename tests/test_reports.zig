@@ -109,7 +109,7 @@ test "[unit] - [report]: the html page labels every attempt, escapes its records
 
     const streamed = try s.file("report.html", "previous page");
     try kanit.html.writeFile(testing.allocator, testing.allocator, streamed, launch, null);
-    const saved = try kanit.sys.readFile(testing.allocator, streamed, 1 << 20);
+    const saved = try kanit.sys.readFile(testing.allocator, streamed);
     defer testing.allocator.free(saved);
     try testing.expectEqualStrings(page, saved);
     const pending = try std.fmt.allocPrint(arena.allocator(), "{s}.tmp", .{streamed});
@@ -117,7 +117,7 @@ test "[unit] - [report]: the html page labels every attempt, escapes its records
     const failed_page = try s.file("failed.html", "last complete page");
     try s.link("failed.html.tmp", "/dev/full");
     try testing.expectError(error.NoSpace, kanit.html.writeFile(testing.allocator, testing.allocator, failed_page, launch, null));
-    const prior_page = try kanit.sys.readFile(testing.allocator, failed_page, 1024);
+    const prior_page = try kanit.sys.readFile(testing.allocator, failed_page);
     defer testing.allocator.free(prior_page);
     try testing.expectEqualStrings("last complete page", prior_page);
     try testing.expect(!kanit.sys.exists(testing.allocator, try std.fmt.allocPrint(arena.allocator(), "{s}.tmp", .{failed_page})));
@@ -922,7 +922,7 @@ test "[unit] - [report]: a live model reads each record once and ends as a fresh
     try chainLaunch(&s, a, "done", 1);
     for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/L1", ".kanit/launches/L1/attempts", ".kanit/launches/L1/attempts/p1", ".kanit/launches/L1/attempts/p1/001", ".kanit/launches/L1/attempts/p2", ".kanit/launches/L1/attempts/p2/001", ".kanit/launches/L1/attempts/join", ".kanit/launches/L1/attempts/join/001" }) |d| _ = try s.dir(d);
     for ([_][]const u8{ "workflow", "launch.json" }) |name| {
-        const bytes = try kanit.sys.readFile(a, try std.fs.path.join(a, &.{ s.path, "done", name }), 1 << 20);
+        const bytes = try kanit.sys.readFile(a, try std.fs.path.join(a, &.{ s.path, "done", name }));
         _ = try s.file(try std.fs.path.join(a, &.{ ".kanit/launches/L1", name }), bytes);
     }
     const started =
@@ -945,7 +945,7 @@ test "[unit] - [report]: a live model reads each record once and ends as a fresh
     const record = struct {
         fn copy(sc: *Scratch, al: std.mem.Allocator, rule: []const u8) !void {
             const rel = try std.fmt.allocPrint(al, "attempts/{s}/001/record.json", .{rule});
-            const bytes = try kanit.sys.readFile(al, try std.fs.path.join(al, &.{ sc.path, "done", rel }), 1 << 20);
+            const bytes = try kanit.sys.readFile(al, try std.fs.path.join(al, &.{ sc.path, "done", rel }));
             _ = try sc.file(try std.fs.path.join(al, &.{ ".kanit/launches/L1", rel }), bytes);
         }
     }.copy;
@@ -970,7 +970,7 @@ test "[unit] - [report]: a live model reads each record once and ends as a fresh
         \\{"time":"2026-01-01T00:00:05.000Z","event":"launch_finished","status":"completed"}
         \\
     );
-    const summary = try kanit.sys.readFile(a, try std.fs.path.join(a, &.{ s.path, "done", "summary.json" }), 1 << 20);
+    const summary = try kanit.sys.readFile(a, try std.fs.path.join(a, &.{ s.path, "done", "summary.json" }));
     _ = try s.file(".kanit/launches/L1/summary.json", summary);
     try testing.expect(try live.refresh());
 
@@ -1482,7 +1482,7 @@ test "[regression] - [report]: a launch whose start line selects none of the rul
     try chainLaunch(&s, a, "l", 1);
     const dir = try std.fs.path.join(a, &.{ s.path, "l" });
     const events = try std.fs.path.join(a, &.{ dir, "events.jsonl" });
-    const bytes = try kanit.sys.readFile(a, events, 1 << 20);
+    const bytes = try kanit.sys.readFile(a, events);
     const cut = try std.mem.replaceOwned(u8, a, bytes, "\"rules\":[\"p1\",\"p2\",\"join\"]", "\"rules\":[]");
     try testing.expect(!std.mem.eql(u8, bytes, cut));
     try kanit.sys.writeFile(testing.allocator, events, cut);

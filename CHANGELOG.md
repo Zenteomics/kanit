@@ -6,6 +6,10 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.
+
 ## [0.9.0] - 2026-12-15
 
 kanit copes better with the limits of one machine. It gives an attempt that ran out of memory more memory on the next try, starts nothing while the disk is nearly full, stays inside the limits it was started under, and can report the files a rule reads without declaring them. The HTML report and `watch` have a new look. Records of 0.8.0 still work, and so do its workflows, unless one links a file where a rule writes, which is now refused.

@@ -298,7 +298,7 @@ pub fn defaultMemoryMib(gpa: Allocator, ceiling: cgroup.Ceiling) u64 {
 }
 
 fn machineMemoryMib(gpa: Allocator) ?u64 {
-    const text = sys.readFile(gpa, "/proc/meminfo", 1 << 16) catch return null;
+    const text = sys.readFile(gpa, "/proc/meminfo") catch return null;
     defer gpa.free(text);
     var it = std.mem.splitScalar(u8, text, '\n');
     while (it.next()) |line| {
@@ -2246,7 +2246,7 @@ const Engine = struct {
             k -= 1;
             if (std.mem.eql(u8, launches[k], self.launch_id)) continue;
             const path = std.fs.path.join(s, &.{ launches_dir, launches[k], "versions.json" }) catch return;
-            const text = sys.readFile(self.gpa, path, 1 << 20) catch continue;
+            const text = sys.readFile(self.gpa, path) catch continue;
             defer self.gpa.free(text);
             read += 1;
             const v = std.json.parseFromSliceLeaky(std.json.Value, s, text, .{}) catch continue;
@@ -3395,7 +3395,7 @@ pub const ManifestCheck = struct { ok: bool, usable: bool = true, files: usize =
 pub fn checkManifest(gpa: Allocator, st: *state.State, ids: *state.Identities, mpath: []const u8, save: bool, notes: *std.Io.Writer) !ManifestCheck {
     const t0 = sys.monoNs();
     var res: ManifestCheck = .{ .ok = true };
-    const bytes = sys.readFile(gpa, mpath, 256 << 20) catch |err| {
+    const bytes = sys.readFile(gpa, mpath) catch |err| {
         try notes.print("kanit: cannot read input manifest {s}: {s}\n", .{ mpath, sys.errorText(err) });
         return .{ .ok = false, .usable = false };
     };

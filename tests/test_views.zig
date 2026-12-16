@@ -496,6 +496,21 @@ test "[unit] - [summary]: a launch whose engine ended without recording its end 
     try testing.expect(std.mem.indexOf(u8, text, "          next         kanit logs align/S2") != null);
 }
 
+test "[edge] - [summary]: tool versions are named however large the launch's version record is" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const launch = try summaryLaunch(&s, event("00", "\"event\":\"launch_started\",\"selected\":1,\"rules\":[\"count\"]") ++ event("01", "\"event\":\"launch_finished\",\"status\":\"completed\""), "{\"status\":\"completed\",\"elapsed_s\":1.0}");
+    try sys.writeFile(testing.allocator, try std.fs.path.join(a, &.{ launch, "workflow" }), helpers.head ++ "[[rules]]\nname = \"count\"\ntool = \"wc\"\nversion = \"wc --version\"\noutput = [\"t1\"]\nshell = \"true\"\nmemory = \"1M\"\n");
+    _ = try s.file(launch_at ++ "/versions.json", "{\"commands\":[{\"command\":\"other\",\"container\":null,\"exit_code\":0,\"output\":\"" ++ "x" ** (1 << 20) ++ "\"},{\"command\":\"wc --version\",\"container\":null,\"exit_code\":0,\"output\":\"wc (GNU coreutils) 9.11\"}]}");
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try kanit.summary.write(testing.allocator, &out.writer, launch, .{});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "          tools        wc 9.11\n") != null);
+}
+
 test "[failure] - [run]: status --history keeps a row for a launch whose summary cannot be read" {
     var s = try Scratch.init();
     defer s.deinit();

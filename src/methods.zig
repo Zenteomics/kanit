@@ -80,7 +80,7 @@ const Launch = struct {
 };
 
 fn readJson(gpa: Allocator, a: Allocator, path: []const u8) !?Value {
-    const bytes = sys.readFile(gpa, path, 16 << 20) catch |err| return if (err == error.OutOfMemory) err else null;
+    const bytes = sys.readFile(gpa, path) catch |err| return if (err == error.OutOfMemory) err else null;
     defer gpa.free(bytes);
     const v = std.json.parseFromSliceLeaky(Value, a, bytes, .{ .allocate = .alloc_always }) catch |err| {
         if (err == error.OutOfMemory) return err;
@@ -140,7 +140,7 @@ fn count(a: Allocator, list: *std.ArrayList(Count), name: []const u8) !void {
 const Names = struct { name: []const u8 = "", version: []const u8 = "" };
 
 fn snapshotNames(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Names {
-    const bytes = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "workflow" }), 64 << 20) catch |err| return if (err == error.OutOfMemory) err else .{};
+    const bytes = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "workflow" })) catch |err| return if (err == error.OutOfMemory) err else .{};
     defer gpa.free(bytes);
     const doc = toml.parseSlice(gpa, bytes, null) catch |err| return if (err == error.OutOfMemory) err else .{};
     defer toml.deinit(doc, gpa);

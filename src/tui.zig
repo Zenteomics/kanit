@@ -1586,7 +1586,7 @@ pub const Loaded = struct { names: ?naming.Names = null, links: Links = .{} };
 pub fn loadLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Loaded {
     var out: Loaded = .{};
     var links: Links = .{};
-    const info = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "launch.json" }), 1 << 20) catch return out;
+    const info = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "launch.json" })) catch return out;
     defer gpa.free(info);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, info, .{}) catch return out;
     const workdir = if (v == .object) (if (v.object.get("workdir")) |w| (if (w == .string) w.string else return out) else return out) else return out;
