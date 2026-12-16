@@ -2,43 +2,60 @@
 
 # Changelog
 
-All notable changes to kanit are documented in this file. Versions up to 0.6.0 were released under the name workz. Versions follow [Semantic Versioning](https://semver.org/): before 1.0, any release may change the workflow format, the records under `.kanit/` and the command line, and each version says first what such a change needs from you.
+All notable changes to kanit are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). Until 1.0, any version may change the workflow format, the records under `.kanit/`, and the command line.
 
 ## [Unreleased]
 
-kanit's report and live view take the Zenteomics look: the kanit mark, its colors and its type.
+## [0.9.0] - 2026-12-15
+
+kanit copes better with the limits of one machine. It gives an attempt that ran out of memory more memory on the next try, starts nothing while the disk is nearly full, stays inside the limits it was started under, and can report the files a rule reads without declaring them. The HTML report and `watch` have a new look. Records of 0.8.0 still work, and so do its workflows, unless one links a file where a rule writes, which is now refused.
 
 Two changes need action:
 
-- **Expect rules that use `{threads}` to run once after you prepare again.** `prepare` writes `${KANIT_THREADS}` for `{threads}`, which changes their commands.
+- **Expect rules that use `{threads}` to run once after you prepare again.** `prepare` now writes `${KANIT_THREADS}` for it, which changes their commands.
 - **Read the `KANIT_` variables, not the `WORKZ_` ones.** The release after this one removes the `WORKZ_` names.
 
 ### Added
 
-- A rule's `retry_on`, or `run --retry-on`, names the failures its retries cover: `memory`, `timeout`, `signal`, `exit` and `output`; without either, every failure is retried, as before.
-- An attempt killed for memory runs again with twice its memory, up to the smaller of the rule's `memory_max` and the run's memory budget; its `request.json` and the `task_retry` event name the new size.
-- kanit starts no rule while the working directory's file system has less free space than `--min-free-disk`, by default the smaller of 10 GiB and 5% of it, and a rule's `disk` request reserves the space it expects to write; a launch held back for disk with nothing running stops and names the free space and the floor.
-- `kanit run --check-reads` reruns the selected rules one at a time and reports each file a rule reads in the working directory without declaring it, as a `WARN` row and an `undeclared_read` event, also through a container's mounts; the run exits 1 when it finds one.
+- **Retries by cause** (`retry_on`, `--retry-on`): a rule can limit its retries to certain failures, such as running out of memory or time. Without it, every failure is retried, as before.
+- **Memory after an out-of-memory kill** (`memory_max`): a retry after such a kill gets twice the memory, up to `memory_max` and the budget of the run.
+- **Disk guard** (`--min-free-disk`, `disk`):
+  - kanit starts no rule while the free space is below a floor, by default 10 GiB or 5% of the file system, whichever is smaller.
+  - A rule can reserve the space it expects to write.
+  - A launch that waits only for disk space stops, and names the free space and the floor.
+- **Undeclared reads** (`run --check-reads`): kanit runs the selected rules again one at a time, and names each file in the working directory that a rule reads without declaring it, also inside a container. The run exits with status 1 when it finds one.
 
 ### Changed
 
-- `kanit prepare` writes `${KANIT_THREADS}` for `{threads}`.
-- The default budget stays inside the limits of the cgroup kanit starts in, `memory.max` and `cpu.max`, such as a `systemd-run --scope -p MemoryMax=` scope or a SLURM allocation, and `--max-threads` or `--max-memory` above them is refused.
-- The HTML report draws in the Zenteomics colors, light and dark, sets its text in Inter and JetBrains Mono where they are installed, and outlines running rules in amber; the kanit icon and the engine's version head the page, link to the project and serve as its favicon, and the footer links to the project, its guide, the page's reference and Zenteomics.
-- `watch` opens with the kanit mark over two rows beside the workflow's name, with the engine and the launch under it; a terminal under 24 rows keeps one title line. Running rules, the gauges' use and running timeline bars are yellow, waiting rules plain, timeline bars are heavy lines, and the keys at the foot are bold rather than reversed.
-- `run`'s footer and `status` draw running rules in yellow, as `watch` does, and the summary of `run` and `status` names the outcome in its color rather than on a colored block.
-- A large report opens and reloads faster: on screen, the browser lays out the rows of the attempts table only when the table scrolls into view, and a reload still returns to the same place.
+- **Default budget** (`run`): it stays inside the memory and CPU limits kanit is started under, such as those of a systemd scope or a SLURM job. A larger `--max-threads` or `--max-memory` is refused.
+- **HTML report**:
+  - It has the Zenteomics colors, light and dark, and shows the kanit version at the top.
+  - Large reports open and reload faster.
+- **Live view** (`watch`): it opens with the kanit mark, and running rules are yellow, as they now are in `run` and `status`.
+- **Links in a working folder** (`links`, `workdir`): `validate` refuses a link that stands where a rule writes, because the rule would overwrite the linked input.
 
 ### Fixed
 
-- Bash completion offers launch IDs for `--launch` and `report --compare` in a working directory whose records are in `.kanit/`.
-- Bash completion offers `clean --intermediates` and `clean --step`, and rule names after `logs -n N`.
-- The starter files of `kanit init` and `kanit init --template` name `.kanit/` as the directory to add to `.gitignore`.
-- The commands kanit suggests work as typed. After a launch in another directory, `run`, `status` and the run log left it out, so the suggested `kanit run` could run the workflow in the wrong directory; they now name it with `-d`, and quote a name the shell would split.
-- `kanit prepare -o FILE` and `kanit init --template FILE` name the file in the commands to type next.
-- `kanit clean --dry-run` leaves records in `.workz/` where they are, instead of moving them to `.kanit/`.
-- Messages say what kanit does: `prepare` lists `version` among the keys that take `{name:q}`, `status --history=x` asks for a number, `logs` names the missing records in a directory without launches, and counts of one read as one.
-- `kanit status --json` of a running launch has the `v` of `summary.json`, and `kanit status --history --json` gives a refused launch's whole error instead of its first 100 bytes.
+- **Suggested commands**:
+  - `run`, `status` and the run log name the working directory when the launch ran in another one. Before, the suggested `kanit run` could run the workflow in the wrong directory.
+  - `prepare -o FILE` and `init --template FILE` name the file in the commands to type next.
+- **Bash completion**: it offers launch IDs from `.kanit/`, every option of `clean`, and rule names after `logs -n N`.
+- **Dry runs of `clean`** (`clean --dry-run`): they leave old records in `.workz/` where they are, instead of moving them to `.kanit/`.
+- **Launch status** (`status`):
+  - The JSON of a running launch has the `v` field that `summary.json` has, and `--history --json` gives the whole error of a refused launch.
+  - The elapsed time of a launch that was killed stops at its last event.
+- **Commands that cannot start** (`retries`): the rule uses all its retries before it fails.
+- **Shared inputs**:
+  - A shared input can hold more files than the limit on open files.
+  - A service that is not ready in time is stopped right away.
+- **Reuse**:
+  - A named pipe in place of a recorded output counts as a change. Before, kanit waited on it forever.
+  - A rule with `cutoff` still works after `clean --intermediates` removed one of its outputs.
+- **Damaged records**: the message names `state.log` when that file cannot be read, and says what to do.
+- **Templates** (`prepare`): placeholders are filled in the names of `links`, and `{name:q}` works in `version`.
+- **Names in reports** (`report`, `watch`): long names with accents or other special characters line up.
+- **Starter files** (`init`): they name `.kanit/` as the folder to add to `.gitignore`.
+- **Messages**: `logs` says when nothing was recorded, `status --history=x` asks for a number, and a count of one reads as one.
 
 ## [0.8.0] - 2026-11-15
 
@@ -378,3 +395,14 @@ The first release: an engine for prepared graphs of file-producing rules on one 
 - **Records and reports**
   - Every attempt keeps its logs, request, result and cgroup counters.
   - `report` prints one row per attempt, and `report --bottlenecks` the critical path, waits and request sizing.
+
+[0.9.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.0
+[0.8.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.8.0
+[0.7.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.7.0
+[0.6.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.6.0
+[0.5.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.5.0
+[0.4.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.4.0
+[0.3.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.3.0
+[0.2.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.2.0
+[0.1.1]: https://github.com/Zenteomics/kanit/releases/tag/v0.1.1
+[0.1.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.1.0
