@@ -452,7 +452,8 @@ pub fn editDistance(a: []const u8, b: []const u8) usize {
     return prev[b.len];
 }
 
-pub const max_memory_mib: u64 = 1 << 30;
+pub const count_max = std.math.maxInt(u32);
+pub const max_memory_mib: u64 = std.math.maxInt(i64) >> 20;
 
 pub fn parseMemoryMib(text: []const u8) ?u64 {
     const t = std.mem.trim(u8, text, " ");
@@ -497,8 +498,11 @@ pub fn parseDuration(text: []const u8) ?u64 {
     return if (total > 0) total else null;
 }
 
+pub const rule_name_max = 255;
+pub const shared_name_max = rule_name_max - "-4294967295.stderr.log".len;
+
 pub fn validName(name: []const u8) bool {
-    if (name.len == 0 or name.len > 161) return false;
+    if (name.len == 0) return false;
     if (!std.ascii.isAlphanumeric(name[0])) return false;
     for (name) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '.' or c == '-')) return false;
     return true;
@@ -606,8 +610,8 @@ fn loadChecked(gpa: Allocator, path: []const u8, root: []const u8, problem: *Pro
         try p.keysNoted(d, &default_keys, &at, "[defaults]");
         default_threads = try keep(?i64, p.int(d, "threads", &at, "defaults"), null);
         default_memory = try keep(?[]const u8, p.str(d, "memory", &at, "defaults"), null);
-        if (default_threads) |t| if (t < 1 or t > 4096) try noted(p.failKey(&at, "threads", "defaults: threads must be between 1 and 4096", .{}));
-        if (default_memory) |m| if (parseMemoryMib(m) == null) try noted(p.failKey(&at, "memory", "defaults: invalid memory '{s}' (use a size from 1M to 1024T, such as 512M or 60G)", .{m}));
+        if (default_threads) |t| if (t < 1 or t > count_max) try noted(p.failKey(&at, "threads", "defaults: threads must be from 1 to {d}", .{count_max}));
+        if (default_memory) |m| if (parseMemoryMib(m) == null) try noted(p.failKey(&at, "memory", "defaults: invalid memory '{s}' (use a size of at least 1M, such as 512M or 60G)", .{m}));
     }
 
     var groups: std.ArrayList(Group) = .empty;
@@ -675,10 +679,10 @@ fn parseGroup(p: *Parser, name: []const u8, v: toml.Value) !Group {
         .table => |t| t,
         else => return p.fail(&at, "resource_groups.{s} must be a table", .{name}),
     };
-    if (!validName(name)) return p.fail(&at, "invalid resource group name '{s}': use letters, digits, '_', '.', '-', starting with a letter or digit, at most 161 characters", .{name});
+    if (!validName(name)) return p.fail(&at, "invalid resource group name '{s}': use letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
     try p.keysNoted(g, &group_keys, &at, "a resource group");
     const max = (try p.int(g, "max", &at, "resource group")) orelse return p.fail(&at, "resource_groups.{s}.max is required", .{name});
-    if (max < 1 or max > 1_000_000) return p.failKey(&at, "max", "resource_groups.{s}.max must be between 1 and 1000000", .{name});
+    if (max < 1 or max > count_max) return p.failKey(&at, "max", "resource_groups.{s}.max must be from 1 to {d}", .{ name, count_max });
     return .{ .name = try p.arena.dupe(u8, name), .max = @intCast(max) };
 }
 
@@ -689,7 +693,8 @@ fn parseShared(p: *Parser, root: []const u8, name: []const u8, v: toml.Value) !S
         .table => |t| t,
         else => return p.fail(&at, "shared.{s} must be a table", .{name}),
     };
-    if (!validName(name)) return p.fail(&at, "invalid shared name '{s}'", .{name});
+    if (!validName(name)) return p.fail(&at, "invalid shared name '{s}': use letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
+    if (name.len > shared_name_max) return p.fail(&at, "shared name '{s}' has {d} characters; its records are files of that name, which can take {d}", .{ name, name.len, shared_name_max });
     try p.keysNoted(s, &shared_keys, &at, "a shared input");
     const sp = try p.str(s, "path", &at, "shared");
     if (sp) |shared_path| if (!localPath(shared_path)) return p.failKey(&at, "path", "shared.{s}.path must be an explicit local path", .{name});
@@ -710,7 +715,7 @@ fn parseShared(p: *Parser, root: []const u8, name: []const u8, v: toml.Value) !S
     } else null;
     const retries: u32 = if (try p.int(s, "retries", &at, "shared")) |n| blk: {
         if (image == null) return p.failKey(&at, "retries", "shared.{s}: retries start a service again, which needs a container", .{name});
-        if (n < 0 or n > 3) return p.failKey(&at, "retries", "shared.{s}: retries must be between 0 and 3", .{name});
+        if (n < 0 or n > count_max) return p.failKey(&at, "retries", "shared.{s}: retries must be from 0 to {d}", .{ name, count_max });
         break :blk @intCast(n);
     } else 0;
     const svc_mounts = try p.imageMounts(s, &at, "shared", name, root);
@@ -737,7 +742,8 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
     };
     try p.keysNoted(r, &rule_keys, &at, "a rule");
     const name = (try p.str(r, "name", &at, "rule")) orelse return p.fail(&at, "rule {d} has no name", .{i + 1});
-    if (!validName(name)) return p.failKey(&at, "name", "invalid rule name '{s}': use letters, digits, '_', '.', '-', starting with a letter or digit, at most 161 characters", .{name});
+    if (!validName(name)) return p.failKey(&at, "name", "invalid rule name '{s}': use letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
+    if (name.len > rule_name_max) return p.failKey(&at, "name", "rule name '{s}' has {d} characters; its attempts are kept in a directory of that name, which can take {d}", .{ name, name.len, rule_name_max });
     const shell = (try p.str(r, "shell", &at, name)) orelse return p.fail(&at, "rule {s} needs a shell command", .{name});
     if (std.mem.trim(u8, shell, " \t\r\n").len == 0) return p.failKey(&at, "shell", "rule {s}: shell is empty; give the command that writes its outputs", .{name});
     if (std.mem.indexOfScalar(u8, shell, 0) != null) return p.failKey(&at, "shell", "rule {s}: shell holds a NUL byte", .{name});
@@ -815,7 +821,7 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
     if (threads == null) threads = default_threads;
     if (memory == null) memory = default_memory;
     const t = threads orelse 1;
-    if (t < 1 or t > 4096) return p.fail(&at, "rule {s}: threads must be between 1 and 4096", .{name});
+    if (t < 1 or t > count_max) return p.fail(&at, "rule {s}: threads must be from 1 to {d}", .{ name, count_max });
     const mtext = memory orelse return p.fail(&at, "rule {s} must declare memory", .{name});
     const mib = parseMemoryMib(mtext) orelse return p.fail(&at, "rule {s}: invalid memory '{s}'", .{ name, mtext });
     const memory_max_mib: ?u64 = if (memory_max) |text| blk: {
@@ -825,9 +831,8 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
     } else null;
     const disk_mib: u64 = if (disk) |text| parseMemoryMib(text) orelse return p.failKey(disk_at, "disk", "rule {s}: invalid disk '{s}'", .{ name, text }) else 0;
     const priority = (try p.int(r, "priority", &at, name)) orelse 0;
-    if (priority < -1_000_000 or priority > 1_000_000) return p.failKey(&at, "priority", "rule {s}: priority must be between -1000000 and 1000000", .{name});
     const retries: ?u32 = if (try p.int(r, "retries", &at, name)) |n| blk: {
-        if (n < 0 or n > 3) return p.failKey(&at, "retries", "rule {s}: retries must be between 0 and 3", .{name});
+        if (n < 0 or n > count_max) return p.failKey(&at, "retries", "rule {s}: retries must be from 0 to {d}", .{ name, count_max });
         break :blk @intCast(n);
     } else null;
     const retry_on = try p.retryOn(r, &at, name);

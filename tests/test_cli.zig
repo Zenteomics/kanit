@@ -131,8 +131,8 @@ test "[failure] - [command line]: a wrong value is refused with its option, the 
     try expectRefused(&.{ "run", "-j", "0" }, "kanit: -j: invalid value '0' (use a whole number above 0)\n");
     try expectRefused(&.{ "run", "--jobs=x" }, "kanit: --jobs: invalid value 'x' (use a whole number above 0)\n");
     try expectRefused(&.{ "run", "--max-threads", "0" }, "kanit: --max-threads: invalid value '0' (use a whole number above 0)\n");
-    try expectRefused(&.{ "run", "--max-memory", "1025T" }, "kanit: --max-memory: invalid value '1025T' (use a size from 1M to 1024T, such as 512M or 60G)\n");
-    try expectRefused(&.{ "run", "-r", "4" }, "kanit: -r: invalid value '4' (use 0 to 3)\n");
+    try expectRefused(&.{ "run", "--max-memory", "9000000T" }, "kanit: --max-memory: invalid value '9000000T' (use a size of at least 1M, such as 512M or 60G)\n");
+    try expectRefused(&.{ "run", "-r", "-1" }, "kanit: -r: invalid value '-1' (use a whole number, 0 or more)\n");
     try expectRefused(&.{ "run", "--retry-on", "memory,disk" }, "kanit: --retry-on: invalid value 'memory,disk' (use a comma-separated list of memory, timeout, signal, exit and output)\n");
     try expectRefused(&.{ "run", "--min-free-disk", "lots" }, "kanit: --min-free-disk: invalid value 'lots' (use a size such as 20G, or 0)\n");
     try expectRefused(&.{ "run", "--timeout", "0" }, "kanit: --timeout: invalid value '0' (use a duration such as 90s, 30m or 2h)\n");
@@ -147,7 +147,7 @@ test "[failure] - [command line]: a wrong value is refused with its option, the 
     try expectRefused(&.{ "graph", "--layer", "edges" }, "kanit: --layer: invalid value 'edges' (use rules, files, resources or all)\n");
     try expectRefused(&.{ "graph", "--format", "svg" }, "kanit: --format: invalid value 'svg' (use dot, json or text)\n");
     try expectRefused(&.{ "graph", "--why", "ab" }, "kanit: --why: invalid value 'ab' (use FROM:TO, two rule names)\n");
-    try expectRefused(&.{ "watch", "--interval", "99" }, "kanit: --interval: invalid value '99' (use 100 ms or more)\n");
+    try expectRefused(&.{ "watch", "--interval", "0" }, "kanit: --interval: invalid value '0' (use 1 ms or more)\n");
     try expectRefused(&.{ "watch", "--interval", "1s" }, "kanit: --interval: invalid value '1s' (use milliseconds as a whole number)\n");
     try expectRefused(&.{ "logs", "a", "--attempt", "x" }, "kanit: --attempt: invalid value 'x' (use a whole number)\n");
     try expectRefused(&.{ "logs", "a", "--launch", ".." }, "kanit: --launch: invalid value '..' (use a launch ID, as status --history lists them)\n");
@@ -390,10 +390,10 @@ test "[failure] - [command line]: thread overrides and rerun rules are checked a
     const cases = [_]Case{
         .{ .overrides = &.{"align"}, .err = "kanit: --threads align: give a step and a thread count, such as align=16\n" },
         .{ .overrides = &.{"=4"}, .err = "kanit: --threads =4: give a step and a thread count, such as align=16\n" },
-        .{ .overrides = &.{"align=0"}, .err = "kanit: --threads align=0: the thread count must be a whole number from 1 to 4096\n" },
-        .{ .overrides = &.{"align=4097"}, .err = "kanit: --threads align=4097: the thread count must be a whole number from 1 to 4096\n" },
-        .{ .overrides = &.{"align=+4"}, .err = "kanit: --threads align=+4: the thread count must be a whole number from 1 to 4096\n" },
-        .{ .overrides = &.{"align="}, .err = "kanit: --threads align=: the thread count must be a whole number from 1 to 4096\n" },
+        .{ .overrides = &.{"align=0"}, .err = "kanit: --threads align=0: the thread count must be a whole number from 1 to 4294967295\n" },
+        .{ .overrides = &.{"align=4294967296"}, .err = "kanit: --threads align=4294967296: the thread count must be a whole number from 1 to 4294967295\n" },
+        .{ .overrides = &.{"align=+4"}, .err = "kanit: --threads align=+4: the thread count must be a whole number from 1 to 4294967295\n" },
+        .{ .overrides = &.{"align="}, .err = "kanit: --threads align=: the thread count must be a whole number from 1 to 4294967295\n" },
         .{ .overrides = &.{"alin=4"}, .err = "kanit: --threads alin=4: no rule has step 'alin'; did you mean 'align'?\n" },
         .{ .overrides = &.{"qqqqqq=4"}, .err = "kanit: --threads qqqqqq=4: no rule has step 'qqqqqq'\n" },
     };

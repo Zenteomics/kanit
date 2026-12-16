@@ -119,7 +119,7 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 | `--max-memory`       | SIZE       | 3/4 of memory or cgroup | memory budget, such as `60G`         |
 | `-j`, `--jobs`       | N          | `--max-threads`   | most rules running at once                 |
 | `-k`, `--keep-going` |            | off               | run independent rules after a failure      |
-| `-r`, `--retry`      | N          | 0                 | retries of rules that set none, 0 to 3     |
+| `-r`, `--retry`      | N          | 0                 | retries of rules that set none             |
 | `--retry-on`         | LIST       | all               | failures retried: `memory,timeout,signal,exit,output` |
 | `--timeout`          | DURATION   | none              | limit of rules that set none, such as `2h` |
 | `--min-free-disk`    | SIZE       | 10G or 5%         | start no rule below this free space, or `0` |
@@ -137,8 +137,8 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 | `--json`             |            | off               | the summary as one line of JSON            |
 | `--no-color`         |            | off               | no colors on a terminal                    |
 
-- Sizes take `K`, `M`, `G` or `T`, from `1M` to `1024T`; a plain number is MiB. Durations take `s`, `m`, `h` and `d`; a plain number is seconds, and `--grace 0` or `--grace 0s` kills at once.
-- `--threads STEP=N` gives every rule of step STEP a request of N threads, from 1 to 4096, in this launch, for trying another thread count without editing the workflow. The request is part of each rule's key, so those rules run again with it, and again with the workflow's request in a launch without it ([Resources and scheduling](Resources-and-Scheduling.md#trying-another-thread-count)).
+- Sizes take `K`, `M`, `G` or `T`, at least `1M`; a plain number is MiB. Durations take `s`, `m`, `h` and `d`; a plain number is seconds, and `--grace 0` or `--grace 0s` kills at once.
+- `--threads STEP=N` gives every rule of step STEP a request of N threads in this launch, for trying another thread count without editing the workflow. The request is part of each rule's key, so those rules run again with it, and again with the workflow's request in a launch without it ([Resources and scheduling](Resources-and-Scheduling.md#trying-another-thread-count)).
 - The [input manifest](Reuse-and-Resume.md#input-manifests) is a JSON object of absolute paths to `"sha256:<hex>"` digests, or to a digest with a stamp.
 - `--slice` places the run's scope, so it needs isolation: `run` refuses it with `--no-isolation`.
 - Without `--min-free-disk`, the floor is the smaller of 10 GiB and 5% of the working directory's file system ([Resources and scheduling](Resources-and-Scheduling.md)).
@@ -155,7 +155,7 @@ Shows the newest launch, or `--launch ID`. On a terminal it is interactive ([key
 | Option       | Argument | Default | Meaning                          |
 | ------------ | -------- | ------- | -------------------------------- |
 | `--once`     |          | off     | print the view once as text      |
-| `--interval` | MS       | 1000    | refresh period, at least 100     |
+| `--interval` | MS       | 1000    | refresh period                   |
 | `--launch`   | ID       | newest  | the launch to show               |
 | `--no-color` |          | off     | no colors on a terminal          |
 

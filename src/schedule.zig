@@ -62,10 +62,10 @@ pub const Usage = struct {
 pub const Limit = union(enum) { threads, memory, jobs, group: usize };
 
 pub fn blocker(budget: Budget, usage: Usage, need: Need, freed_mib: u64) ?Limit {
-    if (usage.threads + need.threads > budget.threads) return .threads;
+    if (need.threads > budget.threads -| usage.threads) return .threads;
     if (usage.memory_mib - freed_mib + need.memory_mib > budget.memory_mib) return .memory;
-    if (usage.jobs + 1 > budget.jobs) return .jobs;
-    for (need.groups) |g| if (usage.groups[g.index] + g.count > budget.groups[g.index]) return .{ .group = g.index };
+    if (usage.jobs >= budget.jobs) return .jobs;
+    for (need.groups) |g| if (g.count > budget.groups[g.index] -| usage.groups[g.index]) return .{ .group = g.index };
     return null;
 }
 

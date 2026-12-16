@@ -22,7 +22,7 @@ const default_types = [_]Key{
     .{ .name = "memory", .type = .string, .help = "memory of rules that set none, such as \"4G\"" },
 };
 const group_types = [_]Key{
-    .{ .name = "max", .type = .integer, .help = "units taken at once, 1 to 1000000" },
+    .{ .name = "max", .type = .integer, .help = "units taken at once, from 1" },
 };
 const shared_types = [_]Key{
     .{ .name = "path", .type = .string, .help = "file or directory held once; a service's read-only index" },
@@ -30,7 +30,7 @@ const shared_types = [_]Key{
     .{ .name = "command", .type = .string, .help = "command that loads a service" },
     .{ .name = "memory", .type = .string, .help = "memory a service holds, such as \"30G\"" },
     .{ .name = "timeout", .type = .string, .help = "limit on a service's loading, such as \"30m\"" },
-    .{ .name = "retries", .type = .integer, .help = "starts of a service again, 0 to 3" },
+    .{ .name = "retries", .type = .integer, .help = "starts of a service again" },
     .{ .name = "mounts", .type = .string_table, .help = "host path = path in the image" },
 };
 const rule_types = [_]Key{
@@ -38,7 +38,7 @@ const rule_types = [_]Key{
     .{ .name = "input", .type = .strings, .help = "files and directories it reads" },
     .{ .name = "output", .type = .strings, .help = "files it writes, at least one" },
     .{ .name = "shell", .type = .string, .help = "the command, required" },
-    .{ .name = "threads", .type = .integer, .help = "threads, 1 to 4096" },
+    .{ .name = "threads", .type = .integer, .help = "threads, from 1" },
     .{ .name = "memory", .type = .string, .help = "memory, such as \"8G\"" },
     .{ .name = "memory_max", .type = .string, .help = "most memory a retry after an out-of-memory kill gets" },
     .{ .name = "disk", .type = .string, .help = "space it expects to write, such as \"50G\"" },
@@ -46,7 +46,7 @@ const rule_types = [_]Key{
     .{ .name = "priority", .type = .integer, .help = "higher starts first" },
     .{ .name = "log", .type = .string, .help = "copy of stdout and stderr" },
     .{ .name = "benchmark", .type = .string, .help = "JSON summary of a completed attempt" },
-    .{ .name = "retries", .type = .integer, .help = "extra attempts, 0 to 3" },
+    .{ .name = "retries", .type = .integer, .help = "extra attempts" },
     .{ .name = "retry_on", .type = .strings, .help = "failures its retries cover: memory, timeout, signal, exit, output" },
     .{ .name = "timeout", .type = .string, .help = "limit per attempt, such as \"2h\"" },
     .{ .name = "cutoff", .type = .boolean, .help = "key consumers on output bytes" },
@@ -63,7 +63,7 @@ const rule_types = [_]Key{
     .{ .name = "version", .type = .string, .help = "command that prints the tool version" },
 };
 const resource_types = [_]Key{
-    .{ .name = "threads", .type = .integer, .help = "threads, 1 to 4096" },
+    .{ .name = "threads", .type = .integer, .help = "threads, from 1" },
     .{ .name = "memory", .type = .string, .help = "memory, such as \"8G\"" },
     .{ .name = "memory_max", .type = .string, .help = "most memory a retry after an out-of-memory kill gets" },
     .{ .name = "disk", .type = .string, .help = "space it expects to write, such as \"50G\"" },

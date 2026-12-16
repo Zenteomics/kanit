@@ -6,9 +6,14 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- **Numbers without a cap** (`retries`, `threads`, `max`, `priority`, `memory`, `--retry`, `--interval`): each takes any value its count can hold. Retries stopped at 3, threads at 4096, and names at 161 characters.
+
 ### Fixed
 
 - **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.
+- **Bottleneck report** (`report --bottlenecks`): it no longer fails when a resource group has a long name.
 
 ## [0.9.0] - 2026-12-15
 

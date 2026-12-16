@@ -27,7 +27,7 @@ A file with several problems gets them all at once, up to 50 and a count of the 
 
 ```text
 kanit: workflow.toml: 4 problems
-  line 5: resource_groups.disk.max must be between 1 and 1000000
+  line 5: resource_groups.disk.max must be from 1 to 4294967295
   line 9: unknown key 'outputs' in a rule; did you mean 'output'?
   line 7: rule a must declare output files
   line 13: rule b: invalid memory 'lots'

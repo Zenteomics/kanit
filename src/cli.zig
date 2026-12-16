@@ -211,7 +211,7 @@ pub const commands = [_]Command{
             .{ .flag = "--max-memory SIZE", .desc = "memory budget, such as 60G (default: 3/4 RAM or cgroup)" },
             .{ .flag = "-j, --jobs N", .desc = "at most N rules at once (default: --max-threads)" },
             .{ .flag = "-k, --keep-going", .desc = "keep running independent rules after a failure" },
-            .{ .flag = "-r, --retry N", .desc = "retries of rules that set none, 0 to 3 (default: 0)" },
+            .{ .flag = "-r, --retry N", .desc = "retries of rules that set none (default: 0)" },
             .{ .flag = "--retry-on LIST", .desc = "failures to retry, such as memory,exit (default: all)" },
             .{ .flag = "--timeout DURATION", .desc = "time limit of rules that set none, such as 2h" },
             .{ .flag = "--min-free-disk SIZE", .desc = "hold rules below this free space (default: 10G or 5%)" },
@@ -269,7 +269,7 @@ pub const commands = [_]Command{
         .options = &.{
             .{ .flag = "--once", .desc = "print one plain view and exit" },
             .{ .flag = "--launch ID", .desc = "a launch other than the newest" },
-            .{ .flag = "--interval MS", .desc = "refresh period in ms, at least 100 (default: 1000)" },
+            .{ .flag = "--interval MS", .desc = "refresh period in ms (default: 1000)" },
             .{ .flag = "--no-color", .desc = "no colors on a terminal (as does NO_COLOR)" },
         },
         .examples =
@@ -628,7 +628,7 @@ pub const Parser = struct {
             const step = o[0..eq];
             const count = o[eq + 1 ..];
             if (step.len == 0) return p.fail("--threads {s}: give a step and a thread count, such as align=16", .{o});
-            const n = threadCount(count) orelse return p.fail("--threads {s}: the thread count must be a whole number from 1 to 4096", .{o});
+            const n = threadCount(count) orelse return p.fail("--threads {s}: the thread count must be a whole number from 1 to 4294967295", .{o});
             if (wf.overrideThreads(step, n) == 0) {
                 var steps: std.ArrayList([]const u8) = .empty;
                 for (wf.rules) |r| try steps.append(p.a, r.labels.step);
@@ -656,7 +656,7 @@ fn threadCount(text: []const u8) ?u32 {
     if (text.len == 0) return null;
     for (text) |ch| if (!std.ascii.isDigit(ch)) return null;
     const n = std.fmt.parseInt(u32, text, 10) catch return null;
-    return if (n >= 1 and n <= 4096) n else null;
+    return if (n >= 1) n else null;
 }
 
 pub fn closestRule(a: Allocator, wf: *const workflow.Workflow, name: []const u8) !?[]const u8 {
@@ -897,7 +897,7 @@ pub const Plan = struct {
         }
         if (eq(u8, arg, "--max-memory")) {
             const v = value orelse return p.missing(arg);
-            self.max_memory = workflow.parseMemoryMib(v) orelse return p.invalid(arg, v, "use a size from 1M to 1024T, such as 512M or 60G");
+            self.max_memory = workflow.parseMemoryMib(v) orelse return p.invalid(arg, v, "use a size of at least 1M, such as 512M or 60G");
             return 2;
         }
         return 0;
@@ -967,10 +967,9 @@ pub const Run = struct {
         } else if (eq(u8, arg, "--max-threads")) {
             o.max_threads = positiveCount(p, arg, v) orelse return refused;
         } else if (eq(u8, arg, "--max-memory")) {
-            o.max_memory_mib = workflow.parseMemoryMib(v) orelse return p.invalid(arg, v, "use a size from 1M to 1024T, such as 512M or 60G");
+            o.max_memory_mib = workflow.parseMemoryMib(v) orelse return p.invalid(arg, v, "use a size of at least 1M, such as 512M or 60G");
         } else if (eq(u8, arg, "-r") or eq(u8, arg, "--retry")) {
-            o.retry = std.fmt.parseInt(u32, v, 10) catch return p.invalid(arg, v, "use 0 to 3");
-            if (o.retry > 3) return p.invalid(arg, v, "use 0 to 3");
+            o.retry = std.fmt.parseInt(u32, v, 10) catch return p.invalid(arg, v, "use a whole number, 0 or more");
         } else if (eq(u8, arg, "--retry-on")) {
             o.retry_on = retryOn(v) orelse return p.invalid(arg, v, "use a comma-separated list of memory, timeout, signal, exit and output");
         } else if (eq(u8, arg, "--min-free-disk")) {
@@ -1043,7 +1042,7 @@ pub const Watch = struct {
         if (eq(u8, arg, "--interval")) {
             const v = value orelse return p.missing(arg);
             const ms = std.fmt.parseInt(u64, v, 10) catch return p.invalid(arg, v, "use milliseconds as a whole number");
-            if (ms < 100) return p.invalid(arg, v, "use 100 ms or more");
+            if (ms == 0) return p.invalid(arg, v, "use 1 ms or more");
             self.interval_ms = ms;
             return 2;
         }

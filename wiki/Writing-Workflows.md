@@ -332,7 +332,7 @@ shell = "STAR --runThreadN 8 ..."
 ## Order, retries and time limits
 
 - `priority` (default 0) orders ready rules; higher starts first. Among equal priorities, the rule heading the longest chain of remaining work starts first ([Resources and scheduling](Resources-and-Scheduling.md#which-rule-starts-first)).
-- `retries` (0 to 3) runs a failed attempt again. Use it for steps that fail for reasons outside the workflow, such as a busy network share; a deterministic failure fails again.
+- `retries` runs a failed attempt again, up to that many times. Use it for steps that fail for reasons outside the workflow, such as a busy network share; a deterministic failure fails again.
 - `timeout` (`90s`, `30m`, `2h`, `1h30m`) stops an attempt that runs longer and fails it with `timed out after <N> s`.
 
 `kanit run --retry N` and `--timeout DURATION` apply to rules that set neither.

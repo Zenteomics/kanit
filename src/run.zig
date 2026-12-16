@@ -3119,7 +3119,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     for (engine.tasks, 0..) |*t, i| {
         t.* = .{};
         if (!mask[i]) t.status = .excluded;
-        t.max_attempts = 1 + (wf.rules[i].retries orelse opts.retry);
+        t.max_attempts = 1 +| (wf.rules[i].retries orelse opts.retry);
         t.memory_mib = wf.rules[i].memory_mib;
     }
     engine.tally.steps = try a.alloc(Group, engine.names.steps.len);

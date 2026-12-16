@@ -26,11 +26,10 @@ test "[unit] - [workflow]: memory requests use K, M, G and T suffixes and defaul
     try testing.expectEqual(@as(?u64, null), workflow.parseMemoryMib("99999999999999999999G"));
 }
 
-test "[edge] - [workflow]: sizes stop at 1024T, so reservations cannot overflow" {
-    try testing.expectEqual(@as(?u64, 1 << 30), workflow.parseMemoryMib("1024T"));
-    try testing.expectEqual(@as(?u64, 1 << 30), workflow.parseMemoryMib("1073741824M"));
-    try testing.expectEqual(@as(?u64, null), workflow.parseMemoryMib("1025T"));
-    try testing.expectEqual(@as(?u64, null), workflow.parseMemoryMib("1073741825M"));
+test "[edge] - [workflow]: sizes stop where their bytes would pass a signed 64-bit count" {
+    try testing.expectEqual(@as(?u64, 1025 << 20), workflow.parseMemoryMib("1025T"));
+    try testing.expectEqual(@as(?u64, 8796093022207), workflow.parseMemoryMib("8796093022207M"));
+    try testing.expectEqual(@as(?u64, null), workflow.parseMemoryMib("8796093022208M"));
     try testing.expectEqual(@as(?u64, null), workflow.parseMemoryMib("18446744073709551615M"));
 }
 
@@ -190,7 +189,7 @@ test "[failure] - [workflow]: format 1 rejects unknown keys, bad values and unsa
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nmemory = \"1M\"\n", "needs a shell command");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = []\nshell = \"true\"\nmemory = \"1M\"\n", "must declare output");
     try expectInvalid(head ++ "[[rules]]\nname = \"-x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\n", "invalid rule name");
-    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nretries = 9\n", "retries must be between 0 and 3");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nretries = -1\n", "retries must be from 0 to 4294967295");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nretry_on = [\"disk\"]\n", "retry_on takes memory, timeout, signal, exit and output, not 'disk'");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nretry_on = [\"exit\", \"exit\"]\n", "lists 'exit' twice in retry_on");
     try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1G\"\nmemory_max = \"512M\"\n", "memory_max 512M is below its memory 1G");
@@ -443,8 +442,25 @@ test "[failure] - [workflow]: a bad comment after an array element or inline-tab
     try expectInvalid(head ++ "a = { b = \"x\" # c\x01\n}\n", "control character U+0001 not allowed in comment");
 }
 
+test "[edge] - [workflow]: numbers and names go as far as their integers and file names do" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, head ++ "[resource_groups.disk]\nmax = 4294967295\n[shared." ++ "s" ** 233 ++ "]\npath = \"ref\"\n[[rules]]\nname = \"" ++ "r" ** 255 ++ "\"\noutput = [\"x\"]\nshell = \"true\"\nretries = 100\npriority = -9000000000\n[rules.resources]\nthreads = 5000\nmemory = \"2000T\"\ngroups = { disk = 2000000 }\n", &problem);
+    defer wf.deinit();
+    const r = wf.rules[0];
+    try testing.expectEqual(@as(?u32, 100), r.retries);
+    try testing.expectEqual(@as(u32, 5000), r.threads);
+    try testing.expectEqual(@as(u64, 2000 << 20), r.memory_mib);
+    try testing.expectEqual(@as(i64, -9000000000), r.priority);
+    try testing.expectEqual(@as(u32, 2000000), r.groups[0].count);
+    try expectInvalid(head ++ "[[rules]]\nname = \"" ++ "r" ** 256 ++ "\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\n", "has 256 characters; its attempts are kept in a directory of that name, which can take 255");
+    try expectInvalid(head ++ "[shared." ++ "s" ** 234 ++ "]\npath = \"ref\"\n", "has 234 characters; its records are files of that name, which can take 233");
+    try expectInvalid(head ++ "[[rules]]\nname = \"x\"\noutput = [\"x\"]\nshell = \"true\"\nmemory = \"1M\"\nthreads = 4294967296\n", "threads must be from 1 to 4294967295");
+}
+
 test "[failure] - [workflow]: service retries and mounts need a service" {
-    try expectInvalid(head ++ "[shared.svc]\ncontainer = \"img\"\ncommand = \"load\"\nmemory = \"1G\"\nretries = 4\n", "retries must be between 0 and 3");
+    try expectInvalid(head ++ "[shared.svc]\ncontainer = \"img\"\ncommand = \"load\"\nmemory = \"1G\"\nretries = -1\n", "retries must be from 0 to 4294967295");
     try expectInvalid(head ++ "[shared.ref]\npath = \"ref\"\nretries = 1\n", "retries start a service again");
     try expectInvalid(head ++ "[shared.ref]\npath = \"ref\"\nmounts = { \"a\" = \"/b\" }\n", "mounts place host files inside a service's image");
 }
@@ -503,7 +519,7 @@ test "[unit] - [workflow]: validation reports every problem, each with its line"
         \\
     , &problem));
     try testing.expectEqual(@as(u32, 3), problem.count);
-    try testing.expect(std.mem.indexOf(u8, problem.message, "resource_groups.disk.max must be between 1 and 1000000") != null);
+    try testing.expect(std.mem.indexOf(u8, problem.message, "resource_groups.disk.max must be from 1 to 4294967295") != null);
     try testing.expect(std.mem.indexOf(u8, problem.message, "unknown key 'outputs' in a rule; did you mean 'output'?") != null);
     try testing.expect(std.mem.indexOf(u8, problem.message, "invalid memory") != null or std.mem.indexOf(u8, problem.message, "'lots'") != null);
     var lines = std.mem.splitScalar(u8, problem.message, '\n');
@@ -1010,7 +1026,7 @@ test "[failure] - [workflow]: values that cannot mean what they say are refused"
         .{ .text = head ++ "[[rules]]\nname = \"a\"\noutput = [\"a\"]\nshell = \"echo ok > a\\u0000; echo BAD > bad\"\nmemory = \"1M\"\n", .want = "rule a: shell holds a NUL byte" },
         .{ .text = head ++ "rules = []\n", .want = "the workflow declares no [[rules]]" },
         .{ .text = head ++ "[defaults]\nmemory = \"bogus\"\nthreads = 0\n\n" ++ rule1("a", "output = [\"a\"]\n"), .want = "defaults: invalid memory 'bogus'" },
-        .{ .text = head ++ "[defaults]\nthreads = 0\n\n" ++ rule1("a", "output = [\"a\"]\n"), .want = "defaults: threads must be between 1 and 4096" },
+        .{ .text = head ++ "[defaults]\nthreads = 0\n\n" ++ rule1("a", "output = [\"a\"]\n"), .want = "defaults: threads must be from 1 to 4294967295" },
         .{ .text = head ++ rule1("a", "output = [\"a\"]\nstep = \"" ++ "é" ** 201 ++ "\"\n"), .want = "step must be 1 to 200 characters" },
     }) |c| {
         const msg = try problemsIn(&s, c.text);

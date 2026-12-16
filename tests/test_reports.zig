@@ -463,6 +463,31 @@ test "[edge] - [report]: values that cannot be true read as missing, never as a 
     try kanit.html.write(testing.allocator, a, &out.writer, dir, null);
 }
 
+test "[edge] - [report]: a resource group with a long name keeps the bottleneck report whole" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const group = "g" ** 300;
+    _ = try s.dir("launch");
+    _ = try s.file("launch/workflow", helpers.head ++ "[resource_groups." ++ group ++ "]\nmax = 1\n[[rules]]\nname = \"a\"\noutput = [\"a\"]\nshell = \"true\"\n[rules.resources]\nmemory = \"64M\"\ngroups = { " ++ group ++ " = 1 }\n");
+    _ = try s.file("launch/launch.json", try std.fmt.allocPrint(a, "{{\"workdir\":\"{s}\"}}", .{s.path}));
+    _ = try s.file("launch/events.jsonl",
+        \\{"time":"2026-01-01T00:00:00.000Z","event":"launch_started","selected":1,"max_threads":4,"max_memory_mib":1024,"jobs":4,"rules":["a"]}
+        \\{"time":"2026-01-01T00:00:00.000Z","event":"task_started","rule":"a","attempt":1,"threads":1,"memory_mib":64}
+        \\{"time":"2026-01-01T00:00:09.000Z","event":"task_finished","rule":"a","attempt":1,"status":"completed","wall_s":9.0,"cpu_s":9.0}
+        \\{"time":"2026-01-01T00:00:09.000Z","event":"launch_finished","status":"completed"}
+        \\
+    );
+    for ([_][]const u8{ "launch/attempts", "launch/attempts/a", "launch/attempts/a/001" }) |d| _ = try s.dir(d);
+    _ = try s.file("launch/attempts/a/001/record.json", "{\"rule\":\"a\",\"attempt\":1,\"status\":\"completed\",\"wall_s\":9.0,\"cpu_s\":9.0,\"started\":\"2026-01-01T00:00:00.000Z\",\"finished\":\"2026-01-01T00:00:09.000Z\",\"request\":{\"threads\":1,\"memory_mib\":64,\"groups\":[{\"name\":\"" ++ group ++ "\",\"count\":1}]}}");
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try kanit.report.writeBottlenecks(testing.allocator, a, &out.writer, try std.fs.path.join(a, &.{ s.path, "launch" }), null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), " group ggg") != null);
+}
+
 test "[edge] - [report]: durations and sizes print for any number" {
     var buf: [64]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);

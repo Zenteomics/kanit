@@ -79,9 +79,9 @@ shared = ["genome"]
 ## Conventions
 
 - **Unknown keys are errors**, in every table. The message names the line and, when one is close, the key you probably meant.
-- **Names** of rules, shared inputs and resource groups have 1 to 161 characters: letters, digits, `_`, `.` and `-`, starting with a letter or digit.
+- **Names** of rules, shared inputs and resource groups are letters, digits, `_`, `.` and `-`, starting with a letter or digit. A rule's name is also the name of the directory that keeps its attempts, so it has at most 255 characters, and a shared input's at most 233.
 - **Paths** name files or directories explicitly. They cannot be empty, contain control characters, `*`, `?`, `[`, `]`, `{` or `}`, contain `://`, or start with `gh:`. Relative paths resolve against the working directory.
-- **Sizes** are strings: digits with an optional suffix `K`, `M`, `G` or `T`, in either case, in powers of 1024, without a sign or `_`. A plain number is MiB, so `"512"` and `"512M"` are equal. A `K` size rounds up to whole MiB, so `"1536K"` is 2 MiB. A size below 1 MiB, such as `"512K"`, or above `"1024T"` is refused.
+- **Sizes** are strings: digits with an optional suffix `K`, `M`, `G` or `T`, in either case, in powers of 1024, without a sign or `_`. A plain number is MiB, so `"512"` and `"512M"` are equal. A `K` size rounds up to whole MiB, so `"1536K"` is 2 MiB. A size below 1 MiB, such as `"512K"`, is refused.
 - **Durations** are strings: digits for seconds, or digits with the units `s`, `m`, `h` and `d`, such as `"90s"`, `"30m"`, `"2h"` or `"1h30m"`. They must be above 0.
 
 ## [workflow]
@@ -101,7 +101,7 @@ shared = ["genome"]
 | `threads` | integer | 1       | threads of rules that set none |
 | `memory`  | size    | none    | memory of rules that set none  |
 
-- `threads` is 1 to 4096. Both values are checked where they are declared, even when every rule sets its own.
+- `threads` is a whole number from 1. Both values are checked where they are declared, even when every rule sets its own.
 
 ## [resource_groups.NAME]
 
@@ -128,7 +128,7 @@ An entry with `container` is a service:
 | `memory`    | size     | required | memory the service holds         |
 | `path`      | path     | none     | mounted read-only in the service |
 | `timeout`   | duration | none     | time allowed to become ready     |
-| `retries`   | integer  | 0        | restarts before ready, 0 to 3    |
+| `retries`   | integer  | 0        | restarts before it is ready      |
 | `mounts`    | table    | none     | host path = path in the image    |
 
 - `path` is also an input of every rule that uses the shared input.
@@ -146,12 +146,12 @@ An entry with `container` is a service:
 | `input`        | paths       | `[]`                   | files and directories it reads       |
 | `output`       | paths       | required               | files it writes, at least one        |
 | `shell`        | string      | required               | the command line                     |
-| `threads`      | integer     | `[defaults]`, else 1   | 1 to 4096                            |
+| `threads`      | integer     | `[defaults]`, else 1   | whole number, from 1                 |
 | `memory`       | size        | `[defaults]`           | the memory request                   |
 | `memory_max`   | size        | the budget             | most memory a retry for memory gets  |
 | `disk`         | size        | none                   | space it expects to write            |
 | `priority`     | integer     | 0                      | higher starts first                  |
-| `retries`      | integer     | `--retry`, else 0      | extra attempts, 0 to 3               |
+| `retries`      | integer     | `--retry`, else 0      | extra attempts                       |
 | `retry_on`     | strings     | `--retry-on`, else all | failures its retries cover           |
 | `timeout`      | duration    | `--timeout`, else none | limit per attempt                    |
 | `log`          | path        | none                   | copy of stdout and stderr            |

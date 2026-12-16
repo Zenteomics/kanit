@@ -1442,7 +1442,7 @@ pub const Sampler = struct {
 };
 
 fn send(gpa: Allocator, t: *const Tracker, ui: *Ui, act: Action) void {
-    var buf: [256]u8 = undefined;
+    var buf: [512]u8 = undefined;
     const name = if (act.rule) |ri| t.rules.items[ri].name else "";
     const line = (if (act.rule != null) std.fmt.bufPrint(&buf, "{s} {s}\n", .{ act.cmd, name }) else std.fmt.bufPrint(&buf, "{s}\n", .{act.cmd})) catch return;
     var said: [200]u8 = undefined;

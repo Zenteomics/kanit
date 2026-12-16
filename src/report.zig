@@ -403,9 +403,9 @@ fn writeLimits(w: *std.Io.Writer, l: *const model.Launch) !void {
     try w.writeAll("\nwhat limited the launch (the attempts it made could not take less than any of these)\n");
     if (l.bounds.len == 0) return w.writeAll("  nothing: no attempt ran in this launch\n");
     for (l.bounds, 0..) |b, i| {
-        var name_buf: [64]u8 = undefined;
+        var name_buf: [512]u8 = undefined;
         var nw: std.Io.Writer = .fixed(&name_buf);
-        try boundName(&nw, b);
+        boundName(&nw, b) catch {};
         try w.print("  {s} {f} ", .{ if (l.binding == i) ">" else " ", units.field(nw.buffered(), 28) });
         try units.right(w, 9, units.duration, .{b.seconds});
         try w.writeAll("  ");

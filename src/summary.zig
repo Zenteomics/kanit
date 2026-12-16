@@ -345,7 +345,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
         if (top[0] != null and c(&count, .completed) > 1) {
             var flow: Flow = .{ .w = w, .style = style, .name = "slowest" };
             for (top) |t| if (t) |r| {
-                var buf: [256]u8 = undefined;
+                var buf: [512]u8 = undefined;
                 var bw: Writer = .fixed(&buf);
                 bw.print("{s} ", .{r.word}) catch {};
                 units.duration(&bw, r.wall_s) catch {};

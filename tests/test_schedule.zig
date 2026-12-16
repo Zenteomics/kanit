@@ -56,6 +56,10 @@ test "[edge] - [scheduler]: a rule that exactly fills the budget fits, and one u
     try testing.expect(!schedule.neverFits(budget, 4, 512));
     try testing.expect(schedule.neverFits(budget, 5, 512));
     try testing.expect(schedule.neverFits(budget, 4, 513));
+    var used = [_]u32{4294967295};
+    const all: schedule.Usage = .{ .threads = 4294967295, .jobs = 1, .groups = &used };
+    const most: schedule.Budget = .{ .threads = 4294967295, .memory_mib = 512, .jobs = 4294967295, .groups = &.{4294967295} };
+    try testing.expectEqual(@as(?schedule.Limit, .threads), schedule.blocker(most, all, .{ .threads = 1, .memory_mib = 1 }, 0));
 }
 
 test "[property] - [scheduler]: giving back what was taken restores the usage" {

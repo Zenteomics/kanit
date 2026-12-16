@@ -96,7 +96,7 @@ When its output is not a terminal, `watch` prints the same view as text, without
   WAIT    multiqc        report                                                 after count/S1
 ```
 
-- `--interval MS` sets the refresh period (default 1000 ms, at least 100), and `--launch ID` shows an earlier launch instead of the newest.
+- `--interval MS` sets the refresh period (default 1000 ms), and `--launch ID` shows an earlier launch instead of the newest.
 - If the engine ends without a final summary, the plain repeating view marks the launch unfinished and exits with failure. The interactive view marks it unfinished.
 - The tracker reads newly appended events between refreshes; drawing the tables and reading resource counters and log tails still take work.
 
