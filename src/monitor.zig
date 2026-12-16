@@ -150,7 +150,7 @@ pub fn history(gpa: Allocator, w: *std.Io.Writer, root: []const u8, n: usize, js
             .failed = cnt(counts, "failed"),
             .blocked = cnt(counts, "blocked"),
             .cancelled = cnt(counts, "cancelled") + cnt(counts, "not_started"),
-            .@"error" = if (str(v, "error")) |e| try a.dupe(u8, sys.utf8Prefix(e, 100)) else null,
+            .@"error" = if (str(v, "error")) |e| try a.dupe(u8, e) else null,
         });
     }
     if (json) {
@@ -166,7 +166,7 @@ pub fn history(gpa: Allocator, w: *std.Io.Writer, root: []const u8, n: usize, js
         try w.print("{s:<30} {s:<13} ", .{ r.launch, r.status });
         try units.right(w, 8, units.duration, .{r.elapsed_s.?});
         try w.print(" {d:>10} {d:>7} {d:>7} {d:>8} {d:>10}", .{ r.completed, r.reused, r.failed, r.blocked, r.cancelled });
-        if (r.@"error") |e| try w.print("  {s}", .{e});
+        if (r.@"error") |e| try w.print("  {s}", .{sys.utf8Prefix(e, 100)});
         try w.writeAll("\n");
     }
 }
@@ -225,6 +225,7 @@ fn runningJson(gpa: Allocator, dir: []const u8, status_text: []const u8) !bool {
     const waiting = tr.count(.waiting) + tr.count(.retrying);
     const pending = tr.count(.pending);
     const doc = .{
+        .v = @as(u32, records.record_version),
         .engine = tr.engine,
         .engine_key = tr.engine_key,
         .launch = std.fs.path.basename(dir),

@@ -1231,7 +1231,7 @@ wait_until 50 'grep -qs working .kanit/launches/*/attempts/w/001/stderr.log'
 "$kanit" control -d . stop nosuch 2> ctl.txt
 ctl_rc=$?
 wait $runner
-check "status --json describes a running launch, and control refuses a rule it does not run" 'jq -e ".status == \"running\" and .counts.running == 1 and (.counts | has(\"not_started\")) and .finished == null and .failures == [] and .changed_outputs == [] and .engine_key == 4 and (.engine | startswith(\"kanit \"))" running.json > /dev/null && [ $ctl_rc = 1 ] && grep -q "rule nosuch is not part of the running launch" ctl.txt'
+check "status --json describes a running launch, and control refuses a rule it does not run" 'jq -e ".v == 1 and .status == \"running\" and .counts.running == 1 and (.counts | has(\"not_started\")) and .finished == null and .failures == [] and .changed_outputs == [] and .engine_key == 4 and (.engine | startswith(\"kanit \"))" running.json > /dev/null && [ $ctl_rc = 1 ] && grep -q "rule nosuch is not part of the running launch" ctl.txt'
 check "watch --once shows the running rule with its memory and last output, in the run log's columns" 'grep -qE "^  RUN +w " view.txt && grep -q working view.txt && grep -qE "[0-9] [KMG]iB / +64 MiB" view.txt && grep -qE "^  STATUS  STEP" view.txt'
 
 new logs-command

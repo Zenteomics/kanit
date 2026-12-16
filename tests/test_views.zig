@@ -519,6 +519,21 @@ test "[failure] - [run]: status --history keeps a row for a launch whose summary
     try testing.expectEqualStrings("[{\"launch\":\"C\",\"status\":\"unreadable\",\"elapsed_s\":null,\"completed\":0,\"reused\":0,\"failed\":0,\"blocked\":0,\"cancelled\":0,\"error\":null}]\n", json.written());
 }
 
+test "[unit] - [run]: status --history --json keeps a launch's whole error, and the table its first 100 bytes" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/A" }) |d| _ = try s.dir(d);
+    const why = "x" ** 100 ++ " and the end";
+    _ = try s.file(".kanit/launches/A/summary.json", "{\"status\":\"refused\",\"elapsed_s\":1,\"error\":\"" ++ why ++ "\"}");
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try kanit.monitor.history(testing.allocator, &out.writer, s.path, 10, true);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\"error\":\"" ++ why ++ "\"") != null);
+    out.clearRetainingCapacity();
+    try kanit.monitor.history(testing.allocator, &out.writer, s.path, 10, false);
+    try testing.expect(std.mem.endsWith(u8, out.written(), "  " ++ "x" ** 100 ++ "\n"));
+}
+
 test "[edge] - [run]: program output becomes valid UTF-8 and cuts never split a character" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

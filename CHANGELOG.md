@@ -38,6 +38,7 @@ Two changes need action:
 - `kanit prepare -o FILE` and `kanit init --template FILE` name the file in the commands to type next.
 - `kanit clean --dry-run` leaves records in `.workz/` where they are, instead of moving them to `.kanit/`.
 - Messages say what kanit does: `prepare` lists `version` among the keys that take `{name:q}`, `status --history=x` asks for a number, `logs` names the missing records in a directory without launches, and counts of one read as one.
+- `kanit status --json` of a running launch has the `v` of `summary.json`, and `kanit status --history --json` gives a refused launch's whole error instead of its first 100 bytes.
 
 ## [0.8.0] - 2026-11-15
 
