@@ -741,8 +741,9 @@ fn drawHeader(f: *Frame, t: *const Tracker, ui: *const Ui, end_ns: i128) !void {
         l.sgr(if (std.mem.eql(u8, sh.state, "ready")) green else if (std.mem.eql(u8, sh.state, "loading")) yellow else if (std.mem.eql(u8, sh.state, "failed")) red else dim);
         l.text(sh.state);
         l.sgr(reset);
-        const amount: ?u64 = if (held) sh.live_memory orelse sh.memory_peak else sh.memory_peak;
-        if (amount) |m| l.print("   {s} {s}", .{ size(&mb[0], m), if (held) "held" else "peak" });
+        if (!sh.service and sh.declared_mib > 0) {
+            l.print("   {s}{s}", .{ size(&mb[0], @intFromFloat(@min(sh.declared_mib, 1 << 40) * 1048576.0)), if (held) " held" else "" });
+        } else if (if (held) sh.live_memory orelse sh.memory_peak else sh.memory_peak) |m| l.print("   {s} {s}", .{ size(&mb[0], m), if (held) "held" else "peak" });
         if (sh.users.items.len > 0) l.print(", used by {d} {s}", .{ sh.users.items.len, if (sh.users.items.len == 1) "rule" else "rules" });
         try f.put(&l);
     }

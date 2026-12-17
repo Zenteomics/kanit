@@ -702,6 +702,30 @@ test "[unit] - [views]: graph --users prints a shared input with the rule that l
     try testing.expect(std.mem.indexOf(u8, out.written(), "shared ix  service, 64 MiB held once, idx\n  loaded from build\n  used by use\n") != null);
 }
 
+test "[unit] - [watch]: a mapped shared input shows the size of its files, not the memory its holder was charged" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const loaded = "{\"v\":1,\"time\":\"2026-01-01T00:00:00.000Z\",\"event\":\"launch_started\",\"selected\":1,\"rules\":[\"use\"],\"max_threads\":4,\"max_memory_mib\":2048}\n" ++
+        "{\"v\":1,\"time\":\"2026-01-01T00:00:01.000Z\",\"event\":\"shared_loading\",\"name\":\"ix\",\"path\":\"/w/idx.bin\",\"bytes\":734003200}\n" ++
+        "{\"v\":1,\"time\":\"2026-01-01T00:00:02.000Z\",\"event\":\"shared_loaded\",\"name\":\"ix\",\"bytes\":734003200,\"holder_file_bytes\":1048576}\n";
+    const now = kanit.tracker.parseTime("2026-01-01T00:00:05.000Z").?;
+    for ([_]struct { events: []const u8, want: []const u8 }{
+        .{ .events = loaded, .want = "ix   ready   700 MiB held" },
+        .{ .events = loaded ++ "{\"v\":1,\"time\":\"2026-01-01T00:00:03.000Z\",\"event\":\"shared_released\",\"name\":\"ix\",\"memory_peak\":2097152}\n", .want = "ix   released   700 MiB" },
+    }) |c| {
+        _ = try s.file("events.jsonl", c.events);
+        var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
+        defer t.deinit();
+        _ = try t.update();
+        var ui: kanit.tui.Ui = .{ .color = false };
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 30, now, false);
+        const line = lineWith(out.written(), "ix   r") orelse return error.TestUnexpectedResult;
+        try testing.expect(std.mem.indexOf(u8, line, c.want) != null);
+    }
+}
+
 test "[unit] - [views]: graph --layer all as JSON has the edge kinds of a shared input and its files, and no others" {
     var s = try Scratch.init();
     defer s.deinit();

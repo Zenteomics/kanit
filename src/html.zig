@@ -599,10 +599,10 @@ const Page = struct {
         }
         for (boxes) |b| {
             var users: usize = 0;
-            var peak: ?u64 = null;
+            var held_mib: ?f64 = if (b.mib) |m| @floatFromInt(m) else null;
             for (l.shared()) |v| if (eql(u8, v.name, b.name)) {
                 users = v.users.items.len;
-                peak = v.memory_peak;
+                if (!b.service and v.declared_mib > 0) held_mib = v.declared_mib;
             };
             try w.writeAll("<g><title>");
             try escape(w, b.name);
@@ -613,8 +613,7 @@ const Page = struct {
             try escape(w, b.name);
             try w.print("</text><text class=\"t-sub\" x=\"{d:.1}\" y=\"{d:.1}\">{s}", .{ b.x + 10, top + 34, if (b.service) "service" else "mapped" });
             var buf: [32]u8 = undefined;
-            const held: ?f64 = if (b.mib) |m| @floatFromInt(m) else if (peak) |p| @as(f64, @floatFromInt(p)) / 1048576.0 else null;
-            if (held) |m| {
+            if (held_mib) |m| {
                 var fw: std.Io.Writer = .fixed(&buf);
                 try size(&fw, m);
                 try w.print(" &middot; {s} once", .{fw.buffered()});
