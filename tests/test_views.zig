@@ -702,6 +702,28 @@ test "[unit] - [views]: graph --users prints a shared input with the rule that l
     try testing.expect(std.mem.indexOf(u8, out.written(), "shared ix  service, 64 MiB held once, idx\n  loaded from build\n  used by use\n") != null);
 }
 
+test "[unit] - [views]: graph --users names the rule that writes a mapped shared input" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, head ++ "[shared.ix]\npath = \"idx.bin\"\n\n" ++
+        "[[rules]]\nname = \"build\"\noutput = [\"idx.bin\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"use\"\noutput = [\"u.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"ix\"]\n", &problem);
+    defer wf.deinit();
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
+    defer g.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v = try kanit.views.build(a, &wf, &g, &.{ true, true }, .{ .users = "ix" });
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+
+    try kanit.views.writeText(a, &out.writer, v);
+
+    try testing.expect(std.mem.indexOf(u8, out.written(), "shared ix  mapped, idx.bin\n  loaded from build\n  used by use\n") != null);
+}
+
 test "[unit] - [watch]: a mapped shared input shows the size of its files, not the memory its holder was charged" {
     var s = try Scratch.init();
     defer s.deinit();

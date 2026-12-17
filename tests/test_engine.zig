@@ -254,15 +254,57 @@ test "[unit] - [run]: a rule's budget need counts its request, its client and ea
     const a = arena.allocator();
     var failure: []const u8 = "";
 
-    const sizes = try kanit.run.sharedSizes(testing.allocator, a, &wf, &.{ true, true, false }, &failure);
+    const sizes = try kanit.run.sharedSizes(testing.allocator, a, &wf, &.{ true, true, false }, &.{ true, true, false }, &failure);
 
     try testing.expectEqual(@as(u64, 1), sizes[0].?.mib);
     try testing.expectEqual(@as(u64, 100 + kanit.run.container_client_mib), sizes[1].?.reserve_mib);
     try testing.expect(sizes[2] == null);
     try testing.expectEqual(@as(u64, 10 + 1), kanit.run.neededMib(&wf.rules[0], sizes));
     try testing.expectEqual(@as(u64, 10 + kanit.run.container_client_mib + 1 + 100 + kanit.run.container_client_mib), kanit.run.neededMib(&wf.rules[1], sizes));
-    try testing.expectError(error.Unmeasurable, kanit.run.sharedSizes(testing.allocator, a, &wf, &.{ false, false, true }, &failure));
+    try testing.expectError(error.Unmeasurable, kanit.run.sharedSizes(testing.allocator, a, &wf, &.{ false, false, true }, &.{ false, false, true }, &failure));
     try testing.expectEqualStrings("shared input gone (missing-ref): no such file or directory", failure);
+}
+
+const built_index = head ++ "[shared.ix]\npath = \"idx\"\n\n" ++
+    "[[rules]]\nname = \"index\"\noutput = [\"idx/part\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
+    "[[rules]]\nname = \"use\"\noutput = [\"u.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"ix\"]\n";
+
+test "[unit] - [run]: a shared input is measured now, unless a rule that runs in the launch writes it" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    _ = try s.dir("idx");
+    _ = try s.file("idx/part", "x" ** 5000);
+    var problem: workflow.Problem = .{};
+    defer testing.allocator.free(problem.message);
+    var wf = try loadText(&s, built_index, &problem);
+    defer wf.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var failure: []const u8 = "";
+
+    const rebuilt = try kanit.run.sharedSizes(testing.allocator, a, &wf, &.{ true, true }, &.{ true, true }, &failure);
+    try testing.expectEqual(@as(?usize, 0), rebuilt[0].?.written_by);
+    try testing.expectEqual(@as(u64, 0), rebuilt[0].?.reserve_mib);
+
+    const reused = try kanit.run.sharedSizes(testing.allocator, a, &wf, &.{ true, true }, &.{ false, true }, &failure);
+    try testing.expectEqual(@as(?usize, null), reused[0].?.written_by);
+    try testing.expectEqual(@as(u64, 8192), reused[0].?.bytes);
+    try testing.expectEqual(@as(u64, 1), reused[0].?.reserve_mib);
+}
+
+test "[failure] - [graph]: a rule that writes into a shared input it maps is refused" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var problem: workflow.Problem = .{};
+    defer testing.allocator.free(problem.message);
+    var wf = try helpers.loadTextLines(&s, head ++ "[shared.ix]\npath = \"idx\"\n\n" ++
+        "[[rules]]\nname = \"use\"\noutput = [\"idx/extra\"]\nshell = \"true\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"ix\"]\n", &problem);
+    defer wf.deinit();
+
+    try testing.expectError(error.Invalid, kanit.graph.build(testing.allocator, &wf, &problem));
+
+    try testing.expect(std.mem.endsWith(u8, problem.message, ": rule use uses shared input 'ix' and writes idx/extra in it; the input would be mapped before the file exists"));
 }
 
 test "[unit] - [cgroup]: counters are read from the cgroup files, and a missing file reads as unknown" {

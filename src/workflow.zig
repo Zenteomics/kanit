@@ -170,6 +170,12 @@ pub const Workflow = struct {
         return null;
     }
 
+    pub fn writesShared(self: *const Workflow, rule: usize, shared: usize) bool {
+        const path = self.shared[shared].path_abs orelse return false;
+        for (self.rules[rule].output_abs) |o| if (within(path, o)) return true;
+        return false;
+    }
+
     pub fn sharedIndex(self: *const Workflow, name: []const u8) ?usize {
         for (self.shared, 0..) |s, i| if (std.mem.eql(u8, s.name, name)) return i;
         return null;
@@ -1283,17 +1289,6 @@ fn checkRules(gpa: Allocator, wf: *const Workflow, problem: *Problem, files: boo
         }
     }
     problem.current_line = 0;
-    shareds: for (wf.shared) |s| {
-        const sp = s.path_abs orelse continue;
-        if (s.isService()) continue;
-        var oit = outputs.iterator();
-        while (oit.next()) |e| {
-            if (within(sp, e.key_ptr.*)) {
-                try problem.add(gpa, "shared input '{s}' contains the output of rule {s}", .{ s.name, e.value_ptr.* });
-                continue :shareds;
-            }
-        }
-    }
     if (problem.count > prior) return error.Invalid;
 }
 

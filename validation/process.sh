@@ -335,6 +335,16 @@ new container-version-reuse
 v1=".kanit/launches/$(jq -r .launch s1.json)/versions.json"
 v2=".kanit/launches/$(jq -r .launch s2.json)/versions.json"
 check "a launch takes a container version an earlier launch recorded for the same image ID and command, without starting the container" '[ "$(jq -r ".commands[0].status" "$v2")" = completed ] && [ "$(jq -r ".commands[0].output" "$v1")" = "$(jq -r ".commands[0].output" "$v2")" ] && [ -n "$(jq -r ".commands[0].output" "$v1")" ]'
+
+new container-shared-built
+{ header container-shared-built
+  printf '[shared.ix]\npath = "ix.bin"\n\n'
+  rule index '[]' '["ix.bin"]' '"head -c 20M /dev/urandom > ix.bin"'
+  srule c1 '[]' '["c1.txt"]' '"cksum < ix.bin > c1.txt"' ix
+  srule c2 '[]' '["c2.txt"]' '"cksum < ix.bin > c2.txt"' ix
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s.json
+check "container rules read an index that a host rule of the same launch wrote, loaded once" '[ "$(status_of s.json completed)" = 3 ] && [ "$(loads)" = 1 ] && [ "$(cat c1.txt)" = "$(cksum < ix.bin)" ] && cmp -s c1.txt c2.txt'
 else skip "container rules (needs rootless Podman with $img)"; fi
 fi
 
@@ -1000,6 +1010,32 @@ mkdir many && for i in $(seq 200); do echo "$i" > "many/f$i"; done
 printf '[workflow]\nname = "shared"\nversion = "1"\n\n[shared.many]\npath = "many"\n\n[[rules]]\nname = "m"\noutput = ["m.txt"]\nshell = "touch m.txt"\n[rules.resources]\nmemory = "64M"\nshared = ["many"]\n' > many.toml
 (ulimit -n 128; "$kanit" run many.toml "${iso[@]}" -q --json > m.json 2> m.err)
 check "a shared input of more files than the descriptor limit loads" '[ "$(status_of m.json completed)" = 1 ] && grep -q "\"shared_loaded\"" "$(last_launch)/events.jsonl"'
+
+new shared-built
+size=48M
+built() {
+  printf '[workflow]\nname = "shared-built"\nversion = "1"\n\n[shared.ix]\npath = "idx"\n\n[[rules]]\nname = "index"\noutput = ["idx/part.bin"]\nshell = "head -c %s /dev/urandom > idx/part.bin"\nmemory = "32M"\n\n' "$size"
+  for i in 1 2 3; do
+    printf '[[rules]]\nname = "use%s"\noutput = ["u%s.txt"]\nshell = "cksum idx/part.bin > u%s.txt; sleep 0.3"\n[rules.resources]\nmemory = "32M"\nshared = ["ix"]\n\n' $i $i $i
+  done
+}
+built > wf.toml
+"$kanit" plan wf.toml --budget --max-threads 4 --max-memory 200M > pb.txt
+prc=$?
+"$kanit" run wf.toml --max-threads 4 --max-memory 200M -q --json > s1.json
+ev="$(last_launch)/events.jsonl"
+check "an index that a rule writes is shared by its users in the same launch: loaded once after it, measured then, and protected" '[ $prc = 0 ] && grep -q "^shared ix: measured once rule index has written it$" pb.txt && [ "$(status_of s1.json completed)" = 4 ] && [ "$(grep -c "\"shared_loaded\"" "$ev")" = 1 ] && [ "$(jq -r "select(.event == \"shared_loading\") | .bytes" "$ev")" = $((48 * 1024 * 1024)) ] && jq -e "select(.event == \"memory_protected\") | select(.ok and .memory_low_mib == 48)" "$ev" > /dev/null && [ "$(sort -u u1.txt u2.txt u3.txt | wc -l)" = 1 ]'
+"$kanit" run wf.toml --max-threads 4 --max-memory 200M -q --json > s2.json
+size=96M; built > wf.toml
+"$kanit" run wf.toml --max-threads 4 --max-memory 200M -q --json > s3.json
+ev="$(last_launch)/events.jsonl"
+check "a built index is reused with its users, and one built again at another size is measured again" '[ "$(status_of s2.json reused)" = 4 ] && [ "$(status_of s3.json completed)" = 4 ] && [ "$(jq -r "select(.event == \"shared_loading\") | .bytes" "$ev")" = $((96 * 1024 * 1024)) ]'
+size=180M; built > wf.toml
+"$kanit" run wf.toml --max-threads 4 --max-memory 200M -k -q --json > s4.json 2> /dev/null
+rc=$?
+check "an index that turns out larger than the budget fails its users with both sizes, and keeps the index" '[ $rc = 1 ] && [ "$(status_of s4.json completed)" = 1 ] && [ "$(status_of s4.json failed)" = 3 ] && jq -r ".failures[0].reason" s4.json | grep -q "^it needs 1 thread and 212 MiB, 180 MiB of it for shared input ix; the run allows 4 threads and 200 MiB$" && ! grep -q "\"shared_loading\"" "$(last_launch)/events.jsonl"'
+"$kanit" run wf.toml --max-threads 4 --max-memory 300M -q --json > s5.json
+check "a larger budget then runs only the users of the index" '[ "$(status_of s5.json completed)" = 3 ] && [ "$(status_of s5.json reused)" = 1 ]'
 
 new samples
 { header samples; rule busy '[]' '["b.txt"]' '"x=$(head -c 100M /dev/zero | tr -c a a); timeout 6 sh -c \"while :; do :; done\" || true; touch b.txt"' | sed 's/memory = "64M"/memory = "512M"/'; } > wf.toml

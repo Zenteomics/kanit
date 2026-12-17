@@ -936,6 +936,24 @@ test "[edge] - [plan]: a budget lists ten rules that do not fit and counts one m
     try testing.expect(std.mem.indexOf(u8, out.written(), "does not fit: r9 needs 1 thread and 64 MiB\nand 1 more rule that does not fit\nlargest: ") != null);
 }
 
+test "[unit] - [plan]: a budget says which rule writes a shared input whose size is not known yet" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, head ++ "[shared.ref]\npath = \"ref.bin\"\n\n[[rules]]\nname = \"index\"\noutput = [\"ref.bin\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"r\"\noutput = [\"r.txt\"]\nshell = \"touch r.txt\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"ref\"]\n", &problem);
+    defer wf.deinit();
+    var out: std.Io.Writer.Allocating = .init(a);
+
+    const refused = try plan.printBudget(testing.allocator, a, &out.writer, &wf, &.{ true, true }, 0, .{ .threads = 2, .memory_mib = 100, .defaults = false });
+
+    try testing.expectEqual(@as(usize, 0), refused);
+    try testing.expectEqualStrings("\nbudget: 2 threads, 100 MiB\nshared ref: measured once rule index has written it\nlargest: index needs 1 thread and 1.0 MiB with the shared inputs measured now\nevery rule fits, not counting what is yet to be written\n", out.written());
+}
+
 test "[failure] - [plan]: a budget names a shared input it cannot measure and refuses the launch" {
     var s = try Scratch.init();
     defer s.deinit();

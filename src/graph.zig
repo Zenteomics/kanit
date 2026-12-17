@@ -82,7 +82,7 @@ pub fn build(gpa: Allocator, wf: *const workflow.Workflow, cycle_message: *workf
         return error.Cycle;
     }
     g.order = order.items;
-    try checkServiceInputs(gpa, wf, &g, cycle_message);
+    try checkSharedWriters(gpa, wf, &g, cycle_message);
     return g;
 }
 
@@ -141,10 +141,9 @@ fn isBelow(dir: []const u8, path: []const u8) bool {
     return path.len > dir.len + 1 and std.mem.startsWith(u8, path, dir) and path[dir.len] == '/';
 }
 
-fn checkServiceInputs(gpa: Allocator, wf: *const workflow.Workflow, g: *const Graph, problem: *workflow.Problem) !void {
+fn checkSharedWriters(gpa: Allocator, wf: *const workflow.Workflow, g: *const Graph, problem: *workflow.Problem) !void {
     for (wf.shared) |s| {
         const sp = s.path_abs orelse continue;
-        if (!s.isService()) continue;
         for (wf.rules, 0..) |r, u| {
             const joins = for (r.shared) |name| {
                 if (std.mem.eql(u8, name, s.name)) break true;
@@ -154,7 +153,8 @@ fn checkServiceInputs(gpa: Allocator, wf: *const workflow.Workflow, g: *const Gr
                 problem.current_line = r.line;
                 defer problem.current_line = 0;
                 const out = std.mem.trimStart(u8, o.path[wf.root.len..], "/");
-                return problem.set(gpa, "rule {s} joins service '{s}' and writes {s}, which the service loads; the service would start before the file exists", .{ r.name, s.name, out });
+                if (s.isService()) return problem.set(gpa, "rule {s} joins service '{s}' and writes {s}, which the service loads; the service would start before the file exists", .{ r.name, s.name, out });
+                return problem.set(gpa, "rule {s} uses shared input '{s}' and writes {s} in it; the input would be mapped before the file exists", .{ r.name, s.name, out });
             };
         }
     }

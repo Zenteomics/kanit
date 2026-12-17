@@ -132,9 +132,8 @@ An entry with `container` is a service:
 | `mounts`    | table    | none     | host path = path in the image    |
 
 - `path` is also an input of every rule that uses the shared input.
-- A file input's `path` may not hold the output of a rule, since its pages are measured when a launch starts.
 - Every file in a file input is mapped: a FIFO, socket or device in it refuses the launch.
-- A service's `path` may: the rules writing there run before the service's users, which may not write there themselves.
+- Rules can write a shared input's `path`, or files inside it. They run before the rules that use the input, which may not write there themselves.
 - `command`, `memory`, `timeout`, `retries` and `mounts` belong to services only.
 - See [Shared inputs](Resources-and-Scheduling.md#shared-inputs) and [Shared services](Containers-and-Services.md#shared-services).
 
@@ -242,6 +241,6 @@ The file `kanit prepare TEMPLATE --params FILE` reads beside a template, so one 
 `kanit validate` checks everything above and the graph: every key, every value, every name, unique outputs, and the absence of cycles. Some things are checked only when a launch starts, because they depend on the machine and the files, and only for the selected rules:
 
 - An input that no rule produces must exist; otherwise `kanit run` refuses with `missing input of rule NAME: PATH`, naming the directory input paths are relative to, and `kanit plan` shows `input missing: PATH`.
-- The path of every shared file input must exist and be readable; otherwise `kanit run` refuses with `shared input NAME (PATH): ...`.
+- The path of every shared file input that no rule of the launch writes must exist and be readable; otherwise `kanit run` refuses with `shared input NAME (PATH): ...`.
 - Every container image must be available locally; otherwise `kanit run` refuses with `container image NAME is not available locally; kanit does not pull images`.
 - Every rule that runs must fit the budget of the launch, while a rule that is reused needs none; otherwise `kanit run` refuses with `rule NAME requests N threads; the run allows M`, or `rule NAME needs N MiB; the run allows M MiB`, which names what N includes beside the request: shared inputs, and the Podman client of a container rule.

@@ -6,6 +6,12 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Shared inputs built in the same launch** (`[shared.NAME]`): a rule can write the index that other rules share, so one workflow builds and uses it.
+  - kanit measures the index once it is written, and loads it once for all its users.
+  - `plan --budget` names the rule that writes it, and an index too large for the budget fails its users with both sizes.
+
 ### Changed
 
 - **Numbers without a cap** (`retries`, `threads`, `max`, `priority`, `memory`, `--retry`, `--interval`): each takes any value its count can hold. Retries stopped at 3, threads at 4096, and names at 161 characters.

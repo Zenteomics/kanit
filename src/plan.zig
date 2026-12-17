@@ -449,16 +449,22 @@ pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const w
     }
 
     var failure: []const u8 = "";
-    const shared = run.sharedSizes(gpa, a, wf, runs, &failure) catch |err| switch (err) {
+    const shared = run.sharedSizes(gpa, a, wf, runs, runs, &failure) catch |err| switch (err) {
         error.Unmeasurable => {
             try w.print("cannot measure {s}: run would refuse the launch\n", .{failure});
             return 1;
         },
         else => return err,
     };
+    var unwritten: usize = 0;
     for (wf.shared, shared) |s, z| {
         const size = z orelse continue;
         try w.print("shared {s}: ", .{s.name});
+        if (size.written_by) |i| {
+            try w.print("measured once rule {s} has written it\n", .{wf.rules[i].name});
+            unwritten += 1;
+            continue;
+        }
         try units.size(w, @floatFromInt(size.reserve_mib));
         try w.print(" held once{s}\n", .{if (s.memory_mib != null) ", with its Podman client" else ""});
     }
@@ -484,11 +490,11 @@ pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const w
     if (largest) |i| {
         try w.print("largest: {s} needs {d} {s} and ", .{ wf.rules[i].name, wf.rules[i].threads, if (wf.rules[i].threads == 1) "thread" else "threads" });
         try units.size(w, @floatFromInt(largest_need));
-        try w.writeAll(" with its shared inputs\n");
+        try w.writeAll(if (unwritten > 0) " with the shared inputs measured now\n" else " with its shared inputs\n");
     }
     if (refused > 0) {
         try units.count(w, refused, "rule does", "rules do");
         try w.writeAll(" not fit: run would refuse the launch\n");
-    } else try w.writeAll("every rule fits\n");
+    } else try w.writeAll(if (unwritten > 0) "every rule fits, not counting what is yet to be written\n" else "every rule fits\n");
     return refused;
 }

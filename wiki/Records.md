@@ -180,7 +180,7 @@ The `cgroup` object holds:
 
 Launch events:
 
-- `launch_started`: `launch`, `selected`, `rules`, `max_threads`, `max_memory_mib`, `min_free_disk_mib`, `jobs`, `isolation`, `cgroup`, `shared`, `checks_s`.
+- `launch_started`: `launch`, `selected`, `rules`, `max_threads`, `max_memory_mib`, `min_free_disk_mib`, `jobs`, `isolation`, `cgroup`, `shared`, `checks_s`. Each entry of `shared` has `name`, `path`, `container` and `bytes`, which is null for an input that a rule of the launch writes.
 - `launch_refused`: `reason`.
 - `launch_ending`: no fields. Every rule has ended, and the launch writes its records; `control` commands sent from here on are answered with `the launch is ending` and not applied.
 - `launch_finished`: `status`, `counts`, `elapsed_s`, `error`; a refused launch counts every selected rule as `not_started`.

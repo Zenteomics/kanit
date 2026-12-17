@@ -73,7 +73,7 @@ Prints whether a run would run or reuse each selected rule, and why ([reasons](R
 | `--pass-env`       | NAME     | as `run --pass-env` would; repeatable      |
 | `--threads`        | STEP=N   | as `run --threads` would; repeatable       |
 
-`--budget` then checks the threads of each rule that would run, a reused rule needing none, and its memory with its shared inputs, each counted once, and a container rule's Podman client, against the budget a launch with the same `--max-threads` and `--max-memory` would have: it names each rule that does not fit, a shared input it cannot measure, and the largest need, and exits 1 when `run` would refuse the launch.
+`--budget` then checks the threads of each rule that would run, a reused rule needing none, and its memory with its shared inputs, each counted once, and a container rule's Podman client, against the budget a launch with the same `--max-threads` and `--max-memory` would have: it names each rule that does not fit, a shared input it cannot measure, a shared input that a rule still has to write, and the largest need, and exits 1 when `run` would refuse the launch.
 
 ## explain
 
@@ -100,7 +100,7 @@ Shows the selected rules and what links them, in layers: as text on a terminal, 
 | `--users`  | NAME     |         | a shared input, its writers and its users       |
 | `--format` | FORMAT   | text    | `text`, `dot` or `json`; `dot` off a terminal   |
 
-- `rules` links each rule to the rules that read its outputs, naming the file; `files` puts the files between them, with each written file inside a directory input linked to it; `resources` adds each shared input, the rules that write what a service loads (`loads`) and the rules that map or join it, and each resource group with the units its rules take; `all` is `files` and `resources`.
+- `rules` links each rule to the rules that read its outputs, naming the file; `files` puts the files between them, with each written file inside a directory input linked to it; `resources` adds each shared input, the rules that write it (`loads`) and the rules that map or join it, and each resource group with the units its rules take; `all` is `files` and `resources`.
 - `--focus +RULE` keeps RULE and every rule it depends on, `RULE+` the rules depending on it, `+RULE+` both, and a number limits the levels: `2+RULE`, `RULE+1`.
 - Give at most one of `--focus`, `--why` and `--users`. `--why` follows only the rules `--target` selects, and exits 1 when no path leads from FROM to TO. A rule named with digits makes some `--focus` texts read two ways, such as `12+`: the reading that names a rule of the workflow wins.
 - JSON follows the Cytoscape elements shape: `{"elements": {"nodes": [{"data": ...}], "edges": [{"data": ...}]}}`, each node with `id`, `kind` (`rule`, `step`, `file`, `shared`, `group`) and `label`, each edge with `source`, `target` and `kind` (`input`, `produces`, `consumes`, `within`, `maps`, `joins`, `loads`, `takes`).

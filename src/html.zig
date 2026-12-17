@@ -516,7 +516,7 @@ const Page = struct {
             height = res_top + rh + margin;
         }
 
-        if (boxes.len > 0) try w.writeAll("<p class=\"layers\"><input type=\"checkbox\" id=\"layer-shared\" checked><label for=\"layer-shared\">shared inputs: each held once, the steps using it, the step writing what a service loads</label></p>\n");
+        if (boxes.len > 0) try w.writeAll("<p class=\"layers\"><input type=\"checkbox\" id=\"layer-shared\" checked><label for=\"layer-shared\">shared inputs: each held once, the steps using it, the step writing it</label></p>\n");
         try w.writeAll("<div class=\"wide\">");
         try w.print("<div class=\"drawing\" style=\"aspect-ratio:{d:.0}/{d:.0};min-width:{d:.0}px\">", .{ width, height, @min(width, 900) });
         try w.print("<svg viewBox=\"0 0 {d:.0} {d:.0}\" style=\"min-width:{d:.0}px\" role=\"img\" aria-label=\"The pipeline: {d} {s}\">\n", .{ width, height, @min(width, 900), l.steps.len, units.plural(l.steps.len, "step", "steps") });
@@ -541,7 +541,7 @@ const Page = struct {
         try w.writeAll("<ul class=\"legend\"><li><i class=\"st-completed\"></i>done in this launch</li><li><i class=\"st-reused\"></i>reused from an earlier launch</li>");
         try w.writeAll("<li><i class=\"st-running\"></i>running</li><li><i class=\"st-waiting\"></i>ready, waiting for resources</li><li><i class=\"st-pending\"></i>not ready, or not run</li>");
         try w.writeAll("<li><i class=\"st-failed\"></i>failed</li><li><i class=\"st-blocked\"></i>blocked by a failure</li><li><i class=\"st-cancelled\"></i>cancelled</li>");
-        if (boxes.len > 0) try w.writeAll("<li class=\"res\"><i class=\"key-shared\"></i>uses a shared input</li><li class=\"res\"><i class=\"key-loads\"></i>writes what a service loads</li>");
+        if (boxes.len > 0) try w.writeAll("<li class=\"res\"><i class=\"key-shared\"></i>uses a shared input</li><li class=\"res\"><i class=\"key-loads\"></i>writes a shared input</li>");
         try w.print("<li>left edge: the {s}, as in every figure</li></ul>\n", .{self.groupLabel()});
         if (l.reused_unrecorded > 0) try w.print("<p class=\"lead\" style=\"margin-top:10px\">{d} reused {s} no run left in the records: the launch that made {s} outputs was cleaned up.</p>\n", .{ l.reused_unrecorded, if (l.reused_unrecorded == 1) "rule has" else "rules have", if (l.reused_unrecorded == 1) "its" else "their" });
         try self.endFigure();
@@ -560,16 +560,14 @@ const Page = struct {
         const l = self.l;
         const wf = l.wf orelse return &.{};
         var out: std.ArrayList(SharedBox) = .empty;
-        for (wf.shared) |s| {
+        for (wf.shared, 0..) |s, shi| {
             var users: std.ArrayList(usize) = .empty;
             var loaders: std.ArrayList(usize) = .empty;
             for (wf.rules, 0..) |r, i| {
                 if (i >= l.rules.len or !l.rules[i].selected) continue;
                 const si = l.rules[i].step;
                 for (r.shared) |n| if (eql(u8, n, s.name) and std.mem.indexOfScalar(usize, users.items, si) == null) try users.append(self.a, si);
-                if (s.isService()) if (s.path_abs) |sp| for (r.output_abs) |o| {
-                    if (workflow.within(sp, o) and !eql(u8, sp, o) and std.mem.indexOfScalar(usize, loaders.items, si) == null) try loaders.append(self.a, si);
-                };
+                if (wf.writesShared(i, shi) and std.mem.indexOfScalar(usize, loaders.items, si) == null) try loaders.append(self.a, si);
             }
             if (users.items.len == 0) continue;
             try out.append(self.a, .{ .name = s.name, .service = s.isService(), .mib = s.memory_mib, .users = users.items, .loaders = loaders.items });

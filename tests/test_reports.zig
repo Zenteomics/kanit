@@ -1271,6 +1271,59 @@ test "[unit] - [report]: the html page draws each shared input under the pipelin
     try testing.expect(std.mem.indexOf(u8, page, "class=\"wire wire-loads\"") != null);
 }
 
+test "[unit] - [report]: the html page wires a mapped shared input to the step that writes it and shows the size of its files" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const launch = try s.dir("launch");
+    _ = try s.dir("launch/attempts");
+    _ = try s.file("launch/workflow",
+        \\[workflow]
+        \\name = "built"
+        \\version = "1"
+        \\
+        \\[shared.ix]
+        \\path = "idx.bin"
+        \\
+        \\[[rules]]
+        \\name = "build"
+        \\output = ["idx.bin"]
+        \\shell = "true"
+        \\memory = "1M"
+        \\
+        \\[[rules]]
+        \\name = "use"
+        \\output = ["u.txt"]
+        \\shell = "true"
+        \\memory = "1M"
+        \\[rules.resources]
+        \\shared = ["ix"]
+        \\
+    );
+    var info: [256]u8 = undefined;
+    _ = try s.file("launch/launch.json", try std.fmt.bufPrint(&info, "{{\"workdir\":\"{s}\",\"max_threads\":4,\"max_memory_mib\":1024}}", .{s.path}));
+    _ = try s.file("launch/summary.json",
+        \\{"status":"completed","elapsed_s":3.0,"selected":2,"counts":{"completed":2}}
+    );
+    _ = try s.file("launch/events.jsonl",
+        \\{"time":"2026-01-01T00:00:00.000Z","event":"launch_started","selected":2,"max_threads":4,"max_memory_mib":1024,"rules":["build","use"]}
+        \\{"time":"2026-01-01T00:00:01.000Z","event":"shared_loading","name":"ix","path":"idx.bin","bytes":734003200}
+        \\{"time":"2026-01-01T00:00:01.500Z","event":"shared_loaded","name":"ix","bytes":734003200}
+        \\{"time":"2026-01-01T00:00:01.600Z","event":"task_started","rule":"use","attempt":1,"directory":"","shared":["ix"],"threads":1,"memory_mib":1}
+        \\{"time":"2026-01-01T00:00:02.000Z","event":"task_finished","rule":"use","attempt":1,"status":"completed"}
+        \\{"time":"2026-01-01T00:00:02.100Z","event":"shared_released","name":"ix","memory_peak":2097152}
+        \\
+    );
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+
+    try kanit.html.write(testing.allocator, arena.allocator(), &out.writer, launch, null);
+
+    try testing.expect(std.mem.indexOf(u8, out.written(), "mapped &middot; 700 MiB once &middot; 1 user") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "class=\"wire wire-loads\"") != null);
+}
+
 test "[unit] - [methods]: the methods text and JSON name the workflow, the tools with their versions and each step's command" {
     var s = try Scratch.init();
     defer s.deinit();

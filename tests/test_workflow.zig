@@ -130,6 +130,31 @@ test "[unit] - [workflow]: format 1 accepts every rule field and every table" {
     try testing.expectEqual(@as(u64, 1024), wf.rules[1].memory_mib);
 }
 
+test "[unit] - [workflow]: a shared input can be a rule's output, or a folder that rules write into, and its users run after them" {
+    const users = "[[rules]]\nname = \"use\"\noutput = [\"u.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"ix\"]\n" ++
+        "[[rules]]\nname = \"other\"\noutput = [\"index.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n";
+    for ([_][]const u8{
+        "[shared.ix]\npath = \"idx/genome.bin\"\n\n[[rules]]\nname = \"index\"\noutput = [\"idx/genome.bin\"]\nshell = \"true\"\nmemory = \"1M\"\n",
+        "[shared.ix]\npath = \"idx\"\n\n[[rules]]\nname = \"index\"\noutput = [\"idx/a.bin\", \"idx/b.bin\"]\nshell = \"true\"\nmemory = \"1M\"\n",
+    }) |text| {
+        var s = try Scratch.init();
+        defer s.deinit();
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        var problem: workflow.Problem = .{};
+        var wf = try loadText(&s, try std.mem.concat(arena.allocator(), u8, &.{ head, text, users }), &problem);
+        defer wf.deinit();
+        var g = try kanit.graph.build(testing.allocator, &wf, &problem);
+        defer g.deinit();
+
+        try testing.expect(wf.writesShared(0, 0));
+        try testing.expect(!wf.writesShared(1, 0));
+        try testing.expect(!wf.writesShared(2, 0));
+        try testing.expectEqualSlices(usize, &.{0}, g.parents[1]);
+        try testing.expectEqual(@as(usize, 0), g.parents[2].len);
+    }
+}
+
 test "[unit] - [workflow]: a shared input's path is an input of the rules that use it" {
     var s = try Scratch.init();
     defer s.deinit();

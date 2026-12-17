@@ -1,8 +1,8 @@
 //! `kanit graph`: views of the rule graph in layers. The rules layer shows
 //! which rules feed which; the files layer puts the files between them; the
 //! resources layer adds the shared inputs, each held once, with the rules
-//! that map or join them and the rules writing what a service loads, and
-//! the resource groups with the units each rule takes. A view can collapse
+//! that map or join them and the rules writing them, and the resource
+//! groups with the units each rule takes. A view can collapse
 //! the samples of each step into one node, focus on a rule with its
 //! upstream or downstream rules, follow one path between two rules, or show
 //! the producers and users of one shared input. It prints DOT, JSON in the
@@ -114,7 +114,7 @@ fn chosen(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, mas
     }
     if (opts.users) |name| {
         const si = wf.sharedIndex(name) orelse return error.UnknownShared;
-        for (sel, wf.rules, 0..) |*s, r, i| s.* = s.* and (usesShared(r, name) or loads(wf, i, si));
+        for (sel, wf.rules, 0..) |*s, r, i| s.* = s.* and (usesShared(r, name) or wf.writesShared(i, si));
     }
     if (opts.why) |pair| {
         const path = try whyPath(a, wf, g, mask, pair[0], pair[1]);
@@ -140,14 +140,6 @@ fn walk(a: Allocator, next: []const []const usize, start: usize, depth: u32, kee
 
 fn usesShared(r: workflow.Rule, name: []const u8) bool {
     for (r.shared) |s| if (eql(u8, s, name)) return true;
-    return false;
-}
-
-fn loads(wf: *const workflow.Workflow, i: usize, si: usize) bool {
-    const s = wf.shared[si];
-    if (!s.isService()) return false;
-    const sp = s.path_abs orelse return false;
-    for (wf.rules[i].output_abs) |o| if (workflow.within(sp, o)) return true;
     return false;
 }
 
@@ -285,7 +277,7 @@ pub fn build(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, 
                     .path = if (s.path_abs) |p| workflow.keyPath(wf.root, p) else null,
                     .memory_mib = s.memory_mib,
                 });
-                for (g.order) |p| if (sel[p] and loads(wf, p, si))
+                for (g.order) |p| if (sel[p] and wf.writesShared(p, si))
                     try Add.edge(a, &edges, &edge_ids, .{ .source = unit[p], .target = id, .kind = .loads });
             }
             try Add.edge(a, &edges, &edge_ids, .{ .source = id, .target = unit[i], .kind = if (s.isService()) .joins else .maps });

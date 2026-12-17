@@ -269,6 +269,8 @@ const Holder = struct {
     bytes: u64,
     mib: u64,
     reserve_mib: u64,
+    measured: bool = true,
+    writers: []const usize = &.{},
     users: u32 = 0,
     st: HolderState = .idle,
     pid: linux.pid_t = 0,
@@ -391,6 +393,8 @@ const Engine = struct {
     next_page_ns: i128 = 0,
     leftover_cgroups: std.ArrayList([]const u8) = .empty,
     helpers: std.ArrayList(linux.pid_t) = .empty,
+    protects: std.ArrayList(struct { pid: linux.pid_t, mib: u64 }) = .empty,
+    path_env: []const u8,
     finished: usize = 0,
     selected: usize = 0,
     previous_bytes: u64 = 0,
@@ -704,9 +708,14 @@ const Engine = struct {
     fn neverFits(self: *Engine, i: usize) ?[]const u8 {
         const r = self.rule(i);
         var mib = self.reservedOf(i);
-        for (r.shared_index) |hi| mib += self.holders[hi].reserve_mib;
+        var largest: ?usize = null;
+        for (r.shared_index) |hi| {
+            mib += self.holders[hi].reserve_mib;
+            if (largest == null or self.holders[hi].reserve_mib > self.holders[largest.?].reserve_mib) largest = hi;
+        }
         if (!schedule.neverFits(self.budget, r.threads, mib)) return null;
-        return std.fmt.allocPrint(self.a, "it needs {d} {s} and {d} MiB; the run allows {d} {s} and {d} MiB", .{ r.threads, units.plural(r.threads, "thread", "threads"), mib, self.budget.threads, units.plural(self.budget.threads, "thread", "threads"), self.budget.memory_mib }) catch "it needs more than the run allows";
+        const part: []const u8 = if (largest) |hi| std.fmt.allocPrint(self.a, ", {d} MiB of it for shared input {s}", .{ self.holders[hi].reserve_mib, self.wf.shared[hi].name }) catch "" else "";
+        return std.fmt.allocPrint(self.a, "it needs {d} {s} and {d} MiB{s}; the run allows {d} {s} and {d} MiB", .{ r.threads, units.plural(r.threads, "thread", "threads"), mib, part, self.budget.threads, units.plural(self.budget.threads, "thread", "threads"), self.budget.memory_mib }) catch "it needs more than the run allows";
     }
 
     fn blocker(self: *Engine, i: usize) ?[]const u8 {
@@ -794,6 +803,11 @@ const Engine = struct {
         std.mem.sortUnstable(usize, ready.items, self.order(), schedule.Order.before);
         for (ready.items) |i| {
             if (self.stopping) break;
+            if (try self.unmeasurable(i)) |why| {
+                try self.setWait(i, null);
+                self.endUnstarted(i, false, null, .failed, why);
+                continue;
+            }
             if (self.neverFits(i)) |why| {
                 try self.setWait(i, null);
                 self.endUnstarted(i, false, null, .failed, why);
@@ -1182,6 +1196,48 @@ const Engine = struct {
     }
 
     // --- Shared input holders ---
+
+    fn unmeasurable(self: *Engine, i: usize) !?[]const u8 {
+        var grew = false;
+        for (self.rule(i).shared_index) |hi| {
+            const h = &self.holders[hi];
+            if (h.measured or h.held) continue;
+            var why: []const u8 = "";
+            const size = mappedSize(self.gpa, self.a, self.wf.shared[hi], &why) catch |err| switch (err) {
+                error.Unmeasurable => {
+                    if (grew) self.protectShared();
+                    return why;
+                },
+                else => return err,
+            };
+            grew = grew or size.mib != h.mib;
+            h.bytes = size.bytes;
+            h.mib = size.mib;
+            h.reserve_mib = size.reserve_mib;
+            h.measured = true;
+        }
+        if (grew) self.protectShared();
+        return null;
+    }
+
+    fn protectShared(self: *Engine) void {
+        const tree = self.tree orelse return;
+        var mib: u64 = 0;
+        for (self.holders) |h| mib += h.mib;
+        const argv = protectArgv(self.gpa, self.a, tree, mib, self.path_env) orelse return;
+        const spec: process.Spec = .{ .path = (self.a.dupeZ(u8, argv[0]) catch return).ptr, .argv = (process.Vec.init(self.a, argv) catch return).items.ptr, .envp = self.envp.items.ptr, .cwd = "/", .stdin = self.devnull, .stdout = self.devnull, .stderr = self.devnull };
+        const pid = process.spawn(&spec) catch return;
+        self.protects.append(self.gpa, .{ .pid = pid, .mib = mib }) catch return self.helper(pid);
+    }
+
+    fn protected(self: *Engine, rp: process.Reaped) bool {
+        for (self.protects.items, 0..) |p, k| if (p.pid == rp.pid) {
+            self.events.emit("memory_protected", .{ .memory_low_mib = p.mib, .ok = rp.exitCode() == @as(?u8, 0) });
+            _ = self.protects.swapRemove(k);
+            return true;
+        };
+        return false;
+    }
 
     fn startHolder(self: *Engine, hi: usize) !void {
         self.holders[hi].starts += 1;
@@ -1617,6 +1673,9 @@ const Engine = struct {
 
         if (ok) {
             self.setStatus(i, .completed);
+            for (self.holders) |*h| if (std.mem.indexOfScalar(usize, h.writers, i) != null) {
+                h.measured = false;
+            };
             self.settled(i);
             self.releaseShared(i);
             released = true;
@@ -2417,7 +2476,7 @@ const Engine = struct {
 
     fn awaitHelpers(self: *Engine, limit_s: u64) void {
         const until = sys.monoNs() + @as(i128, limit_s) * std.time.ns_per_s;
-        while (self.helpers.items.len > 0 and sys.monoNs() < until) {
+        while (self.helpers.items.len + self.protects.items.len > 0 and sys.monoNs() < until) {
             var fds = [_]linux.pollfd{.{ .fd = self.sigfd, .events = linux.POLL.IN, .revents = 0 }};
             process.wait(&fds, until);
             _ = process.readSignals(self.sigfd);
@@ -2442,7 +2501,7 @@ const Engine = struct {
                 }
             } else if (self.versionOfPid(rp.pid)) |vi| {
                 self.versionExited(vi, rp);
-            } else if (self.keeperEnded(rp)) {
+            } else if (self.keeperEnded(rp) or self.protected(rp)) {
                 continue;
             } else for (self.helpers.items, 0..) |pid, k| {
                 if (pid == rp.pid) {
@@ -2571,13 +2630,13 @@ fn recoverPrevious(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, r
     }
 }
 
-pub const SharedSize = struct { bytes: u64, mib: u64, reserve_mib: u64 };
+pub const SharedSize = struct { bytes: u64, mib: u64, reserve_mib: u64, written_by: ?usize = null };
 
-pub fn sharedSizes(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, runs: []const bool, failure: *[]const u8) ![]?SharedSize {
+pub fn sharedSizes(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, users: []const bool, runs: []const bool, failure: *[]const u8) ![]?SharedSize {
     const out = try a.alloc(?SharedSize, wf.shared.len);
     @memset(out, null);
-    for (wf.rules, runs) |r, run_it| {
-        if (!run_it) continue;
+    for (wf.rules, users) |r, uses| {
+        if (!uses) continue;
         for (r.shared_index) |hi| {
             if (out[hi] != null) continue;
             const s = wf.shared[hi];
@@ -2585,23 +2644,34 @@ pub fn sharedSizes(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, r
                 out[hi] = .{ .bytes = mib * 1024 * 1024, .mib = mib, .reserve_mib = mib + container_client_mib };
                 continue;
             }
-            var failed: ?[]u8 = null;
-            defer if (failed) |f| gpa.free(f);
-            const bytes = state.pageBytes(gpa, s.path_abs.?, &failed) catch |err| switch (err) {
-                error.OutOfMemory => return err,
-                else => {
-                    const why = if (err == error.NotRegularFile)
-                        try std.fmt.allocPrint(a, "{s} is not a regular file, and a shared input maps every file it holds", .{failed.?})
-                    else if (failed) |f| try std.fmt.allocPrint(a, "{s}: {s}", .{ f, sys.errorText(err) }) else sys.errorText(err);
-                    failure.* = try std.fmt.allocPrint(a, "shared input {s} ({s}): {s}", .{ s.name, s.path.?, why });
-                    return error.Unmeasurable;
-                },
-            };
-            const mib = std.math.divCeil(u64, bytes, 1024 * 1024) catch unreachable;
-            out[hi] = .{ .bytes = bytes, .mib = mib, .reserve_mib = mib };
+            const writer = for (runs, 0..) |run_it, w| {
+                if (run_it and wf.writesShared(w, hi)) break w;
+            } else null;
+            if (writer) |w| {
+                out[hi] = .{ .bytes = 0, .mib = 0, .reserve_mib = 0, .written_by = w };
+                continue;
+            }
+            out[hi] = try mappedSize(gpa, a, s, failure);
         }
     }
     return out;
+}
+
+fn mappedSize(gpa: Allocator, a: Allocator, s: workflow.Shared, failure: *[]const u8) !SharedSize {
+    var failed: ?[]u8 = null;
+    defer if (failed) |f| gpa.free(f);
+    const bytes = state.pageBytes(gpa, s.path_abs.?, &failed) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => {
+            const why = if (err == error.NotRegularFile)
+                try std.fmt.allocPrint(a, "{s} is not a regular file, and a shared input maps every file it holds", .{failed.?})
+            else if (failed) |f| try std.fmt.allocPrint(a, "{s}: {s}", .{ f, sys.errorText(err) }) else sys.errorText(err);
+            failure.* = try std.fmt.allocPrint(a, "shared input {s} ({s}): {s}", .{ s.name, s.path.?, why });
+            return error.Unmeasurable;
+        },
+    };
+    const mib = std.math.divCeil(u64, bytes, 1024 * 1024) catch unreachable;
+    return .{ .bytes = bytes, .mib = mib, .reserve_mib = mib };
 }
 
 pub fn neededMib(r: *const workflow.Rule, sizes: []const ?SharedSize) u64 {
@@ -2627,12 +2697,17 @@ fn groupIndex(wf: *const workflow.Workflow, name: []const u8) usize {
     unreachable;
 }
 
-fn protectScope(gpa: Allocator, a: Allocator, tree: cgroup.Tree, mib: u64, path_env: []const u8, envp: *const process.Vec, devnull: sys.Fd) bool {
-    const systemctl = (process.findProgram(gpa, a, path_env, "systemctl") catch return false) orelse return false;
+fn protectArgv(gpa: Allocator, a: Allocator, tree: cgroup.Tree, mib: u64, path_env: []const u8) ?[]const []const u8 {
+    const systemctl = (process.findProgram(gpa, a, path_env, "systemctl") catch return null) orelse return null;
     const unit = std.fs.path.basename(tree.root);
-    const prop = std.fmt.allocPrint(a, "MemoryLow={d}M", .{mib}) catch return false;
+    const prop = std.fmt.allocPrint(a, "MemoryLow={d}M", .{mib}) catch return null;
+    return a.dupe([]const u8, &.{ systemctl, "--user", "set-property", "--runtime", unit, prop }) catch null;
+}
+
+fn protectScope(gpa: Allocator, a: Allocator, tree: cgroup.Tree, mib: u64, path_env: []const u8, envp: *const process.Vec, devnull: sys.Fd) bool {
+    const argv = protectArgv(gpa, a, tree, mib, path_env) orelse return false;
     var status: u32 = 0;
-    _ = process.capture(a, &.{ systemctl, "--user", "set-property", "--runtime", unit, prop }, envp, devnull, &status) catch return false;
+    _ = process.capture(a, argv, envp, devnull, &status) catch return false;
     return true;
 }
 
@@ -2953,11 +3028,11 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     var rebuilt = decide.rebuild.keyIterator();
     while (rebuilt.next()) |i| rebuild[i.*] = true;
     var failure: []const u8 = "";
-    const strict = sharedSizes(gpa, a, wf, runs, &failure) catch |err| switch (err) {
+    const strict = sharedSizes(gpa, a, wf, runs, runs, &failure) catch |err| switch (err) {
         error.Unmeasurable => return refusal.refuse(.invalid, failure),
         else => return err,
     };
-    const sizes = sharedSizes(gpa, a, wf, mask, &failure) catch |err| switch (err) {
+    const sizes = sharedSizes(gpa, a, wf, mask, runs, &failure) catch |err| switch (err) {
         error.Unmeasurable => strict,
         else => return err,
     };
@@ -2979,9 +3054,18 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         }
     }
     const holders = try a.alloc(Holder, wf.shared.len);
-    for (holders, sizes) |*h, z| h.* = if (z) |s| .{ .bytes = s.bytes, .mib = s.mib, .reserve_mib = s.reserve_mib } else .{ .bytes = 0, .mib = 0, .reserve_mib = 0 };
-    const shared_info = try a.alloc(struct { name: []const u8, path: ?[]const u8, container: ?[]const u8, bytes: u64 }, wf.shared.len);
-    for (wf.shared, holders, 0..) |s, h, i| shared_info[i] = .{ .name = s.name, .path = s.path_abs, .container = s.container, .bytes = h.bytes };
+    for (holders, sizes, 0..) |*h, z, hi| {
+        h.* = if (z) |s| .{ .bytes = s.bytes, .mib = s.mib, .reserve_mib = s.reserve_mib, .measured = s.written_by == null } else .{ .bytes = 0, .mib = 0, .reserve_mib = 0, .measured = false };
+        if (wf.shared[hi].isService()) {
+            h.measured = true;
+            continue;
+        }
+        var writers: std.ArrayList(usize) = .empty;
+        for (mask, 0..) |on, i| if (on and wf.writesShared(i, hi)) try writers.append(a, i);
+        h.writers = writers.items;
+    }
+    const shared_info = try a.alloc(struct { name: []const u8, path: ?[]const u8, container: ?[]const u8, bytes: ?u64 }, wf.shared.len);
+    for (wf.shared, holders, 0..) |s, h, i| shared_info[i] = .{ .name = s.name, .path = s.path_abs, .container = s.container, .bytes = if (h.measured) h.bytes else null };
 
     if (tree) |t| {
         var shared_mib: u64 = 0;
@@ -3053,6 +3137,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         },
         .tasks = try a.alloc(Task, wf.rules.len),
         .holders = holders,
+        .path_env = environ.get("PATH") orelse "/usr/bin:/bin",
         .group_reasons = blk: {
             const reasons = try a.alloc([]const u8, wf.groups.len);
             for (wf.groups, reasons) |grp, *s| s.* = try std.fmt.allocPrint(a, "group:{s}", .{grp.name});
@@ -3112,6 +3197,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     defer engine.pending_envs.deinit(gpa);
     defer engine.leftover_cgroups.deinit(gpa);
     defer engine.helpers.deinit(gpa);
+    defer engine.protects.deinit(gpa);
     if (sys.space(gpa, wf.root)) |sp| {
         engine.disk_floor_mib = opts.min_free_disk_mib orelse schedule.diskFloor(sp.total_mib);
         engine.disk_free_mib = sp.free_mib;
@@ -3184,8 +3270,8 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             nreq += 1;
             max_threads_rule = @max(max_threads_rule, r.threads);
         };
-        for (holders) |h| if (h.mib > 0) {
-            requests[nreq] = h.mib;
+        for (holders) |h| if (h.mib > 0 or h.writers.len > 0) {
+            requests[nreq] = if (h.measured) h.mib else max_memory;
             nreq += 1;
         };
         var table = logging.Table.of(selected, widths, requests[0..nreq], max_threads_rule);

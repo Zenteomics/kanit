@@ -21,7 +21,7 @@ A rule whose request alone exceeds the budget can never start, so the launch ref
 kanit: rule assemble requests 32 threads; the run allows 8: raise --max-threads, or lower the rule's threads
 ```
 
-The check covers the rules expected to run, decided as `kanit plan` decides them, and the shared inputs they use. A reused rule needs no task reservation. Shared inputs of other selected rules are also measured where possible, in case those rules need to run after all; unused inputs are not loaded. `kanit plan --budget` previews requests and reuse before a launch ([Command reference](Command-Reference.md#plan)).
+The check covers the rules expected to run, decided as `kanit plan` decides them, and the shared inputs they use. A reused rule needs no task reservation. Shared inputs of other selected rules are also measured where possible, in case those rules need to run after all; unused inputs are not loaded. A shared input that a rule of the launch writes is checked once it is written. `kanit plan --budget` previews requests and reuse before a launch ([Command reference](Command-Reference.md#plan)).
 
 ## When a rule starts
 
@@ -100,9 +100,9 @@ shared = ["index"]
 Before the first rule that uses it starts, kanit starts a holder process that maps every file of `path` and touches each page to populate the page cache. Its size, rounded up to whole pages, counts against the scheduling budget once, however many rules use it. Tools that map their index, such as `bowtie2 --mm`, can share those pages instead of loading private copies. This reservation is not a measurement of physical memory: pages already cached may be charged elsewhere, and memory pressure can reclaim them.
 
 - The holder stays while a rule that has yet to run needs it, and stops after its last user. When a waiting rule needs memory that only an idle holder occupies, the holder gives way.
-- With isolation, kanit requests a run-scope `MemoryLow` equal to the measured shared-input and service sizes and records whether the request succeeded. Protection is best-effort, depends on the cgroup hierarchy and memory pressure, and applies to the scope rather than pinning particular index pages.
+- With isolation, kanit requests a run-scope `MemoryLow` equal to the measured shared-input and service sizes and records whether the request succeeded; it asks again when it has measured an input that a rule wrote. Protection is best-effort, depends on the cgroup hierarchy and memory pressure, and applies to the scope rather than pinning particular index pages.
 - A shared input's path, a mapped file or a service's index, is also an input of every rule that uses it, so rebuilding the index reruns them; there is no need to list it in `input` as well.
-- A shared input may not contain the output of a rule.
+- A rule of the workflow can write a shared input, such as the rule that builds the index. The rules that use it wait for that rule, and kanit measures the files once they are written. An index that turns out too large for the budget fails the rules that use it, with both sizes; the index itself is kept. A rule cannot write into a shared input that it uses.
 
 For an index a tool loads into System V shared memory, such as a STAR genome, use a [shared service](Containers-and-Services.md#shared-services) instead.
 

@@ -71,6 +71,8 @@ kanit: workflow.toml: 4 problems
 
 - `rule NAME lists shared input 'S' twice`: A shared input is held and counted once for a rule. List it once.
 
+- `rule NAME uses shared input 'S' and writes PATH in it`: The input is mapped before the rule starts, so it cannot hold what the rule has yet to write. Write the file somewhere else, or let another rule write it.
+
 - `input manifest entry is not a regular file: PATH`: A manifest digest covers one file's bytes. List the files inside a directory one by one.
 
 - `rule NAME uses the shared service 'S'; only container rules can join a service`: Services share memory through a container's IPC namespace, so the rule needs a `container`.
@@ -112,6 +114,8 @@ The run log names a failure's reason in a few words, quotes the last lines of it
 - `the command could not run in the container (status N): ...`, with N 126 or 127: The command is not in the image, or not executable there. The image's `PATH` applies inside the container, not yours.
 
 - `shared input NAME could not be loaded: ...`: A shared service or file holder failed, so the rules that need it fail too. For a service, its standard error is in `.kanit/launches/<ID>/shared/`.
+
+- `it needs N threads and N MiB, M MiB of it for shared input NAME; the run allows ...`: A rule of this launch wrote the shared input, and it is larger than the budget leaves room for. Raise `--max-memory` and run again: the index is kept, and only the rules that use it run.
 
 - `it needs a rule that did not complete`: The rule is blocked because a rule it depends on failed. Fix that one; with `--keep-going`, the rest of the launch ran on.
 
