@@ -422,6 +422,19 @@ ev="$(last_launch)/events.jsonl"
 check "a rebuilt service index runs the rules that join it again, after the rule that writes it" '[ "$(status_of s1.json completed)" = 2 ] && [ "$(status_of s2.json completed)" = 2 ] && [ "$(cat u.txt)" = v2 ]'
 check "records name the shared input each attempt held and the attempts each holder served" 'jq -e "select(.event == \"task_started\" and .rule == \"use\") | .shared == [\"ix\"]" "$ev" > /dev/null && jq -e "select(.event == \"shared_released\") | .users == 1 and .held_s > 0" "$ev" > /dev/null'
 
+new service-lost
+{ header service-lost
+  service seg '"ipcmk -M 1048576"' 64M
+  srule u1 '[]' '["u1.txt"]' '"touch u1.txt"' seg
+  rule gap '["u1.txt"]' '["gap.txt"]' '"touch gap-started; sleep 3; touch gap.txt"'
+  srule u2 '["gap.txt"]' '["u2.txt"]' '"ipcs -m | grep -q 1048576 && touch u2.txt"' seg
+} > wf.toml
+timeout 60 "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> err.txt &
+wait_until 200 '[ -e gap-started ]'
+podman kill "$(podman ps --quiet --filter "label=kanit.workdir=$PWD" --filter name=-shared-seg-)" > /dev/null
+wait $!
+check "a service that dies while no rule uses it loads again for the next rule" '[ "$(status_of s.json completed)" = 3 ] && [ "$(loads)" = 2 ] && [ "$(leftovers)" = 0 ]'
+
 new service-retry
 { header service-retry
   service seg '"ipcmk -M 1048576"' 64M
@@ -1057,6 +1070,20 @@ rc=$?
 check "an index that turns out larger than the budget fails its users with both sizes, and keeps the index" '[ $rc = 1 ] && [ "$(status_of s4.json completed)" = 1 ] && [ "$(status_of s4.json failed)" = 3 ] && jq -r ".failures[0].reason" s4.json | grep -q "^it needs 1 thread and 212 MiB, 180 MiB of it for shared input ix; the run allows 4 threads and 200 MiB$" && ! grep -q "\"shared_loading\"" "$(last_launch)/events.jsonl"'
 "$kanit" run wf.toml --max-threads 4 --max-memory 300M -q --json > s5.json
 check "a larger budget then runs only the users of the index" '[ "$(status_of s5.json completed)" = 3 ] && [ "$(status_of s5.json reused)" = 1 ]'
+
+new shared-lost
+head -c 1M /dev/zero > ref.bin
+{ header shared-lost
+  printf '[shared.ref]\npath = "ref.bin"\n\n'
+  rule a '[]' '["a.txt"]' '"sleep 1; touch a.txt"'; echo 'shared = ["ref"]'
+  rule c '["a.txt"]' '["c.txt"]' '"sleep 1; touch c.txt"'
+  rule b '["c.txt"]' '["b.txt"]' '"touch b.txt"'; echo 'shared = ["ref"]'
+} > wf.toml
+"$kanit" run wf.toml --no-isolation --max-threads 4 --max-memory 1G -q --json > s.json 2> err.txt &
+wait_until 50 'grep -q "\"shared_loaded\"" .kanit/launches/*/events.jsonl 2> /dev/null'
+kill -KILL "$(jq -r 'select(.event == "shared_loading") | .pid' .kanit/launches/*/events.jsonl)"
+wait $!
+check "a shared input whose holder is killed fails no rule and loads again for the next one" '[ "$(status_of s.json completed)" = 3 ] && [ "$(grep -c "\"shared_loaded\"" "$(last_launch)/events.jsonl")" = 2 ] && jq -e "select(.event == \"shared_released\") | select(.reason == \"the holder ended\")" "$(last_launch)/events.jsonl" > /dev/null'
 
 new samples
 { header samples; rule busy '[]' '["b.txt"]' '"x=$(head -c 100M /dev/zero | tr -c a a); timeout 6 sh -c \"while :; do :; done\" || true; touch b.txt"' | sed 's/memory = "64M"/memory = "512M"/'; } > wf.toml

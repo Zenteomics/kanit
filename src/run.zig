@@ -1493,7 +1493,8 @@ const Engine = struct {
             if (h.users > 0) try self.startHolderOrFail(hi);
             return;
         }
-        h.st = .failed;
+        const lost = was == .ready and (h.users == 0 or !s.isService());
+        h.st = if (lost) .idle else .failed;
         var why: []const u8 = "the holder ended";
         if (h.timed_out) {
             why = try std.fmt.allocPrint(self.a, "did not become ready within {d} s", .{s.timeout_s.?});
@@ -1507,6 +1508,17 @@ const Engine = struct {
                 try std.fmt.allocPrint(self.a, "exited with status {d} {s}: {s}", .{ c, when, last })
             else
                 try std.fmt.allocPrint(self.a, "killed by signal {d} {s}: {s}", .{ reaped.signal() orelse 0, when, last });
+        }
+        if (lost) {
+            self.events.emit("shared_released", .{ .name = s.name, .memory_peak = peak, .cpu_s = taskCpu(counters, reaped), .users = h.served, .held_s = @as(f64, @floatFromInt(sys.monoNs() - h.started_ns)) / 1e9, .reason = why });
+            h.served = 0;
+            self.log.text().print("ended early, loads again for the next rule: {s}", .{why}) catch {};
+            self.log.emit(.shared, .{ .step = s.name }, .{});
+            const wanted = for (self.tasks, 0..) |t, i| {
+                if (t.status == .staging and std.mem.indexOfScalar(usize, self.rule(i).shared_index, hi) != null) break true;
+            } else false;
+            if (wanted and !self.stopping) try self.startHolderOrFail(hi);
+            return;
         }
         if (was != .ready and h.failed_starts < s.retries and h.users > 0 and !self.stopping) {
             h.failed_starts += 1;

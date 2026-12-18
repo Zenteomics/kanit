@@ -142,7 +142,7 @@ Both alignments report `Found genome in shared memory` in their STAR logs. The g
 - **Memory.** The service's `memory`, and 32 MiB for its Podman client, count once against the budget while it runs. With isolation, the shared memory it holds is charged to its cgroup, not to its users; without isolation nothing limits it. A user's own request covers only what it uses besides the index.
 - **Lifetime.** The service stays up while a rule that has yet to run needs it, so later users do not load it again. It gives way when a waiting rule needs its memory and no user is running, and it stops after its last user.
 - **Time limit and retries.** `timeout` limits how long the service may take to become ready, and `retries` starts it again that many times if it fails before it is ready. After that, every rule that needs it fails with `shared input NAME could not be loaded:` and the reason.
-- **Failure while in use.** A service that ends after it was ready, while rules use it, stops those rules: they fail with `shared service NAME failed while the rule used it:` and the reason, without a retry, and nothing they wrote is recorded as a result. The memory they read may be gone.
+- **Failure while in use.** A service that ends after it was ready, while rules use it, stops those rules: they fail with `shared service NAME failed while the rule used it:` and the reason, without a retry, and nothing they wrote is recorded as a result. The memory they read may be gone. A service that ends while no rule uses it fails nothing: it loads again for the next rule that needs it.
 - **Logs.** The service's standard error is kept in `.kanit/launches/<ID>/shared/<NAME>-<N>.stderr.log`, one file per start.
 
 ### Rules for services

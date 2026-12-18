@@ -212,7 +212,7 @@ Shared input events:
 
 - `shared_loading`: `name`, `pid`, `cgroup`, and `path` and `bytes` for a file input, or `container`, `memory_mib` and `reserved_mib`, with its Podman client, for a service.
 - `shared_loaded`: `name`, `bytes`, `holder_file_bytes`.
-- `shared_released`: `name`, `memory_peak`, `cpu_s`, `users` (attempts that started using it while it was held) and `held_s`.
+- `shared_released`: `name`, `memory_peak`, `cpu_s`, `users` (attempts that started using it while it was held) and `held_s`; `reason` too when it ended by itself and loads again for the next rule.
 - `shared_retry`: `name`, `reason`, `next_start`.
 - `shared_failed`: `name`, `reason`, `memory_peak`.
 - `shared_timeout`: `name`.
