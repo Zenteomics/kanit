@@ -838,7 +838,7 @@ pub fn ending(w: *Writer, e: schedule.End) !Block {
         return .none;
     }
     if (e.timed_out) {
-        try w.writeAll("timed out at ");
+        try w.writeAll("timed out after ");
         try units.duration(w, @floatFromInt(e.timeout_s));
         return .stderr;
     }
@@ -946,7 +946,12 @@ pub const Log = struct {
             if (!s.shows(word)) continue;
             self.showing[k] = true;
             var aw: std.Io.Writer.Allocating = .fromArrayList(self.gpa, &s.pending);
-            if (!s.headed) columnHeader(&aw.writer, s.style) catch {};
+            if (!s.headed) {
+                var heading: std.Io.Writer.Allocating = .init(self.gpa);
+                defer heading.deinit();
+                columnHeader(&heading.writer, s.style) catch {};
+                fitLines(&aw.writer, s.style, heading.written()) catch {};
+            }
             s.headed = true;
             line(&aw.writer, s.style, &t, self.done, word, who, f, note) catch {};
             s.pending = aw.toArrayList();
@@ -984,9 +989,7 @@ pub const Log = struct {
             defer opened.deinit();
             header(&opened.writer, s.style, h) catch {};
             opened.writer.writeAll("\n") catch {};
-            columnHeader(&opened.writer, s.style) catch {};
             fitLines(&aw.writer, s.style, opened.written()) catch {};
-            s.headed = true;
             s.pending = aw.toArrayList();
         }
     }

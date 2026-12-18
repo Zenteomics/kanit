@@ -35,6 +35,11 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 - **Launches in the background** (`run`): a launch started with `nohup` goes on when its terminal closes.
 - **Output to a pipe**: a command whose reader stops early, as in `kanit graph | head`, ends without `error: Unexpected`.
 - **File names**: container rules run in a folder with a colon in its path, `mounts` can hold colons and commas, and a shared input can hold files with a tab in their name.
+- **Run log and summary** (`run`, `status`, `clean`):
+  - After a failed or interrupted launch, `next` no longer gives a count of the rules that are reused, which could be far too low.
+  - The table of samples keeps its columns in line under long sample names, and says what a blank cell means.
+  - A launch that runs nothing prints no table header.
+  - `clean` gives small sizes in bytes and KiB, not as `0.0 MiB`.
 - **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.
 - **Deep folders**: an input folder can nest as deep as its paths allow, and `run --check-reads` watches all of it. kanit refused more than 64 levels, and left them unwatched.
 - **Bottleneck report** (`report --bottlenecks`): it no longer fails when a resource group has a long name.

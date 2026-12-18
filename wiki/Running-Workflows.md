@@ -87,7 +87,7 @@ TIME      RULES  STATUS  TOOL   STEP    SAMPLE     TOOK               MEMORY    
 
 - `kanit status`, `kanit watch`, `--json` and the records name a rule's statuses; the tags are for the log. The summary counts the rules done, reused, failed, blocked and stopped; `--json` and the records call stopped rules `cancelled`.
 - A `START` row shows the rule's request, and its note says how long the rule waited for room or which attempt it is.
-- A failure names its reason in its note (`exit 2`, `timed out at 2h 00m`, `out of memory`, `killed by SIGSEGV`), quotes the last lines of its standard error or kept diagnostics, and names the command that shows its whole output. Rules that a failure blocks are reported once for that failure.
+- A failure names its reason in its note (`exit 2`, `timed out after 2h 00m`, `out of memory`, `killed by SIGSEGV`), quotes the last lines of its standard error or kept diagnostics, and names the command that shows its whole output. Rules that a failure blocks are reported once for that failure.
 - An `INFO` row names a shared input in `STEP` when it loads, is ready, restarts or fails, the rule a `kanit control` command was for, or an interrupt. A `WARN` row names the rule it concerns, if any.
 - On a terminal, color marks the status tags, the `START` rows are left out, and a footer below the rows shows where the launch is: one row per step with its tool, a bar and how many of its rules are done, ✓ when all of them are, and how many failed, are running, blocked or stopped; then the counts of all the rules, the elapsed time and the running rules, the longest first. On a short terminal the steps that are done fold into one row. `-v` keeps the `START` rows. `--no-color` or `NO_COLOR=1` turns colors off; outside a UTF-8 locale the marks are ASCII.
 - Off a terminal, the `START` rows are kept, and every five minutes an `INFO` row with the counts is followed by the footer's step table and the running rules.
@@ -156,7 +156,7 @@ TIME      RULES  STATUS  STEP          TOOK             MEMORY      CPU  NOTE
 05:17:29    0/5  BLOCK   after                                           after exits failed
 05:17:29    0/5  FAIL    too_big      51 ms   64 MiB /  64 MiB    - / 1  out of memory
                          raise its memory, or see kanit report --suggest
-05:17:31    0/5  FAIL    slow         2.0 s        - /  64 MiB  0.0 / 1  timed out at 2.0 s
+05:17:31    0/5  FAIL    slow         2.0 s        - /  64 MiB  0.0 / 1  timed out after 2.0 s
 
           failed       0 of 5 rules done in 2.5 s: 4 failed, 1 blocked
           failed       exits      exited with status 2: sort: cannot read: samples.tsv: No such file or di...

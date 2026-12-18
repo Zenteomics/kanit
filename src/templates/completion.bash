@@ -30,7 +30,7 @@ _kanit() {
             COMPREPLY=($(compgen -W "$(kanit __rules ${wf:+"$wf"} 2> /dev/null)" -- "$cur"))
             return ;;
         --pass-env) COMPREPLY=($(compgen -e -- "$cur")); return ;;
-        -j | --jobs | --max-threads | --max-memory | -r | --retry | --retry-on | --min-free-disk | --timeout | --grace | --slice | --attempt | \
+        -j | --jobs | --max-threads | --max-memory | -r | --retry | --min-free-disk | --timeout | --grace | --slice | --attempt | \
             --keep | --step | -n | --lines | --interval | --threads | --why | --users)
             COMPREPLY=(); return ;;
         -d | --workdir) compopt -o filenames 2> /dev/null; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
@@ -40,6 +40,7 @@ _kanit() {
             else COMPREPLY=($(compgen -W "tsv json html" -- "$cur")); fi
             return ;;
         --layer) COMPREPLY=($(compgen -W "rules files resources all" -- "$cur")); return ;;
+        --retry-on) COMPREPLY=($(compgen -W "memory timeout signal exit output" -- "$cur")); return ;;
         --by) COMPREPLY=($(compgen -W "step" -- "$cur")); return ;;
         --launch) COMPREPLY=($(compgen -W "$(ls "$wd/.kanit/launches" 2> /dev/null || ls "$wd/.workz/launches" 2> /dev/null)" -- "$cur")); return ;;
         --compare)

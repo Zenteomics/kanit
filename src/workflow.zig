@@ -691,7 +691,7 @@ fn parseGroup(p: *Parser, name: []const u8, v: toml.Value) !Group {
         .table => |t| t,
         else => return p.fail(&at, "resource_groups.{s} must be a table", .{name}),
     };
-    if (!validName(name)) return p.fail(&at, "invalid resource group name '{s}': use letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
+    if (!validName(name)) return p.fail(&at, "invalid resource group name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
     try p.keysNoted(g, &group_keys, &at, "a resource group");
     const max = (try p.int(g, "max", &at, "resource group")) orelse return p.fail(&at, "resource_groups.{s}.max is required", .{name});
     if (max < 1 or max > count_max) return p.failKey(&at, "max", "resource_groups.{s}.max must be from 1 to {d}", .{ name, count_max });
@@ -705,7 +705,7 @@ fn parseShared(p: *Parser, root: []const u8, name: []const u8, v: toml.Value) !S
         .table => |t| t,
         else => return p.fail(&at, "shared.{s} must be a table", .{name}),
     };
-    if (!validName(name)) return p.fail(&at, "invalid shared name '{s}': use letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
+    if (!validName(name)) return p.fail(&at, "invalid shared name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
     if (name.len > shared_name_max) return p.fail(&at, "shared name '{s}' has {d} characters; its records are files of that name, which can take {d}", .{ name, name.len, shared_name_max });
     try p.keysNoted(s, &shared_keys, &at, "a shared input");
     const sp = try p.str(s, "path", &at, "shared");
@@ -754,7 +754,7 @@ fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads:
     };
     try p.keysNoted(r, &rule_keys, &at, "a rule");
     const name = (try p.str(r, "name", &at, "rule")) orelse return p.fail(&at, "rule {d} has no name", .{i + 1});
-    if (!validName(name)) return p.failKey(&at, "name", "invalid rule name '{s}': use letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
+    if (!validName(name)) return p.failKey(&at, "name", "invalid rule name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
     if (name.len > rule_name_max) return p.failKey(&at, "name", "rule name '{s}' has {d} characters; its attempts are kept in a directory of that name, which can take {d}", .{ name, name.len, rule_name_max });
     const shell = (try p.str(r, "shell", &at, name)) orelse return p.fail(&at, "rule {s} needs a shell command", .{name});
     if (std.mem.trim(u8, shell, " \t\r\n").len == 0) return p.failKey(&at, "shell", "rule {s}: shell is empty; give the command that writes its outputs", .{name});

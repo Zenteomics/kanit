@@ -425,7 +425,35 @@ test "[unit] - [summary]: an ended launch shows its counts, a sample matrix, its
         \\
     , out.written()[0..std.mem.indexOf(u8, out.written(), "          records").?]);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\n          next         kanit logs ") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "run again; 3 rules are reused\n") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "run again; finished rules are reused\n") != null);
+}
+
+test "[unit] - [summary]: the matrix keeps its marks in line under long sample names, and says that a blank cell is a rule not started" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const long = "patient-0042-beta-with-a-long-identifier-run-01";
+    for ([_][]const u8{ ".kanit", ".kanit/launches" }) |d| _ = try s.dir(d);
+    const launch = try s.dir(launch_at);
+    _ = try s.file(launch_at ++ "/events.jsonl", event("00", "\"event\":\"launch_started\",\"selected\":4,\"rules\":[\"" ++ long ++ "__trim\",\"S2__trim\",\"" ++ long ++ "__align\",\"S2__align\"]") ++
+        event("01", "\"event\":\"task_started\",\"rule\":\"" ++ long ++ "__trim\",\"attempt\":1,\"directory\":\"\"") ++
+        event("02", "\"event\":\"task_finished\",\"rule\":\"" ++ long ++ "__trim\",\"attempt\":1,\"status\":\"completed\""));
+    _ = try s.file(launch_at ++ "/summary.json", "{\"status\":\"interrupted\",\"elapsed_s\":6.0}");
+    _ = try s.file(launch_at ++ "/workflow", helpers.head ++
+        "[[rules]]\nname = \"" ++ long ++ "__trim\"\noutput = [\"t1\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"S2__trim\"\noutput = [\"t2\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"" ++ long ++ "__align\"\ninput = [\"t1\"]\noutput = [\"a1\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"S2__align\"\ninput = [\"t2\"]\noutput = [\"a2\"]\nshell = \"true\"\nmemory = \"1M\"\n");
+    var buf: [512]u8 = undefined;
+    _ = try s.file(launch_at ++ "/launch.json", try std.fmt.bufPrint(&buf, "{{\"workdir\":\"{s}\",\"workflow\":\"{s}/workflow.toml\"}}", .{ s.path, s.path }));
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+
+    try kanit.summary.write(testing.allocator, &out.writer, launch, .{});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\n          " ++ long ++ "  +\n          S2\n" ++ " " ** (10 + long.len + 2) ++ "+ done   blank: not started\n") != null);
+
+    out.clearRetainingCapacity();
+    try kanit.summary.write(testing.allocator, &out.writer, launch, .{ .cols = 60 });
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\n          patient-0042-beta-with-a-long-ide~  +\n") != null);
 }
 
 fn hintsFrom(a: std.mem.Allocator, launch: []const u8, here: []const u8) ![]const u8 {

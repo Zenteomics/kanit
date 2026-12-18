@@ -105,7 +105,7 @@ The run log names a failure's reason in a few words, quotes the last lines of it
 
 - `out of memory: could not stay within its N MiB request` (in the log, `out of memory`, with the peak and the request under `MEMORY`): The attempt needed more memory than it requested, and the kernel killed all of its processes. Raise `memory`, guided by `kanit report --suggest` on attempts that completed.
 
-- `timed out after N s` (in the log, `timed out at TIME`): The attempt ran longer than its `timeout` or `--timeout`. Raise the limit, or find out why the command hangs.
+- `timed out after TIME`: The attempt ran longer than its `timeout` or `--timeout`. Raise the limit, or find out why the command hangs.
 
 - `exited 0 without output PATH`: The command succeeded but did not write a declared output; often a typo in the command or the declaration, or a tool that names its output differently. Paths are case-sensitive.
 

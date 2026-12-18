@@ -118,11 +118,11 @@ When its output is not a terminal, `watch` prints the same view as text, without
           slowest      align/S1 2.0 s   trim/S2 1.5 s   trim/S1 1.0 s
           records      .kanit/latest/   log launch.log   page report.html
           next         kanit logs align/S2   the output of the failed attempt
-                       kanit run             run again; 7 rules are reused
+                       kanit run             run again; finished rules are reused
 ```
 
 - The first line is the outcome and the count of each status. While the launch runs it reads `running`, with the rules running and waiting so far.
-- A launch of at least two samples shows a matrix of samples by steps: `✓` for a rule done (dim when reused), `✗` failed, `·` blocked or stopped, `~` running. Rules without a sample form the `all` row. A launch without samples, or with a matrix too wide for the window, lists its steps instead, each with its tool, its counts and its slowest sample.
+- A launch of at least two samples shows a matrix of samples by steps: `✓` for a rule done (dim when reused), `✗` failed, `·` blocked or stopped, `~` running, blank not started. Rules without a sample form the `all` row. A launch without samples, or with a matrix too wide for the window, lists its steps instead, each with its tool, its counts and its slowest sample.
 - `failed` names each failed rule with its reason, which quotes the last line of its error output; `blocked` names the rules a failure blocked, with the failure that blocked them.
 - `slowest` names the three slowest rules that completed; `records` says where the launch's records, text log and page are; `next` gives the commands to look further or run again.
 

@@ -20,7 +20,7 @@ memory = "2G"
 shared = ["index"]
 ```
 
-- `name` is unique in the workflow: letters, digits, `_`, `.` and `-`, starting with a letter or digit.
+- `name` is unique in the workflow: ASCII letters, digits, `_`, `.` and `-`, starting with a letter or digit.
 - `input` lists every file or directory the command reads, and `output` every file it writes. They are the only way rules connect, and the only files kanit watches for changes.
 - `shell` is one command line, run in the rule's `workdir` or else the working directory, so relative paths start there. A host rule runs it with `bash -euo pipefail`, so a failing command anywhere in a pipeline fails the rule; a [container rule](Containers-and-Services.md) runs it with the image's `/bin/sh` and `set -eu`, with `pipefail` where that shell has it. A long command can be a TOML multi-line string, as here: a backslash at the end of a line joins the next line to it, without the line break or the indentation.
 - `[rules.resources]` holds the request: `threads`, `memory`, units of resource groups, and the shared inputs the rule uses.

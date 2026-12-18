@@ -86,7 +86,7 @@ pub fn readSheet(gpa: Allocator, a: Allocator, path: []const u8, shown: []const 
     for (h, 0..) |col, i| for (h[i + 1 ..]) |other| if (eql(u8, col, other)) return fail(a, problem, "{s} names column {s} twice", .{ shown, col });
     for (h) |col| if (reserved(col)) return fail(a, problem, "{s}: column {s} has the name of a placeholder kanit prepare fills; rename it", .{ shown, col });
     for (rows.items, 0..) |row, k| {
-        if (!workflow.validName(row[si])) return fail(a, problem, "{s}: sample '{s}' must use letters, digits, '_', '.', '-', starting with a letter or digit", .{ shown, row[si] });
+        if (!workflow.validName(row[si])) return fail(a, problem, "{s}: sample '{s}' must use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{ shown, row[si] });
         for (rows.items[0..k]) |earlier| if (eql(u8, earlier[si], row[si])) return fail(a, problem, "{s} lists sample {s} twice", .{ shown, row[si] });
     }
     if (rows.items.len == 0) return fail(a, problem, "{s} lists no sample", .{shown});
@@ -544,7 +544,7 @@ pub fn compileWith(gpa: Allocator, a: Allocator, path: []const u8, shown: []cons
         if (sv != .table) return fail(a, problem, "{s}: step {d} must be a table", .{ shown, k + 1 });
         const step = sv.table;
         const name_v = step.get("name") orelse return fail(a, problem, "{s}: step {d} has no name", .{ shown, k + 1 });
-        if (name_v != .string or !workflow.validName(name_v.string)) return fail(a, problem, "{s}: step {d} needs a name of letters, digits, '_', '.', '-'", .{ shown, k + 1 });
+        if (name_v != .string or !workflow.validName(name_v.string)) return fail(a, problem, "{s}: step {d} needs a name of ASCII letters, digits, '_', '.', '-'", .{ shown, k + 1 });
         const name = name_v.string;
         var kit = step.iterator();
         while (kit.next()) |e| {

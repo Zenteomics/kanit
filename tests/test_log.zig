@@ -265,7 +265,7 @@ test "[unit] - [log]: a failure's details name the reason in few words and say w
         .{ .end = .{ .exit_code = 127 }, .text = "exit 127: command not found", .block = .stderr },
         .{ .end = .{ .exit_code = 125, .container = true }, .text = "exit 125: the container engine failed, or the command exited 125", .block = .stderr },
         .{ .end = .{ .oom_kills = 1, .memory_mib = 64, .exit_code = 137 }, .text = "out of memory", .block = .memory },
-        .{ .end = .{ .timed_out = true, .timeout_s = 7200, .signal = 15 }, .text = "timed out at 2h 00m", .block = .stderr },
+        .{ .end = .{ .timed_out = true, .timeout_s = 7200, .signal = 15 }, .text = "timed out after 2h 00m", .block = .stderr },
         .{ .end = .{ .signal = 11 }, .text = "killed by SIGSEGV", .block = .stderr },
         .{ .end = .{ .signal = 40 }, .text = "killed by signal 40", .block = .stderr },
         .{ .end = .{ .lost_service = "its shared service genome stopped" }, .text = "its shared service genome stopped", .block = .none },

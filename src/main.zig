@@ -636,7 +636,7 @@ fn cmdClean(c: Ctx, args: []const [:0]const u8) !Exit {
     try w.interface.writeAll(" and ");
     try units.count(&w.interface, r.launches, "launch", "launches");
     try w.interface.writeAll(", ");
-    try units.size(&w.interface, @as(f64, @floatFromInt(r.bytes)) / 1048576.0);
+    try units.bytes(&w.interface, r.bytes);
     if (r.kept_for_records > 0) {
         try w.interface.writeAll("; kept ");
         try units.count(&w.interface, r.kept_for_records, "older launch that holds", "older launches that hold");
@@ -647,19 +647,19 @@ fn cmdClean(c: Ctx, args: []const [:0]const u8) !Exit {
         try w.interface.writeAll("; previous/ of ");
         try units.count(&w.interface, r.previous, "attempt", "attempts");
         try w.interface.writeAll(", ");
-        try units.size(&w.interface, @as(f64, @floatFromInt(r.previous_bytes)) / 1048576.0);
+        try units.bytes(&w.interface, r.previous_bytes);
     }
     if (opts.intermediates) {
         try w.interface.writeAll("; ");
         try units.count(&w.interface, r.intermediates, "intermediate", "intermediates");
         try w.interface.writeAll(", ");
-        try units.size(&w.interface, @as(f64, @floatFromInt(r.intermediate_bytes)) / 1048576.0);
+        try units.bytes(&w.interface, r.intermediate_bytes);
         if (r.intermediates_kept > 0) try w.interface.print(", {d} kept", .{r.intermediates_kept});
         if (r.scratch > 0) {
             try w.interface.writeAll("; scratch of ");
             try units.count(&w.interface, r.scratch, "attempt", "attempts");
             try w.interface.writeAll(", ");
-            try units.size(&w.interface, @as(f64, @floatFromInt(r.scratch_bytes)) / 1048576.0);
+            try units.bytes(&w.interface, r.scratch_bytes);
         }
     }
     if (r.failed > 0) try w.interface.print("; {d} could not be removed", .{r.failed});

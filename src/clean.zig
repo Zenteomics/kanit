@@ -210,7 +210,7 @@ fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []co
         result.intermediates += 1;
         result.intermediate_bytes += c.size;
         try w.print("{s} {s}, ", .{ if (dry) "would remove" else "removed", c.shown });
-        try units.size(w, @as(f64, @floatFromInt(c.size)) / 1048576.0);
+        try units.bytes(w, c.size);
         try w.writeAll("\n");
     }
 }
@@ -286,7 +286,7 @@ fn removeScratch(gpa: Allocator, a: Allocator, rec: []const u8, dry: bool, resul
                 result.scratch += 1;
                 result.scratch_bytes += bytes;
                 try w.print("{s} scratch of {s} attempt {s}, ", .{ if (dry) "would remove" else "removed", rule, n });
-                try units.size(w, @as(f64, @floatFromInt(bytes)) / 1048576.0);
+                try units.bytes(w, bytes);
                 try w.writeAll("\n");
             }
         }
@@ -340,7 +340,7 @@ fn removePrevious(gpa: Allocator, a: Allocator, rec: []const u8, pending: []cons
         result.previous += dirs;
         result.previous_bytes += bytes;
         try w.print("{s} previous/ of {d} {s} in launch {s}, ", .{ if (dry) "would remove" else "removed", dirs, if (dirs == 1) "attempt" else "attempts", launch });
-        try units.size(w, @as(f64, @floatFromInt(bytes)) / 1048576.0);
+        try units.bytes(w, bytes);
         try w.writeAll("\n");
     }
 }

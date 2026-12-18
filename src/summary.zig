@@ -369,7 +369,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     if (sum) |v| if (int(v, "previous_bytes")) |b| if (b > 0 and try keepsPrevious(gpa, a, launch_dir)) {
         try label(w, style, "previous");
         try units.bytes(w, @intCast(b));
-        try w.print(" of replaced outputs kept; {s}kanit clean --previous{s}{s} removes them\n", .{ on(style, "\x1b[36m"), next.dir, off(style) });
+        try w.print(" of earlier outputs; {s}kanit clean --previous{s}{s} removes them\n", .{ on(style, "\x1b[36m"), next.dir, off(style) });
     };
 
     var hints: std.ArrayList([2][]const u8) = .empty;
@@ -392,7 +392,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     } else {
         if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try commands.word(a, r.word) }), "the output of the failed attempt" });
         const again = try std.fmt.allocPrint(a, "kanit run{s}", .{next.run});
-        try hints.append(a, .{ again, if (done == 0) "run again" else if (done == 1) "run again; 1 rule is reused" else try std.fmt.allocPrint(a, "run again; {d} rules are reused", .{done}) });
+        try hints.append(a, .{ again, if (done == 0) "run again" else "run again; finished rules are reused" });
     }
     var cmd_w: usize = 0;
     for (hints.items) |h| cmd_w = @max(cmd_w, names.columns(h[0]));
@@ -477,11 +477,13 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
     if (steps.items.len < 2 and samples.items.len < 2) return;
     if (steps.items.len >= rows.len and samples.items.len == 0) return;
 
-    var name_w: usize = word_width;
-    for (samples.items) |sm| name_w = @max(name_w, @min(names.columns(n.samples[sm]), names.sample_max));
-    var total: usize = label_column + name_w + 2;
+    var longest: usize = word_width;
+    for (samples.items) |sm| longest = @max(longest, names.columns(n.samples[sm]));
+    var total: usize = label_column + 2;
     for (steps.items) |st| total += names.columns(n.steps[st].name) + 2;
     const width = if (style.cols > 0) style.cols - 1 else 120;
+    const name_w = @min(longest, @max(names.sample_max, width -| total));
+    total += name_w;
     if (samples.items.len >= 2 and samples.items.len <= matrix_rows_max and total <= width) {
         const sample_index = try a.alloc(?usize, n.samples.len);
         @memset(sample_index, null);
@@ -516,10 +518,12 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
             try w.splatByteAll(' ', label_column);
             const name = if (row < samples.items.len) n.samples[samples.items[row]] else "all";
             if (last == 0) {
-                try w.print("{s}\n", .{name});
+                try nameCell(w, style, name, @min(names.columns(name), name_w));
+                try w.writeAll("\n");
                 continue;
             }
-            try logging.pad(w, name, name_w + 2);
+            try nameCell(w, style, name, name_w);
+            try w.writeAll("  ");
             for (steps.items[0..last], 0..) |st, col| {
                 const cell = cells[row * steps.items.len + col];
                 try mark(w, style, cell);
@@ -542,6 +546,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
             try mark(w, style, l.cell);
             try w.print(" {s}", .{l.text});
         };
+        if (present[@intFromEnum(Cell.waiting)]) try w.print("{s}blank: not started", .{if (first) "" else "   "});
         try w.writeAll("\n");
         return;
     }

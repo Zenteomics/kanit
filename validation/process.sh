@@ -69,6 +69,12 @@ no_cgroups() { ! ls -d /sys/fs/cgroup$(jq -r 'select(.event == "launch_started")
 # --- Reuse ---
 
 if want reuse; then
+new nothing-to-run
+{ header nothing-to-run; rule a '[]' '["a.txt"]' '"touch a.txt"'; } > wf.toml
+"$kanit" run wf.toml "${iso[@]}" > first.txt 2>&1
+"$kanit" run wf.toml "${iso[@]}" > second.txt 2>&1
+check "a launch that runs nothing prints no table header above its summary" 'grep -q "^TIME " first.txt && ! grep -q "^TIME " second.txt && grep -q "1 of 1 rule done in .*: 1 reused$" second.txt'
+
 new reuse
 echo hello > in.txt
 { header reuse
@@ -292,7 +298,7 @@ new container-failures
 } > wf.toml
 "$kanit" run wf.toml "${iso[@]}" -k --grace 2 -q --json > s.json 2> err.txt
 check "a container above its memory request is killed as out of memory" 'grep -qE "FAIL +(\S+ +)?hog .*  out of memory$" err.txt && jq -e ".cgroup.oom_kill >= 1" "$(last_launch)/attempts/hog/001/record.json" > /dev/null'
-check "a timed-out container is stopped" 'grep -qE "FAIL +(\S+ +)?slow .*  timed out at 1.0 s$" err.txt'
+check "a timed-out container is stopped" 'grep -qE "FAIL +(\S+ +)?slow .*  timed out after 1.0 s$" err.txt'
 check "failed containers leave no container and no cgroup behind" '[ "$(leftovers)" = 0 ] && ! ls -d /sys/fs/cgroup$(jq -r "select(.event == \"launch_started\") | .cgroup" "$(last_launch)/events.jsonl" | sed "s|^/sys/fs/cgroup||")/task-* 2> /dev/null'
 
 new container-interrupt
@@ -767,7 +773,7 @@ new timeout
 start=$(date +%s)
 "$kanit" run wf.toml "${iso[@]}" -k --grace 2 -q --json > s.json 2> err.txt
 took=$(( $(date +%s) - start ))
-check "timeouts end both tasks, one ignoring SIGTERM, after the grace period ($took s)" '[ "$(status_of s.json failed)" = 2 ] && [ $took -le 20 ] && grep -qE "FAIL +\S+ .*  timed out at 1.0 s$" err.txt'
+check "timeouts end both tasks, one ignoring SIGTERM, after the grace period ($took s)" '[ "$(status_of s.json failed)" = 2 ] && [ $took -le 20 ] && grep -qE "FAIL +\S+ .*  timed out after 1.0 s$" err.txt'
 { header timeout; rule quick '[]' '["q.txt"]' '"touch q.txt"' 'timeout = "18446744073709551615"'; } > far.toml
 "$kanit" run far.toml "${iso[@]}" --grace 18446744073709551615 -q --json > f.json 2> f.err
 check "the largest timeout and grace end a launch with its summary" '[ "$(status_of f.json completed)" = 1 ] && [ ! -s f.err ]'
@@ -778,7 +784,7 @@ printf '%s\n' "trap 'sleep 1; echo tidied > \"\$1\"; exit 0' TERM" 'while :; do 
 "$kanit" run wf.toml "${iso[@]}" --grace 5 -q --json > s.json 2> err.txt
 { header grace-children; rule tidy '[]' '["t.txt"]' '"bash tool.sh bare.txt; touch t.txt"' 'timeout = "1s"'; } > bare.toml
 "$kanit" run bare.toml --no-isolation --grace 5 -q --json > b.json 2> /dev/null
-check "a stopped rule's tool gets the grace period after its shell exits, with and without isolation" '[ "$(status_of s.json failed)" = 1 ] && grep -qE "FAIL +\S+ .*  timed out at 1.0 s$" err.txt && [ "$(cat tidied.txt 2>/dev/null)" = tidied ] && [ "$(status_of b.json failed)" = 1 ] && [ "$(cat bare.txt 2>/dev/null)" = tidied ]'
+check "a stopped rule's tool gets the grace period after its shell exits, with and without isolation" '[ "$(status_of s.json failed)" = 1 ] && grep -qE "FAIL +\S+ .*  timed out after 1.0 s$" err.txt && [ "$(cat tidied.txt 2>/dev/null)" = tidied ] && [ "$(status_of b.json failed)" = 1 ] && [ "$(cat bare.txt 2>/dev/null)" = tidied ]'
 
 new escaped
 { header escaped
