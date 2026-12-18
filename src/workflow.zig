@@ -49,6 +49,12 @@ pub const Rule = struct {
     shared: []const []const u8,
     shared_index: []const usize = &.{},
     labels: Labels = .{ .step = "" },
+
+    pub fn writesIn(self: *const Rule, path: []const u8) bool {
+        for (self.output_abs) |o| if (within(path, o)) return true;
+        for ([_]?[]const u8{ self.log_abs, self.benchmark_abs, self.workdir_abs }) |p| if (within(path, p orelse continue)) return true;
+        return false;
+    }
 };
 
 pub const Labels = struct {
@@ -172,8 +178,7 @@ pub const Workflow = struct {
 
     pub fn writesShared(self: *const Workflow, rule: usize, shared: usize) bool {
         const path = self.shared[shared].path_abs orelse return false;
-        for (self.rules[rule].output_abs) |o| if (within(path, o)) return true;
-        return false;
+        return self.rules[rule].writesIn(path);
     }
 
     pub fn sharedIndex(self: *const Workflow, name: []const u8) ?usize {
@@ -653,6 +658,7 @@ fn loadChecked(gpa: Allocator, path: []const u8, root: []const u8, problem: *Pro
         }
     }
     wf.shared = shared.items;
+    const declared = problem.count == prior;
 
     const rules_v = doc.get("rules") orelse return problem.set(gpa, "the workflow declares no [[rules]]", .{});
     const rules_a = switch (rules_v) {
@@ -668,9 +674,9 @@ fn loadChecked(gpa: Allocator, path: []const u8, root: []const u8, problem: *Pro
         };
         try rules.append(arena, r);
     }
-    if (problem.count > prior) return error.Invalid;
     wf.rules = rules.items;
-    try checkRules(gpa, &wf, problem, files);
+    if (declared) try checkRules(gpa, &wf, problem, files);
+    if (problem.count > prior) return error.Invalid;
     for (rules.items) |*r| {
         const idx = try arena.alloc(usize, r.shared.len);
         for (r.shared, idx) |s, *x| x.* = wf.sharedIndex(s).?;
@@ -957,6 +963,8 @@ pub fn within(root: []const u8, path: []const u8) bool {
 fn checkWritable(gpa: Allocator, wf: *const Workflow, cache: *PathCache, rule: []const u8, written: []const u8, abs: []const u8, problem: *Problem) !void {
     if (!relativeLocal(written))
         return problem.set(gpa, "rule {s}: '{s}' must be a relative path inside the working directory", .{ rule, written });
+    if (namesDirectory(written))
+        return problem.set(gpa, "rule {s}: '{s}' names a directory; list each file the rule writes in it", .{ rule, written });
     if (!within(wf.root, abs)) return problem.set(gpa, "rule {s}: '{s}' leaves the working directory", .{ rule, written });
     if (inRecords(wf.root, abs))
         return problem.set(gpa, "rule {s}: '{s}' is inside the engine record directory", .{ rule, written });
@@ -984,6 +992,10 @@ fn sameBelow(root: []const u8, path: []const u8, real_root: []const u8, real: []
     return std.mem.eql(u8, std.mem.trimStart(u8, path[root.len..], "/"), std.mem.trimStart(u8, real[real_root.len..], "/"));
 }
 
+fn namesDirectory(path: []const u8) bool {
+    return std.mem.endsWith(u8, path, "/") or std.mem.eql(u8, path, ".") or std.mem.endsWith(u8, path, "/.");
+}
+
 fn hasParentComponent(path: []const u8) bool {
     var it = std.mem.splitScalar(u8, path, '/');
     while (it.next()) |c| if (std.mem.eql(u8, c, "..")) return true;
@@ -997,12 +1009,21 @@ const PathCache = struct {
     files: bool = true,
     ids: std.StringHashMapUnmanaged(?sys.Identity) = .empty,
     reals: std.StringHashMapUnmanaged(?[]u8) = .empty,
+    kept: std.ArrayList([]u8) = .empty,
 
     fn deinit(self: *PathCache) void {
         var it = self.reals.valueIterator();
         while (it.next()) |v| if (v.*) |s| self.gpa.free(s);
         self.reals.deinit(self.gpa);
         self.ids.deinit(self.gpa);
+        for (self.kept.items) |p| self.gpa.free(p);
+        self.kept.deinit(self.gpa);
+    }
+
+    fn keep(self: *PathCache, path: []u8) ![]const u8 {
+        errdefer self.gpa.free(path);
+        try self.kept.append(self.gpa, path);
+        return path;
     }
 
     fn stat(self: *PathCache, path: []const u8) !?sys.Identity {
@@ -1041,6 +1062,27 @@ const PathCache = struct {
         }
     }
 };
+
+const symlinks_max = 40;
+
+fn destinationOfInput(cache: *PathCache, path: []const u8) !?[]u8 {
+    const gpa = cache.gpa;
+    var at = path;
+    follow: for (0..symlinks_max) |_| {
+        var head: []const u8 = at;
+        while (try cache.real(head) == null) : (head = std.fs.path.dirname(head) orelse return null) {
+            if (!cache.files) continue;
+            const id = (try sys.lstat(gpa, head)) orelse continue;
+            if (id.mode & 0o170000 != 0o120000) continue;
+            const target = try sys.readlink(gpa, head);
+            defer gpa.free(target);
+            at = try cache.keep(try std.fs.path.resolve(gpa, &.{ std.fs.path.dirname(head) orelse "/", target, std.mem.trimStart(u8, at[head.len..], "/") }));
+            continue :follow;
+        }
+        return cache.destination(at);
+    }
+    return null;
+}
 
 fn fileAncestor(gpa: Allocator, problem: *Problem, root: []const u8, files: *const std.StringHashMapUnmanaged([]const u8), sides: *const std.StringHashMapUnmanaged([]const u8), rule: []const u8, what: []const u8, written: []const u8, abs: []const u8) !void {
     var dir = std.fs.path.dirname(abs) orelse return;
@@ -1253,7 +1295,7 @@ fn checkRules(gpa: Allocator, wf: *const Workflow, problem: *Problem, files: boo
             }
             if (side_inodes.count() > 0) if (try cache.stat(in)) |id| {
                 if (side_inodes.get(.{ .dev = id.dev, .ino = id.ino })) |w| {
-                    try problem.add(gpa, "rule {s}: input '{s}' is a hard link to the log or benchmark of rule {s}", .{ r.name, written, w });
+                    try problem.add(gpa, "rule {s}: input '{s}' is the same file as the log or benchmark of rule {s}", .{ r.name, written, w });
                     continue :inputs;
                 }
             };
@@ -1261,7 +1303,7 @@ fn checkRules(gpa: Allocator, wf: *const Workflow, problem: *Problem, files: boo
                 try problem.add(gpa, "rule {s}: input '{s}' names another file than it spells: a '..' follows a symlink; write the path without '..'", .{ r.name, written });
                 continue :inputs;
             }
-            if (!outputs.contains(in)) if (try cache.destination(in)) |dest| {
+            if (!outputs.contains(in)) if (try destinationOfInput(&cache, in)) |dest| {
                 defer gpa.free(dest);
                 const real_root = (try cache.real(wf.root)) orelse wf.root;
                 if (!within(real_root, dest) or sameBelow(wf.root, in, real_root, dest)) continue :inputs;

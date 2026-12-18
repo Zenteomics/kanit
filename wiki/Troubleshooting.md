@@ -47,6 +47,8 @@ kanit: workflow.toml: 4 problems
 
 - `rule NAME: 'PATH' must be a relative path inside the working directory`: Outputs, logs and benchmarks are written inside the working directory. Use a relative path without `..`, or run with `-d` set to a directory that contains them.
 
+- `rule NAME: 'PATH' names a directory; list each file the rule writes in it`: An output, log or benchmark ends in `/`. kanit checks and records files, so list the files, such as `out/a.txt` instead of `out/`.
+
 - `rule NAME: declare the producer path instead of the symlink 'PATH'`: The input reaches another rule's output, or a directory it writes into, through a symlink. Use the output's own path, so the dependency is visible to kanit.
 
 - `rule NAME: input 'PATH' names another file than it spells: a '..' follows a symlink; write the path without '..'`: A directory before the `..` is a symlink, so the kernel steps up from where the link points, not from where the path seems to be. Write the path to the file itself.

@@ -50,6 +50,34 @@ test "[unit] - [container]: mounts list each directory once with the access it n
     try testing.expectEqual(@as(usize, 4), nested.len);
 }
 
+test "[unit] - [graph]: a directory input depends on the rules whose log, benchmark or working files lie in it" {
+    for ([_][]const u8{ "log = \"in/a.log\"\n", "benchmark = \"in/a.json\"\n", "workdir = \"in/w\"\n", "workdir = \"in\"\n" }) |writes| {
+        var s = try Scratch.init();
+        defer s.deinit();
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var problem: workflow.Problem = .{};
+        var wf = try loadText(&s, try std.mem.concat(a, u8, &.{
+            head,                                                                                           "[[rules]]\nname = \"read\"\ninput = [\"in\"]\noutput = [\"r.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n",
+            "[[rules]]\nname = \"write\"\noutput = [\"w.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n",       writes,
+            "[[rules]]\nname = \"other\"\noutput = [\"inner/o.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n",
+        }), &problem);
+        defer wf.deinit();
+        var g = try kanit.graph.build(testing.allocator, &wf, &problem);
+        defer g.deinit();
+
+        try testing.expectEqualSlices(usize, &.{1}, g.parents[0]);
+        try testing.expect(g.produces(wf.rules[0].input_abs[0]));
+
+        const v = try kanit.views.build(a, &wf, &g, &.{ true, true, true }, .{ .layer = .files });
+        var out: std.Io.Writer.Allocating = .init(a);
+        try kanit.views.writeDot(a, &out.writer, "t", v);
+        try testing.expect(std.mem.indexOf(u8, out.written(), "/.") == null);
+        try testing.expect(std.mem.indexOf(u8, out.written(), "\"rule:write\" -> \"file:in") != null);
+    }
+}
+
 test "[unit] - [graph]: a rule that joins a service depends on the rules writing what the service loads" {
     const svc = "[shared.idx]\npath = \"idx\"\ncontainer = \"img\"\ncommand = \"load idx\"\nmemory = \"1G\"\n\n" ++
         "[[rules]]\nname = \"build\"\noutput = [\"idx/SA\"]\nshell = \"true\"\nmemory = \"1M\"\n";

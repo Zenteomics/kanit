@@ -1121,6 +1121,15 @@ fi
 # --- Inputs ---
 
 if want inputs; then
+new log-folder
+mkdir logs && echo old > logs/old.txt
+{ header log-folder
+  rule write '[]' '["w.txt"]' '"sleep 0.5; echo said; touch w.txt"' | sed 's/^name = "write"/&\nlog = "logs\/write.log"/'
+  rule read '["logs"]' '["r.txt"]' '"cat logs/* > r.txt"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> err.txt
+check "a rule that reads a folder waits for the rule whose log lies in it" '[ "$(status_of s.json completed)" = 2 ] && grep -qx said r.txt && grep -qx old r.txt'
+
 new check-reads
 echo hello > data.txt
 { header check-reads

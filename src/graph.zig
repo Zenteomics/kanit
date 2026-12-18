@@ -1,4 +1,6 @@
-//! The rule graph: a rule depends on the rules that produce its inputs.
+//! The rule graph: a rule depends on the rules that produce its inputs. A
+//! directory input depends on every rule that writes inside it, be it an
+//! output, a log, a benchmark or its working files.
 const std = @import("std");
 const workflow = @import("workflow.zig");
 const Allocator = std.mem.Allocator;
@@ -31,7 +33,11 @@ pub fn build(gpa: Allocator, wf: *const workflow.Workflow, cycle_message: *workf
     g.producer = .empty;
     for (wf.rules, 0..) |r, i| for (r.output_abs) |o| try g.producer.put(a, o, i);
     var outs: std.ArrayList(Output) = .empty;
-    for (wf.rules, 0..) |r, i| for (r.output_abs) |o| try outs.append(a, .{ .path = o, .rule = i });
+    for (wf.rules, 0..) |r, i| {
+        for (r.output_abs) |o| try outs.append(a, .{ .path = o, .rule = i });
+        for ([_]?[]const u8{ r.log_abs, r.benchmark_abs }) |p| if (p) |o| try outs.append(a, .{ .path = o, .rule = i });
+        if (r.workdir_abs) |d| try outs.append(a, .{ .path = try std.mem.concat(a, u8, &.{ d, any_file }), .rule = i });
+    }
     std.mem.sort(Output, outs.items, {}, Output.lessThan);
     g.outputs = outs.items;
 
@@ -105,9 +111,15 @@ fn findCycle(a: Allocator, parents: []const []const usize, pending: []const usiz
     return loop;
 }
 
+const any_file = "/.";
+
 pub const Output = struct {
     path: []const u8,
     rule: usize,
+
+    pub fn shown(self: Output) []const u8 {
+        return if (std.mem.endsWith(u8, self.path, any_file)) self.path[0 .. self.path.len - any_file.len] else self.path;
+    }
 
     fn lessThan(_: void, x: Output, y: Output) bool {
         return std.mem.lessThan(u8, x.path, y.path);
@@ -152,7 +164,7 @@ fn checkSharedWriters(gpa: Allocator, wf: *const workflow.Workflow, g: *const Gr
             for (below(g.outputs, sp)) |o| if (o.rule == u) {
                 problem.current_line = r.line;
                 defer problem.current_line = 0;
-                const out = std.mem.trimStart(u8, o.path[wf.root.len..], "/");
+                const out = std.mem.trimStart(u8, o.shown()[wf.root.len..], "/");
                 if (s.isService()) return problem.set(gpa, "rule {s} joins service '{s}' and writes {s}, which the service loads; the service would start before the file exists", .{ r.name, s.name, out });
                 return problem.set(gpa, "rule {s} uses shared input '{s}' and writes {s} in it; the input would be mapped before the file exists", .{ r.name, s.name, out });
             };

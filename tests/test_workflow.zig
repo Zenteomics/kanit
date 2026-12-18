@@ -130,6 +130,54 @@ test "[unit] - [workflow]: format 1 accepts every rule field and every table" {
     try testing.expectEqual(@as(u64, 1024), wf.rules[1].memory_mib);
 }
 
+test "[failure] - [workflow]: a wrong key in one rule does not hide a wrong path in another" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const msg = try problemsIn(&s, head ++ "[[rules]]\nname = \"a\"\noutput = [\"a.txt\"]\nshel = \"true\"\nshell = \"true\"\nmemory = \"1M\"\n" ++
+        rule1("g", "input = [\"data/*.txt\"]\noutput = [\"g.txt\"]\n"));
+    defer testing.allocator.free(msg);
+    try testing.expect(std.mem.indexOf(u8, msg, "unknown key 'shel' in a rule; did you mean 'shell'?") != null);
+    try testing.expect(std.mem.indexOf(u8, msg, "rule g: input 'data/*.txt' must be an explicit local path") != null);
+
+    const bad_group = try problemsIn(&s, head ++ "[resource_groups.io]\nmax = 0\n" ++ rule1("a", "output = [\"a.txt\"]\ngroups = { io = 1 }\n"));
+    defer testing.allocator.free(bad_group);
+    try testing.expect(std.mem.indexOf(u8, bad_group, "undeclared") == null);
+}
+
+test "[failure] - [workflow]: an output, log or benchmark written as a directory is refused" {
+    for ([_][2][]const u8{ .{ "output = [\"out/\"]", "out/" }, .{ "output = [\"out/.\"]", "out/." }, .{ "output = [\"o\"]\nlog = \"logs/\"", "logs/" }, .{ "output = [\"o\"]\nbenchmark = \"b/\"", "b/" } }) |c| {
+        var buf: [512]u8 = undefined;
+        var want: [128]u8 = undefined;
+        try expectInvalid(
+            try std.fmt.bufPrint(&buf, head ++ "[[rules]]\nname = \"r\"\n{s}\nshell = \"true\"\nmemory = \"1M\"\n", .{c[0]}),
+            try std.fmt.bufPrint(&want, "rule r: '{s}' names a directory; list each file the rule writes in it", .{c[1]}),
+        );
+    }
+}
+
+test "[failure] - [workflow]: an input symlink to an output is refused before the output exists, also through a second symlink" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    try s.link("direct", "out/p.txt");
+    try s.link("second", "direct");
+    try s.link("folder", "out");
+    try s.link("loop", "loop");
+    var problem: workflow.Problem = .{};
+    defer testing.allocator.free(problem.message);
+    const rule = "output = [\"{s}.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n";
+    const text = head ++ "[[rules]]\nname = \"p\"\noutput = [\"out/p.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"a\"\ninput = [\"direct\"]\n" ++ std.fmt.comptimePrint(rule, .{"a"}) ++
+        "[[rules]]\nname = \"b\"\ninput = [\"second\"]\n" ++ std.fmt.comptimePrint(rule, .{"b"}) ++
+        "[[rules]]\nname = \"c\"\ninput = [\"folder/p.txt\"]\n" ++ std.fmt.comptimePrint(rule, .{"c"}) ++
+        "[[rules]]\nname = \"d\"\ninput = [\"loop\"]\n" ++ std.fmt.comptimePrint(rule, .{"d"});
+
+    try testing.expectError(error.Invalid, loadText(&s, text, &problem));
+
+    try testing.expectEqual(@as(usize, 3), problem.count);
+    for ([_][]const u8{ "rule a: declare the producer path instead of the symlink 'direct'", "rule b: declare the producer path instead of the symlink 'second'", "rule c: declare the producer path instead of the symlink 'folder/p.txt'" }) |want|
+        try testing.expect(std.mem.indexOf(u8, problem.message, want) != null);
+}
+
 test "[unit] - [workflow]: a shared input can be a rule's output, or a folder that rules write into, and its users run after them" {
     const users = "[[rules]]\nname = \"use\"\noutput = [\"u.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n[rules.resources]\nshared = [\"ix\"]\n" ++
         "[[rules]]\nname = \"other\"\noutput = [\"index.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n";

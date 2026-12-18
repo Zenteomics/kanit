@@ -172,11 +172,11 @@ An entry with `container` is a service:
 - Every rule needs a memory request: `memory`, in `resources`, or in `[defaults]`.
 - `priority` is between -1,000,000 and 1,000,000.
 - `memory_max` cannot be below `memory`.
-- `output`, `log` and `benchmark` are relative paths inside the working directory, without `..` and outside `.kanit/`. If an output already exists, it must be a regular file. `input` paths may lie anywhere.
+- `output`, `log` and `benchmark` are relative paths inside the working directory, without `..` and outside `.kanit/`. Each names a file, not a directory. If an output already exists, it must be a regular file. `input` paths may lie anywhere.
 - A path one rule writes as a file cannot be a directory that another output, log, benchmark or workdir lies in, and two logs or benchmarks cannot be hard links to one file.
 - A workflow declares at least one rule. `workflow.name` and each rule's `shell` must not be empty, and a `shell` cannot hold a NUL byte, which Bash would drop.
 - `output`, `log`, `benchmark` and `workdir` name their real path: one that passes through a symlinked directory, or a symlink that points nowhere, is an error, since the file would have a second name that the graph does not see.
-- An input that is a directory depends on every rule that writes inside it, so it is read once they have completed. A rule's own outputs, log, benchmark and workdir cannot lie inside its directory input, which they would change while it runs; an input of `.` is therefore an error for any rule.
+- An input that is a directory depends on every rule that writes an output, log or benchmark inside it, or has its workdir there, so it is read once they have completed. A rule's own outputs, log, benchmark and workdir cannot lie inside its directory input, which they would change while it runs; an input of `.` is therefore an error for any rule.
 - `diagnostics` are relative paths inside the working directory, without `..` and outside `.kanit/`. They are only read, after a failed attempt; they are not outputs, and not part of the rule key.
 - `version` is a command run once per launch, in the rule's image or on the host, whose output is recorded as the tool's version; it is not part of the rule key ([Writing workflows](Writing-Workflows.md#tool-versions)).
 - An input that reaches another rule's output, or a directory it writes into, through a symlink is an error: declare the output's own path, so the dependency is visible.

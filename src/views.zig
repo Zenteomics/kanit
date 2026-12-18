@@ -180,7 +180,7 @@ fn linkFile(wf: *const workflow.Workflow, g: *const graph.Graph, p: usize, c: us
     const r = wf.rules[c];
     for (r.input_abs, r.input) |in, written| {
         if (g.producer.get(in)) |pi| if (pi == p) return written;
-        for (wf.rules[p].output_abs) |o| if (workflow.within(in, o) and !eql(u8, in, o)) return written;
+        if (wf.rules[p].writesIn(in)) return written;
     }
     return null;
 }
@@ -254,8 +254,9 @@ pub fn build(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, 
                 const f = try Add.file(a, &nodes, &ids, workflow.keyPath(wf.root, in));
                 try Add.edge(a, &edges, &edge_ids, .{ .source = f, .target = unit[i], .kind = .consumes });
                 for (graph.below(g.outputs, in)) |o| if (sel[o.rule]) {
-                    const inner = try Add.file(a, &nodes, &ids, workflow.keyPath(wf.root, o.path));
-                    try Add.edge(a, &edges, &edge_ids, .{ .source = inner, .target = f, .kind = .within });
+                    const inner = try Add.file(a, &nodes, &ids, workflow.keyPath(wf.root, o.shown()));
+                    try Add.edge(a, &edges, &edge_ids, .{ .source = unit[o.rule], .target = inner, .kind = .produces });
+                    if (!eql(u8, inner, f)) try Add.edge(a, &edges, &edge_ids, .{ .source = inner, .target = f, .kind = .within });
                 };
             }
         } else for (g.parents[i]) |p| {

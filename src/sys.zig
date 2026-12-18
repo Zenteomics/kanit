@@ -31,7 +31,7 @@ pub fn check(rc: usize) Error!usize {
     if (e == .SUCCESS) return rc;
     last_errno = e;
     return switch (e) {
-        .NOENT => error.FileNotFound,
+        .NOENT, .LOOP => error.FileNotFound,
         .EXIST => error.PathAlreadyExists,
         .ACCES, .PERM, .ROFS => error.AccessDenied,
         .BUSY, .NOTEMPTY => error.Busy,
