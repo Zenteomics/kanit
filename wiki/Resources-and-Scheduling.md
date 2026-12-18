@@ -104,6 +104,31 @@ Before the first rule that uses it starts, kanit starts a holder process that ma
 - A shared input's path, a mapped file or a service's index, is also an input of every rule that uses it, so rebuilding the index reruns them; there is no need to list it in `input` as well.
 - A rule of the workflow can write a shared input, such as the rule that builds the index. The rules that use it wait for that rule, and kanit measures the files once they are written. An index that turns out too large for the budget fails the rules that use it, with both sizes; the index itself is kept. A rule cannot write into a shared input that it uses.
 
+The rule that builds the index can be in the same workflow. It lists the files it writes, and the alignments above wait for it without naming it:
+
+```toml
+[[rules]]
+name = "index"
+input = ["ref/genome.fa"]
+output = [
+  "ref/bowtie2/genome.1.bt2", "ref/bowtie2/genome.2.bt2",
+  "ref/bowtie2/genome.3.bt2", "ref/bowtie2/genome.4.bt2",
+  "ref/bowtie2/genome.rev.1.bt2", "ref/bowtie2/genome.rev.2.bt2",
+]
+shell = "bowtie2-build --threads $KANIT_THREADS ref/genome.fa ref/bowtie2/genome"
+threads = 8
+memory = "8G"
+```
+
+Before the first launch the size of the index is unknown, and `kanit plan --budget` says so:
+
+```text
+budget: 16 threads, 32.0 GiB
+shared index: measured once rule index has written it
+largest: index needs 8 threads and 8.0 GiB with the shared inputs measured now
+every rule fits, not counting what is yet to be written
+```
+
 For an index a tool loads into System V shared memory, such as a STAR genome, use a [shared service](Containers-and-Services.md#shared-services) instead.
 
 ## Reading the waits
