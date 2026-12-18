@@ -129,7 +129,7 @@ pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*
 fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []const u8, wf: ?*const workflow.Workflow, steps: []const []const u8, dry: bool, result: *Result, w: *std.Io.Writer) !void {
     var st = try state.load(gpa, rec);
     defer st.deinit();
-    var ids = state.Identities.init(gpa);
+    var ids = state.Identities.initFor(gpa, &st);
     defer ids.deinit();
     var recorded: Recorded = .{ .gpa = gpa, .root = root };
     defer recorded.deinit();

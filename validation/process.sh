@@ -636,6 +636,21 @@ sed -i 's|"echo A > out.txt"|"echo partial > out.txt; exit 3"|' wf.toml
 vrc=$?
 check "a failed rerun puts the last result back with its record, and keeps what it wrote in failed/" '[ "$(status_of s2.json failed)" = 1 ] && [ "$(cat out.txt)" = A ] && [ $vrc = 0 ] && [ "$(cat "$(last_launch)/attempts/r/001/failed/0-out.txt")" = partial ] && jq -e "select(.event == \"output_restored\")" "$(last_launch)/events.jsonl" > /dev/null'
 
+new failed-rerun-readers
+{ header failed-rerun-readers; rule a '[]' '["dir/a.txt"]' '"[ ! -e bad ] || exit 3; echo good > dir/a.txt"'; rule b '["dir/a.txt"]' '["b.txt"]' '"cp dir/a.txt b.txt"'; rule c '["dir"]' '["c.txt"]' '"cat dir/* > c.txt"'; } > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s1.json
+touch bad
+"$kanit" run wf.toml "${iso[@]}" --rerun-rule a -q --json > s2.json 2> /dev/null
+"$kanit" run wf.toml "${iso[@]}" -q --json > s3.json
+check "rules that read an output put back after a failed rerun, by itself or in a directory, are reused with it" '[ "$(status_of s2.json failed)" = 1 ] && [ "$(status_of s3.json reused)" = 3 ]'
+echo tampered > dir/a.txt
+"$kanit" run wf.toml "${iso[@]}" --rerun-rule a -q --json > s4.json 2> /dev/null
+"$kanit" verify wf.toml > v.txt
+vrc=$?
+"$kanit" run wf.toml "${iso[@]}" -q --json > s5.json 2> /dev/null
+rc=$?
+check "an output changed by hand is still refused after a failed rerun put it back" '[ "$(status_of s4.json failed)" = 1 ] && [ "$(cat dir/a.txt)" = tampered ] && [ $vrc = 1 ] && grep -q "^changed " v.txt && [ $rc = 1 ] && [ "$(cat b.txt)" = good ]'
+
 new failed-fresh
 echo s > src.txt
 { header failed-fresh; rule make '["src.txt"]' '["o.txt"]' '"if [ -f fail ]; then echo partial > o.txt; exit 1; fi; cat src.txt > o.txt"'; } > wf.toml

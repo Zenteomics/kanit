@@ -141,6 +141,7 @@ const Task = struct {
     cancelled: bool = false,
     lost_service: ?[]const u8 = null,
     spawned: bool = false,
+    unchanged: []bool = &.{},
     reason: []const u8 = "",
     diagnostics: []const []const u8 = &.{},
     ready_ns: i128 = 0,
@@ -923,8 +924,11 @@ const Engine = struct {
 
         try self.journal.mark(self.gpa, "dispatch", r.name);
 
+        t.unchanged = try self.a.alloc(bool, r.output_abs.len);
+        @memset(t.unchanged, false);
         for (r.output_abs, 0..) |o, k| {
             if (try sys.lstat(self.gpa, o)) |id| {
+                t.unchanged[k] = try self.asRecorded(r.name, o);
                 const prev = try std.fmt.allocPrint(sa, "{s}/previous", .{t.dir});
                 try sys.mkdir(self.gpa, prev);
                 const dest = try std.fmt.allocPrint(sa, "{s}/{d}-{s}", .{ prev, k, std.fs.path.basename(o) });
@@ -1079,7 +1083,6 @@ const Engine = struct {
     fn restorePrevious(self: *Engine, i: usize) !void {
         const t = &self.tasks[i];
         const r = self.rule(i);
-        const entry = self.st.data.rules.map.getPtr(r.name);
         for (r.output_abs, r.output, 0..) |o, written, k| {
             const name = try std.fmt.allocPrint(self.a, "{d}-{s}", .{ k, std.fs.path.basename(o) });
             const prev = try std.fs.path.join(self.a, &.{ t.dir, "previous", name });
@@ -1097,16 +1100,29 @@ const Engine = struct {
             self.ids.forget(o);
             self.previous_bytes -|= kept_id.size;
             self.events.emit("output_restored", .{ .rule = r.name, .path = written, .moved_from = prev, .bytes = kept_id.size });
-            const e = entry orelse continue;
+            if (!t.unchanged[k]) continue;
+            const was = recordedOutput(self.st, r.name, o) orelse continue;
+            if (self.st.data.restored) |*m| _ = m.map.swapRemove(o);
+            const id = (try self.ids.get(o)) orelse continue;
+            self.ids.forget(o);
             const sa = self.st.allocator();
-            const outs = try sa.dupe(state.Output, e.outputs);
-            for (outs) |*out| if (std.mem.eql(u8, out.path, o)) {
-                const id = (try self.ids.get(o)) orelse continue;
-                out.id = try sa.dupe(u8, id);
-            };
-            e.outputs = outs;
+            if (self.st.data.restored == null) self.st.data.restored = .{};
+            try self.st.data.restored.?.map.put(sa, try sa.dupe(u8, o), .{ .id = try sa.dupe(u8, id), .was = was });
+            self.full_save = true;
             self.dirty = true;
         }
+    }
+
+    fn asRecorded(self: *Engine, name: []const u8, path: []const u8) !bool {
+        const was = recordedOutput(self.st, name, path) orelse return false;
+        self.ids.forget(path);
+        return std.mem.eql(u8, was, (try self.ids.get(path)) orelse return false);
+    }
+
+    fn recordedOutput(st: *const state.State, name: []const u8, path: []const u8) ?[]const u8 {
+        const e = st.data.rules.map.get(name) orelse return null;
+        for (e.outputs) |out| if (std.mem.eql(u8, out.path, path)) return out.id;
+        return null;
     }
 
     fn endUnstarted(self: *Engine, i: usize, admitted: bool, attempt: ?u32, status: Status, reason: []const u8) void {
@@ -1692,9 +1708,12 @@ const Engine = struct {
                 try self.st.data.envs.map.put(sa, try sa.dupe(u8, k.env), try sa.dupe(u8, self.env_text));
                 try self.pending_envs.append(self.gpa, k.env);
             }
-            for (outputs.items) |o| if (self.st.data.removed.map.swapRemove(o.path)) {
-                self.full_save = true;
-            };
+            for (outputs.items) |o| {
+                if (self.st.data.removed.map.swapRemove(o.path)) self.full_save = true;
+                if (self.st.data.restored) |*m| if (m.map.swapRemove(o.path)) {
+                    self.full_save = true;
+                };
+            }
             try self.recordFiles(r);
             self.dirty = true;
             try self.pending_done.append(self.gpa, r.name);
@@ -2903,6 +2922,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     };
     defer st.deinit();
     ids.removed = &st.data.removed;
+    ids.restored = &st.data.restored;
     recoverPrevious(gpa, a, wf, rec, launch.id, &events) catch |err| switch (err) {
         error.OutOfMemory => return err,
         else => std.debug.print("kanit: cannot put back the earlier outputs a killed launch moved aside: {s}\n", .{sys.errorText(err)}),
@@ -3351,7 +3371,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
 
     var ran = false;
     for (engine.tasks) |t| ran = ran or t.status == .completed;
-    var post = state.Identities.init(gpa);
+    var post = state.Identities.initFor(gpa, engine.st);
     defer post.deinit();
     var post_cut = if (ran) try state.Cutoff.init(a, gpa, wf, engine.st, &post, false) else undefined;
     var check: std.heap.ArenaAllocator = .init(gpa);

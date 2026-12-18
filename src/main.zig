@@ -290,7 +290,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     if (try c.parser().applyThreads(&l.wf, pa.threads.items)) |e| return e;
     var st = plan.loadState(c.gpa, l.wf.root, c.a) catch |err| return stateFailed(c, err, l.wf.root);
     defer st.deinit();
-    var ids = state.Identities.init(c.gpa);
+    var ids = state.Identities.initFor(c.gpa, &st);
     defer ids.deinit();
     var ctx = planContext(c, &l, &st, &ids, pa.pass.items) catch |err| return unreadable(err, &ids);
     try noteLiveLaunch(c, l.wf.root);
@@ -342,7 +342,7 @@ fn cmdExplain(c: Ctx, args: []const [:0]const u8) !Exit {
     if (try c.parser().applyThreads(&l.wf, pa.threads.items)) |e| return e;
     var st = plan.loadState(c.gpa, l.wf.root, c.a) catch |err| return stateFailed(c, err, l.wf.root);
     defer st.deinit();
-    var ids = state.Identities.init(c.gpa);
+    var ids = state.Identities.initFor(c.gpa, &st);
     defer ids.deinit();
     var ctx = planContext(c, &l, &st, &ids, pa.pass.items) catch |err| return unreadable(err, &ids);
     try noteLiveLaunch(c, l.wf.root);
@@ -374,7 +374,7 @@ fn cmdVerify(c: Ctx, args: []const [:0]const u8) !Exit {
     defer if (lock) |fd| sys.close(fd);
     var st = plan.loadState(c.gpa, l.wf.root, c.a) catch |err| return stateFailed(c, err, l.wf.root);
     defer st.deinit();
-    var ids = state.Identities.init(c.gpa);
+    var ids = state.Identities.initFor(c.gpa, &st);
     defer ids.deinit();
     var buf: [16384]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);

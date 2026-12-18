@@ -330,6 +330,66 @@ test "[edge] - [state]: a dangling symlink in a directory input changes its iden
     try testing.expect(!std.mem.eql(u8, dangling, resolved));
 }
 
+test "[unit] - [state]: an output put back reads as its recorded identity, also inside a directory input, until it changes" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const d = try s.dir("d");
+    const f = try s.file("d/out.txt", "result");
+    var st: state.State = .{ .arena = std.heap.ArenaAllocator.init(testing.allocator), .data = .{}, .path = "", .root = s.path };
+    defer st.deinit();
+    const a = st.allocator();
+    const file_was = try a.dupe(u8, try identityOf(a, &st, f));
+    const dir_was = try a.dupe(u8, try identityOf(a, &st, d));
+    const aside = try std.fs.path.join(a, &.{ s.path, "aside" });
+    try sys.rename(testing.allocator, f, aside);
+    while (true) {
+        try sys.rename(testing.allocator, aside, f);
+        if (!std.mem.eql(u8, file_was, try identityOf(a, &st, f))) break;
+        try sys.rename(testing.allocator, f, aside);
+    }
+    try testing.expect(!std.mem.eql(u8, dir_was, try identityOf(a, &st, d)));
+
+    st.data.restored = .{};
+    try st.data.restored.?.map.put(a, f, .{ .id = try identityOf(a, &st, f), .was = file_was });
+
+    try testing.expectEqualStrings(file_was, try identityOf(a, &st, f));
+    try testing.expectEqualStrings(dir_was, try identityOf(a, &st, d));
+    _ = try s.file("d/out.txt", "edited!");
+    try testing.expect(!std.mem.eql(u8, file_was, try identityOf(a, &st, f)));
+    try testing.expect(!std.mem.eql(u8, dir_was, try identityOf(a, &st, d)));
+}
+
+fn identityOf(a: std.mem.Allocator, st: *const state.State, path: []const u8) ![]const u8 {
+    var ids = state.Identities.initFor(testing.allocator, st);
+    defer ids.deinit();
+    return a.dupe(u8, (try ids.get(path)).?);
+}
+
+test "[unit] - [state]: outputs put back are saved with paths below the root, and the field is left out when there are none" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const rec = try s.dir(".kanit");
+    _ = try s.file(".kanit/state.json", "{\"format_version\":5}");
+    var st = try state.load(testing.allocator, rec);
+    defer st.deinit();
+    const a = st.allocator();
+
+    try st.save(testing.allocator);
+    const without = try sys.readFile(testing.allocator, st.path);
+    defer testing.allocator.free(without);
+    try testing.expect(std.mem.indexOf(u8, without, "restored") == null);
+
+    st.data.restored = .{};
+    try st.data.restored.?.map.put(a, try std.fs.path.join(a, &.{ s.path, "o.txt" }), .{ .id = "1:2:3:5", .was = "1:2:3:4" });
+    try st.save(testing.allocator);
+    const with = try sys.readFile(testing.allocator, st.path);
+    defer testing.allocator.free(with);
+    try testing.expect(std.mem.indexOf(u8, with, "\"restored\":{\"o.txt\":{\"id\":\"1:2:3:5\",\"was\":\"1:2:3:4\"}}") != null);
+    var again = try state.load(testing.allocator, rec);
+    defer again.deinit();
+    try testing.expectEqualStrings("1:2:3:4", again.data.restored.?.map.get(try std.fs.path.join(a, &.{ s.path, "o.txt" })).?.was);
+}
+
 test "[unit] - [state]: a directory identity leaves out record directories" {
     var s = try Scratch.init();
     defer s.deinit();

@@ -49,10 +49,11 @@ A launch directory is named by its UTC start time to the millisecond and four ra
 - `manifest`: the digests of input-manifest files, with the identity each was hashed at.
 - `envs`: the keyed environment of each recorded rule, for `explain` to name what changed.
 - `removed`: the outputs `clean --intermediates` removed, with the identity each had. Reuse counts such an output as present, with that identity, until its rule runs again.
+- `restored`: outputs put back after an attempt that failed, with the identity each has since and the one it had. Until the file changes, reuse counts it with the earlier one. It is left out when there are none.
 
 Paths inside the working directory are written relative to it, such as `"out/a.txt"` and `".kanit/launches/..."`, so the records stay valid when the project moves ([Moving a project](Reuse-and-Resume.md#moving-a-project)); paths outside it stay absolute.
 
-kanit reads the state files of earlier versions, formats 1 to 5, and saves them as format 5, which kanit 0.7.0 and earlier refuse. Deleting `state.json` makes the next launch run every rule; nothing else depends on it.
+kanit reads the state files of earlier versions, formats 1 to 5, and saves them as format 5, which kanit 0.7.0 and earlier refuse. With `restored` in it, 0.9.0 and earlier refuse it too. Deleting `state.json` makes the next launch run every rule; nothing else depends on it.
 
 ## state.log
 

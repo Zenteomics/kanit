@@ -22,6 +22,9 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Failed reruns** (`--rerun`, `--rerun-rule`):
+  - An output changed outside kanit is still refused after a rerun of its rule failed. kanit put the changed file back and then took it for the rule's own result.
+  - The rules that read an output are reused after its rule failed or was stopped and kanit put the output back. They ran again, although nothing had changed.
 - **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.
 - **Deep folders**: an input folder can nest as deep as its paths allow, and `run --check-reads` watches all of it. kanit refused more than 64 levels, and left them unwatched.
 - **Bottleneck report** (`report --bottlenecks`): it no longer fails when a resource group has a long name.

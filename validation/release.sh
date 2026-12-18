@@ -114,6 +114,9 @@ mkdir data && seq 5 > data/S1.txt && seq 3 > data/S2.txt
 launch=$(ls -d .kanit/launches/* 2> /dev/null | tail -1)
 [ -n "$launch" ] || { echo "the mutation corpus has no launch: $release run failed in $m/corpus" >&2; exit 1; }
 record=$(ls "$launch"/attempts/*/001/record.json | head -1)
+sed 's/^shell = "/&exit 3; /' workflow.toml > fails.toml
+"$release" run fails.toml --no-isolation -k -q > /dev/null 2>&1
+grep -q '"restored"' .kanit/state.json || { echo "the mutation corpus has no output put back in its state" >&2; exit 1; }
 printf 'dispatch\tS1__count\ndone\tS1__count\ndispatch\treport\n' > .kanit/journal
 printf '{"%s": "sha256:%s"}\n' "$PWD/data/S1.txt" "$(sha256sum data/S1.txt | cut -d" " -f1)" > manifest.json
 targets=(workflow.toml pipeline.toml samples.tsv .kanit/state.json .kanit/journal "$launch/events.jsonl" "$record" "$launch/launch.json" "$launch/summary.json" "$launch/versions.json" manifest.json)

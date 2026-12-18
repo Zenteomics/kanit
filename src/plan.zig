@@ -39,6 +39,7 @@ pub const Context = struct {
 
     pub fn init(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, st: *state.State, ids: *state.Identities, env_text: []const u8, environ: *const std.process.Environ.Map) !Context {
         ids.removed = &st.data.removed;
+        ids.restored = &st.data.restored;
         return .{
             .environ = environ,
             .gpa = gpa,

@@ -9,9 +9,11 @@
 //! Outputs that `clean --intermediates` removed are listed in `removed` with
 //! the identity they had: an absent file listed there reads as that identity,
 //! so its producer stays done and its readers keep their keys, while a file
-//! that exists reads as itself. Neither records directory is ever part of an
-//! input, and attempt paths recorded under `.workz/` are read and saved under
-//! `.kanit/`.
+//! that exists reads as itself. An output moved aside for an attempt that then
+//! failed comes back with a new change time; `restored` maps that identity to
+//! the recorded one, so the rules that read the file keep their keys until it
+//! changes again. Neither records directory is ever part of an input, and
+//! attempt paths recorded under `.workz/` are read and saved under `.kanit/`.
 const std = @import("std");
 const sys = @import("sys.zig");
 const records = @import("records.zig");
@@ -49,6 +51,10 @@ pub const InputId = struct { path: []const u8, id: []const u8 };
 
 pub const ManifestEntry = struct { id: []const u8, sha256: []const u8 };
 
+pub const Restored = struct { id: []const u8, was: []const u8 };
+
+const RestoredMap = std.json.ArrayHashMap(Restored);
+
 pub const log_version: i64 = 1;
 
 const LogHeader = struct { v: i64, base: []const u8 };
@@ -69,6 +75,7 @@ pub const Data = struct {
     manifest: std.json.ArrayHashMap(ManifestEntry) = .{},
     envs: std.json.ArrayHashMap([]const u8) = .{},
     removed: std.json.ArrayHashMap([]const u8) = .{},
+    restored: ?RestoredMap = null,
 };
 
 pub const State = struct {
@@ -128,7 +135,10 @@ pub const State = struct {
         const data = try relativeData(scratch.allocator(), self.root, &self.data);
         var w: std.Io.Writer.Allocating = .init(gpa);
         defer w.deinit();
-        try w.writer.print("{f}\n", .{std.json.fmt(data, .{})});
+        if (data.restored == null)
+            try w.writer.print("{f}\n", .{std.json.fmt(.{ .format_version = data.format_version, .rules = data.rules, .files = data.files, .manifest = data.manifest, .envs = data.envs, .removed = data.removed }, .{})})
+        else
+            try w.writer.print("{f}\n", .{std.json.fmt(data, .{})});
         try sys.writeFileAtomic(gpa, self.path, w.written());
         self.json_bytes = w.written().len;
         self.base = try baseOf(self.allocator(), gpa, self.path);
@@ -268,6 +278,11 @@ fn relativeData(a: Allocator, root: []const u8, d: *const Data) !Data {
     for (d.manifest.map.keys(), d.manifest.map.values()) |p, m| try out.manifest.map.put(a, relative(root, p), m);
     out.removed = .{};
     for (d.removed.map.keys(), d.removed.map.values()) |p, id| try out.removed.map.put(a, relative(root, p), id);
+    out.restored = null;
+    if (d.restored) |m| if (m.map.count() > 0) {
+        out.restored = .{};
+        for (m.map.keys(), m.map.values()) |p, r| try out.restored.?.map.put(a, relative(root, p), r);
+    };
     return out;
 }
 
@@ -282,6 +297,11 @@ fn absoluteData(a: Allocator, root: []const u8, d: *Data) !void {
     var removed: std.json.ArrayHashMap([]const u8) = .{};
     for (d.removed.map.keys(), d.removed.map.values()) |p, id| try removed.map.put(a, try absolute(a, root, p), id);
     d.removed = removed;
+    if (d.restored) |m| {
+        var restored: RestoredMap = .{};
+        for (m.map.keys(), m.map.values()) |p, r| try restored.map.put(a, try absolute(a, root, p), r);
+        d.restored = restored;
+    }
 }
 
 fn dropDevice(a: Allocator, d: *Data) !void {
@@ -315,9 +335,22 @@ pub const Identities = struct {
     env_text: []const u8 = "",
     env_key: []const u8 = "",
     removed: ?*const std.json.ArrayHashMap([]const u8) = null,
+    restored: ?*const ?RestoredMap = null,
 
     pub fn init(gpa: Allocator) Identities {
         return .{ .gpa = gpa, .arena = std.heap.ArenaAllocator.init(gpa) };
+    }
+
+    pub fn initFor(gpa: Allocator, st: *const State) Identities {
+        var ids = init(gpa);
+        ids.restored = &st.data.restored;
+        return ids;
+    }
+
+    fn recorded(self: *const Identities, path: []const u8, id: []const u8) []const u8 {
+        const map = (self.restored orelse return id).* orelse return id;
+        const r = map.map.get(path) orelse return id;
+        return if (std.mem.eql(u8, r.id, id)) r.was else id;
     }
 
     pub fn deinit(self: *Identities) void {
@@ -335,7 +368,7 @@ pub const Identities = struct {
         const key = try a.dupe(u8, path);
         var failed: ?[]u8 = null;
         defer if (failed) |f| self.gpa.free(f);
-        const id = identityText(a, self.gpa, path, &failed) catch |err| switch (err) {
+        const id = self.identityText(a, path, &failed) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => {
                 self.problem = try std.fmt.allocPrint(a, "cannot read input {s}: {s}", .{ path, try walkErrorText(a, err, failed orelse path) });
@@ -346,22 +379,23 @@ pub const Identities = struct {
         try self.memo.put(self.gpa, key, known);
         return known;
     }
-};
 
-fn identityText(a: Allocator, gpa: Allocator, path: []const u8, failed: *?[]u8) !?[]const u8 {
-    const id = (try sys.stat(gpa, path)) orelse return null;
-    if (!id.isDir()) return try std.fmt.allocPrint(a, "{f}", .{id});
-    var lines: std.ArrayList([]u8) = .empty;
-    defer {
-        for (lines.items) |l| gpa.free(l);
-        lines.deinit(gpa);
+    fn identityText(self: *const Identities, a: Allocator, path: []const u8, failed: *?[]u8) !?[]const u8 {
+        const gpa = self.gpa;
+        const id = (try sys.stat(gpa, path)) orelse return null;
+        if (!id.isDir()) return self.recorded(path, try std.fmt.allocPrint(a, "{f}", .{id}));
+        var lines: std.ArrayList([]u8) = .empty;
+        defer {
+            for (lines.items) |l| gpa.free(l);
+            lines.deinit(gpa);
+        }
+        try walk(gpa, path, path.len, &lines, self, failed);
+        std.mem.sort([]u8, lines.items, {}, lessString);
+        var h = std.crypto.hash.sha2.Sha256.init(.{});
+        for (lines.items) |l| h.update(l);
+        return try std.fmt.allocPrint(a, "dir:{s}", .{&std.fmt.bytesToHex(h.finalResult(), .lower)});
     }
-    try walk(gpa, path, path.len, &lines, true, failed);
-    std.mem.sort([]u8, lines.items, {}, lessString);
-    var h = std.crypto.hash.sha2.Sha256.init(.{});
-    for (lines.items) |l| h.update(l);
-    return try std.fmt.allocPrint(a, "dir:{s}", .{&std.fmt.bytesToHex(h.finalResult(), .lower)});
-}
+};
 
 pub fn walkErrorText(a: Allocator, err: anyerror, path: []const u8) ![]const u8 {
     return switch (err) {
@@ -374,7 +408,7 @@ fn lessString(_: void, x: []u8, y: []u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
-fn walk(gpa: Allocator, dir: []const u8, base_len: usize, lines: *std.ArrayList([]u8), dirs: bool, failed: *?[]u8) !void {
+fn walk(gpa: Allocator, dir: []const u8, base_len: usize, lines: *std.ArrayList([]u8), ids: ?*const Identities, failed: *?[]u8) !void {
     errdefer if (failed.* == null) {
         failed.* = gpa.dupe(u8, dir) catch null;
     };
@@ -393,19 +427,21 @@ fn walk(gpa: Allocator, dir: []const u8, base_len: usize, lines: *std.ArrayList(
         if (std.mem.eql(u8, e.name, ".kanit") or std.mem.eql(u8, e.name, ".workz")) continue;
         const is_dir = e.kind == 4 or (e.kind == 0 and ((try sys.lstat(gpa, child)) orelse continue).isDir());
         if (is_dir) {
-            if (dirs) try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}/\tdir\n", .{child[base_len..]}));
-            try walk(gpa, child, base_len, lines, dirs, failed);
+            if (ids != null) try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}/\tdir\n", .{child[base_len..]}));
+            try walk(gpa, child, base_len, lines, ids, failed);
             continue;
         }
         const id = (try sys.stat(gpa, child)) orelse {
-            if (dirs) try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}\tmissing\n", .{child[base_len..]}));
+            if (ids != null) try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}\tmissing\n", .{child[base_len..]}));
             continue;
         };
         if (id.isDir()) {
             failed.* = try gpa.dupe(u8, child);
             return error.NestedDirectorySymlink;
         }
-        try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}\t{f}\n", .{ child[base_len..], id }));
+        var buf: [160]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{f}", .{id}) catch unreachable;
+        try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}\t{s}\n", .{ child[base_len..], if (ids) |known| known.recorded(child, text) else text }));
     }
 }
 
@@ -439,7 +475,7 @@ pub fn listFiles(gpa: Allocator, path: []const u8, out: *std.ArrayList([]u8), fa
         for (lines.items) |l| gpa.free(l);
         lines.deinit(gpa);
     }
-    try walk(gpa, path, path.len, &lines, false, failed);
+    try walk(gpa, path, path.len, &lines, null, failed);
     for (lines.items) |l| {
         const rel = l[0..std.mem.indexOfScalar(u8, l, '\t').?];
         try out.append(gpa, try std.fmt.allocPrint(gpa, "{s}{s}", .{ path, rel }));
