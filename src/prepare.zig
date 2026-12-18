@@ -185,6 +185,8 @@ const Scope = struct {
     }
 };
 
+const shell_names = [_][]const u8{ "input", "output", "threads" };
+
 fn isIdent(s: []const u8) bool {
     if (s.len == 0 or !(std.ascii.isAlphabetic(s[0]) or s[0] == '_')) return false;
     for (s) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
@@ -222,6 +224,10 @@ fn subst(a: Allocator, problem: *Problem, scope: Scope, key: []const u8, s: []co
                 }
                 if (scope.sheet) |sh| if (sh.column(name) != null)
                     return fail(a, problem, "{s}: {s} names {{{s}}}, a column of the sample sheet, but the step has no for_each = \"sample\"", .{ scope.place, key, written });
+                if (command and contains(&shell_names, name)) {
+                    if (!eql(u8, key, "shell")) return fail(a, problem, "{s}: {s} names {{{s}}}, which only shell can use", .{ scope.place, key, written });
+                    return fail(a, problem, "{s}: shell names {{{s}}}, but the step has no input", .{ scope.place, written });
+                }
                 if (!command) {
                     return fail(a, problem, "{s}: {s} names {{{s}}}, which is no sample-sheet column, param or placeholder", .{ scope.place, key, name });
                 }
@@ -398,7 +404,8 @@ fn writeRule(a: Allocator, w: *std.Io.Writer, problem: *Problem, step: *const to
     try sharedNames(a, values.get("resources"), used);
     if (step.get("shell")) |sh| {
         var s = scope;
-        s.input = try paths(a, problem, name, "input", values.get("input"));
+        const input = try paths(a, problem, name, "input", values.get("input"));
+        s.input = if (input.len > 0) input else null;
         s.output = try paths(a, problem, name, "output", values.get("output"));
         s.threads = "${KANIT_THREADS}";
         try values.put(a, "shell", try ruleValue(a, problem, s, "shell", sh));

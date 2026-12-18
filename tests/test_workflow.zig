@@ -1046,6 +1046,24 @@ test "[unit] - [prepare]: a shell placeholder one typo away from a known name is
     try testing.expectEqualStrings("step a: shell keeps {sampel} as written; did you mean {sample}?", problem.notes.items[0]);
 }
 
+test "[failure] - [prepare]: a placeholder that has no value where it stands is refused, not left empty or as written" {
+    for ([_][2][]const u8{
+        .{ "shell = \"sort {input} > {output}\"", "step a: shell names {input}, but the step has no input" },
+        .{ "input = []\nshell = \"sort {input:q} > {output}\"", "step a: shell names {input:q}, but the step has no input" },
+        .{ "shell = \"true\"\nversion = \"tool -t {threads:q} --version\"", "step a: version names {threads:q}, which only shell can use" },
+        .{ "shell = \"true\"\n[shared.svc]\ncontainer = \"img\"\nmemory = \"1M\"\ncommand = \"load {threads}\"", "shared.svc: command names {threads}, which only shell can use" },
+    }) |c| {
+        var s = try Scratch.init();
+        defer s.deinit();
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const path = try s.file("pipeline.toml", try std.mem.concat(arena.allocator(), u8, &.{ "[workflow]\nname = \"t\"\n[samples]\nnames = [\"S1\"]\n[[steps]]\nname = \"a\"\noutput = [\"a.txt\"]\nmemory = \"1M\"\n", c[0], "\n" }));
+        var problem: kanit.prepare.Problem = .{};
+        try testing.expectError(error.Invalid, kanit.prepare.compile(testing.allocator, arena.allocator(), path, "pipeline.toml", &problem));
+        try testing.expectEqualStrings(c[1], problem.message);
+    }
+}
+
 test "[unit] - [prepare]: --check reads rule names that a comment follows" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

@@ -31,6 +31,7 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
   - A link to an output is refused before the output exists too.
   - A wrong path is reported together with wrong keys, not after they are fixed.
   - A link that points to itself is reported as a missing input, not as `error: Unexpected`.
+- **Placeholders** (`prepare`): `{input}` in a step without an input is refused, and so are `{input}`, `{output}` and `{threads}` outside `shell`. They were left empty, or as written.
 - **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.
 - **Deep folders**: an input folder can nest as deep as its paths allow, and `run --check-reads` watches all of it. kanit refused more than 64 levels, and left them unwatched.
 - **Bottleneck report** (`report --bottlenecks`): it no longer fails when a resource group has a long name.
