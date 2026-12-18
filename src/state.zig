@@ -439,9 +439,13 @@ fn walk(gpa: Allocator, dir: []const u8, base_len: usize, lines: *std.ArrayList(
             failed.* = try gpa.dupe(u8, child);
             return error.NestedDirectorySymlink;
         }
+        const known = ids orelse {
+            try lines.append(gpa, try gpa.dupe(u8, child[base_len..]));
+            continue;
+        };
         var buf: [160]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{f}", .{id}) catch unreachable;
-        try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}\t{s}\n", .{ child[base_len..], if (ids) |known| known.recorded(child, text) else text }));
+        try lines.append(gpa, try std.fmt.allocPrint(gpa, "{s}\t{s}\n", .{ child[base_len..], known.recorded(child, text) }));
     }
 }
 
@@ -476,10 +480,7 @@ pub fn listFiles(gpa: Allocator, path: []const u8, out: *std.ArrayList([]u8), fa
         lines.deinit(gpa);
     }
     try walk(gpa, path, path.len, &lines, null, failed);
-    for (lines.items) |l| {
-        const rel = l[0..std.mem.indexOfScalar(u8, l, '\t').?];
-        try out.append(gpa, try std.fmt.allocPrint(gpa, "{s}{s}", .{ path, rel }));
-    }
+    for (lines.items) |rel| try out.append(gpa, try std.fmt.allocPrint(gpa, "{s}{s}", .{ path, rel }));
 }
 
 pub const keyed_env = [_][]const u8{ "PATH", "LANG", "LC_ALL", "TZ" };

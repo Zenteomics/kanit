@@ -197,11 +197,20 @@ pub fn runArgv(a: Allocator, s: RunSpec) ![]const []const u8 {
     if (s.service) try v.append(a, "--ipc=shareable");
     if (s.cgroup_parent) |cg| try v.appendSlice(a, &.{ "--cgroup-manager=cgroupfs", try std.fmt.allocPrint(a, "--cgroup-parent={s}", .{cg}) });
     if (s.ipc_service) |svc| try v.append(a, try std.fmt.allocPrint(a, "--ipc=container:{s}", .{svc}));
-    for (s.mounts) |m| try v.appendSlice(a, &.{ "--volume", try std.fmt.allocPrint(a, "{s}:{s}:{s}", .{ m.dir, m.dir, if (m.write) "rw" else "ro" }) });
-    for (s.image_mounts) |m| try v.appendSlice(a, &.{ "--volume", try std.fmt.allocPrint(a, "{s}:{s}:ro", .{ m.source_abs, m.target }) });
+    for (s.mounts) |m| try v.appendSlice(a, &.{ "--mount", try bindMount(a, m.dir, m.dir, m.write) });
+    for (s.image_mounts) |m| try v.appendSlice(a, &.{ "--mount", try bindMount(a, m.source_abs, m.target, false) });
     for (s.env) |e| try v.appendSlice(a, &.{ "--env", e });
     try v.appendSlice(a, &.{ s.image_id, s.script });
     return v.items;
+}
+
+fn bindMount(a: Allocator, source: []const u8, target: []const u8, write: bool) ![]const u8 {
+    return std.mem.concat(a, u8, &.{ "type=bind,", try csvField(a, "src=", source), ",", try csvField(a, "dst=", target), if (write) "" else ",ro" });
+}
+
+fn csvField(a: Allocator, key: []const u8, value: []const u8) ![]const u8 {
+    if (std.mem.indexOfAny(u8, value, ",\"") == null) return std.mem.concat(a, u8, &.{ key, value });
+    return std.mem.concat(a, u8, &.{ "\"", key, try std.mem.replaceOwned(u8, a, value, "\"", "\"\""), "\"" });
 }
 
 pub fn script(a: Allocator, shell: []const u8) ![]const u8 {

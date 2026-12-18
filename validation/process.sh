@@ -342,6 +342,11 @@ v1=".kanit/launches/$(jq -r .launch s1.json)/versions.json"
 v2=".kanit/launches/$(jq -r .launch s2.json)/versions.json"
 check "a launch takes a container version an earlier launch recorded for the same image ID and command, without starting the container" '[ "$(jq -r ".commands[0].status" "$v2")" = completed ] && [ "$(jq -r ".commands[0].output" "$v1")" = "$(jq -r ".commands[0].output" "$v2")" ] && [ -n "$(jq -r ".commands[0].output" "$v1")" ]'
 
+new 'container:12,30'
+{ header container-colon; crule c '[]' '["c.txt"]' '"pwd > c.txt"'; } > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s.json
+check "a container rule runs in a working directory with a colon and a comma in its path" '[ "$(cat c.txt)" = "$PWD" ]'
+
 new container-shared-built
 { header container-shared-built
   printf '[shared.ix]\npath = "ix.bin"\n\n'

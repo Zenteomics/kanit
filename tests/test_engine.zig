@@ -168,15 +168,49 @@ test "[unit] - [containers]: an image's inspect line gives its ID and the regist
     try testing.expect(kanit.container.parseInspect(a, "") == null);
 }
 
-test "[unit] - [container]: an image mount becomes a read-only volume at its target" {
+test "[unit] - [container]: an image mount becomes a read-only bind mount at its target" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const m = [_]workflow.ImageMount{.{ .source = "p/report.py", .source_abs = "/w/p/report.py", .target = "/opt/lib/report.py" }};
     const argv = try kanit.container.runArgv(a, .{ .podman = "podman", .name = "n", .image_id = "id", .root = "/w", .launch = "l", .cgroup_parent = null, .mounts = &.{}, .env = &.{}, .image_mounts = &m, .script = "/w/s.sh" });
     var found = false;
-    for (argv) |arg| found = found or std.mem.eql(u8, arg, "/w/p/report.py:/opt/lib/report.py:ro");
+    for (argv) |arg| found = found or std.mem.eql(u8, arg, "type=bind,src=/w/p/report.py,dst=/opt/lib/report.py,ro");
     try testing.expect(found);
+}
+
+test "[edge] - [container]: a mount keeps a path with colons, commas and quotes whole" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = [_]kanit.container.Mount{ .{ .dir = "/w/12:30", .write = true }, .{ .dir = "/w/a,\"b\"", .write = false } };
+    const argv = try kanit.container.runArgv(a, .{ .podman = "podman", .name = "n", .image_id = "id", .root = "/w", .launch = "l", .cgroup_parent = null, .mounts = &m, .env = &.{}, .script = "/w/s.sh" });
+    var found: usize = 0;
+    for (argv) |arg| {
+        found += @intFromBool(std.mem.eql(u8, arg, "type=bind,src=/w/12:30,dst=/w/12:30"));
+        found += @intFromBool(std.mem.eql(u8, arg, "type=bind,\"src=/w/a,\"\"b\"\"\",\"dst=/w/a,\"\"b\"\"\",ro"));
+    }
+    try testing.expectEqual(@as(usize, 2), found);
+}
+
+test "[unit] - [state]: the files of a shared input are listed whole, whatever their names hold" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const d = try s.dir("ref");
+    _ = try s.file("ref/a\tb.bin", "x" ** 5000);
+    _ = try s.file("ref/c.bin", "y");
+    var files: std.ArrayList([]u8) = .empty;
+    defer {
+        for (files.items) |f| testing.allocator.free(f);
+        files.deinit(testing.allocator);
+    }
+    var failed: ?[]u8 = null;
+
+    try kanit.state.listFiles(testing.allocator, d, &files, &failed);
+
+    try testing.expectEqual(@as(usize, 2), files.items.len);
+    for (files.items) |f| try testing.expect((try sys.stat(testing.allocator, f)) != null);
+    try testing.expectEqual(@as(u64, 3 * 4096), try kanit.state.pageBytes(testing.allocator, d, &failed));
 }
 
 test "[edge] - [clean]: removing a launch directory does not follow symlinks out of it" {

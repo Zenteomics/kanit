@@ -379,10 +379,10 @@ const Parser = struct {
                 .string => |s| s,
                 else => return self.failKey(at, "mounts", "{s} {s}: the image path for '{s}' must be a string", .{ what, name, src }),
             };
-            if (!localPath(src) or std.mem.indexOfAny(u8, src, ":,") != null)
+            if (!localPath(src))
                 return self.failKey(at, "mounts", "{s} {s}: invalid mount source '{s}'", .{ what, name, src });
-            if (!std.fs.path.isAbsolute(target) or std.mem.eql(u8, target, "/") or std.mem.indexOfAny(u8, target, ":,") != null or hasParentComponent(target))
-                return self.failKey(at, "mounts", "{s} {s}: mount target '{s}' must be an absolute path in the image other than /, without ':' or ','", .{ what, name, target });
+            if (!std.fs.path.isAbsolute(target) or std.mem.eql(u8, target, "/") or hasParentComponent(target))
+                return self.failKey(at, "mounts", "{s} {s}: mount target '{s}' must be an absolute path in the image other than /", .{ what, name, target });
             try out.append(self.arena, .{ .source = try self.arena.dupe(u8, src), .source_abs = try sys.absolute(self.arena, root, src), .target = try self.arena.dupe(u8, target) });
         }
         return out.items;
