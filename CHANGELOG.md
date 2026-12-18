@@ -23,6 +23,7 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 ### Fixed
 
 - **Failed reruns** (`--rerun`, `--rerun-rule`):
+  - A rule that deletes its output folder and then fails gets its earlier outputs back. kanit left all of them in `previous/`, where `clean --previous` would have removed them.
   - An output changed outside kanit is still refused after a rerun of its rule failed. kanit put the changed file back and then took it for the rule's own result.
   - The rules that read an output are reused after its rule failed or was stopped and kanit put the output back. They ran again, although nothing had changed.
 - **Folder inputs**: a rule that reads a folder also waits for the rules whose log, benchmark or `workdir` lies in it. Without this, the first launch could fail because the folder changed while it was read. A rule that reads such a folder runs once more after the upgrade.

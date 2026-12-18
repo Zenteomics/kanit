@@ -1081,36 +1081,46 @@ const Engine = struct {
     }
 
     fn restorePrevious(self: *Engine, i: usize) !void {
+        const r = self.rule(i);
+        var first: ?anyerror = null;
+        for (r.output_abs, r.output, 0..) |o, written, k| self.restoreOutput(i, k, o, written) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            if (first == null) first = err;
+        };
+        const err = first orelse return;
+        self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ hints.shownPath(self.a, self.tasks[i].dir), sys.errorText(err) }) catch {};
+        self.say(.warning, i, .{});
+    }
+
+    fn restoreOutput(self: *Engine, i: usize, k: usize, o: []const u8, written: []const u8) !void {
         const t = &self.tasks[i];
         const r = self.rule(i);
-        for (r.output_abs, r.output, 0..) |o, written, k| {
-            const name = try std.fmt.allocPrint(self.a, "{d}-{s}", .{ k, std.fs.path.basename(o) });
-            const prev = try std.fs.path.join(self.a, &.{ t.dir, "previous", name });
-            const kept = try sys.lstat(self.gpa, prev);
-            if (kept != null or t.spawned) if (try sys.lstat(self.gpa, o)) |left| {
-                const failed_dir = try std.fs.path.join(self.a, &.{ t.dir, "failed" });
-                sys.mkdir(self.gpa, failed_dir) catch |err| if (err != error.PathAlreadyExists) return err;
-                const dest = try std.fs.path.join(self.a, &.{ failed_dir, name });
-                try sys.rename(self.gpa, o, dest);
-                self.ids.forget(o);
-                self.events.emit("output_failed", .{ .rule = r.name, .path = written, .moved_to = dest, .bytes = left.size });
-            };
-            const kept_id = kept orelse continue;
-            try sys.rename(self.gpa, prev, o);
+        const name = try std.fmt.allocPrint(self.a, "{d}-{s}", .{ k, std.fs.path.basename(o) });
+        const prev = try std.fs.path.join(self.a, &.{ t.dir, "previous", name });
+        const kept = try sys.lstat(self.gpa, prev);
+        if (kept != null or t.spawned) if (try sys.lstat(self.gpa, o)) |left| {
+            const failed_dir = try std.fs.path.join(self.a, &.{ t.dir, "failed" });
+            sys.mkdir(self.gpa, failed_dir) catch |err| if (err != error.PathAlreadyExists) return err;
+            const dest = try std.fs.path.join(self.a, &.{ failed_dir, name });
+            try sys.rename(self.gpa, o, dest);
             self.ids.forget(o);
-            self.previous_bytes -|= kept_id.size;
-            self.events.emit("output_restored", .{ .rule = r.name, .path = written, .moved_from = prev, .bytes = kept_id.size });
-            if (!t.unchanged[k]) continue;
-            const was = recordedOutput(self.st, r.name, o) orelse continue;
-            if (self.st.data.restored) |*m| _ = m.map.swapRemove(o);
-            const id = (try self.ids.get(o)) orelse continue;
-            self.ids.forget(o);
-            const sa = self.st.allocator();
-            if (self.st.data.restored == null) self.st.data.restored = .{};
-            try self.st.data.restored.?.map.put(sa, try sa.dupe(u8, o), .{ .id = try sa.dupe(u8, id), .was = was });
-            self.full_save = true;
-            self.dirty = true;
-        }
+            self.events.emit("output_failed", .{ .rule = r.name, .path = written, .moved_to = dest, .bytes = left.size });
+        };
+        const kept_id = kept orelse return;
+        try putBack(self.gpa, prev, o);
+        self.ids.forget(o);
+        self.previous_bytes -|= kept_id.size;
+        self.events.emit("output_restored", .{ .rule = r.name, .path = written, .moved_from = prev, .bytes = kept_id.size });
+        if (!t.unchanged[k]) return;
+        const was = recordedOutput(self.st, r.name, o) orelse return;
+        if (self.st.data.restored) |*m| _ = m.map.swapRemove(o);
+        const id = (try self.ids.get(o)) orelse return;
+        self.ids.forget(o);
+        const sa = self.st.allocator();
+        if (self.st.data.restored == null) self.st.data.restored = .{};
+        try self.st.data.restored.?.map.put(sa, try sa.dupe(u8, o), .{ .id = try sa.dupe(u8, id), .was = was });
+        self.full_save = true;
+        self.dirty = true;
     }
 
     fn asRecorded(self: *Engine, name: []const u8, path: []const u8) !bool {
@@ -1738,13 +1748,7 @@ const Engine = struct {
         }
         t.reason = reason;
         self.events.emit("task_finished", .{ .rule = r.name, .attempt = t.attempts, .status = status, .reason = reason, .exit_code = code, .signal = sig, .wall_s = wall_s });
-        self.restorePrevious(i) catch |err| switch (err) {
-            error.OutOfMemory => return err,
-            else => {
-                self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ hints.shownPath(self.a, t.dir), sys.errorText(err) }) catch {};
-                self.say(.warning, i, .{});
-            },
-        };
+        try self.restorePrevious(i);
         var covered = schedule.covers(r.retry_on orelse self.opts.retry_on, kind);
         var grown: ?u64 = null;
         if (covered and if (kind) |k| k == .memory else false) {
@@ -2628,25 +2632,36 @@ pub fn reservedMib(r: *const workflow.Rule) u64 {
     return r.memory_mib + if (r.container != null) container_client_mib else 0;
 }
 
+fn putBack(gpa: Allocator, kept: []const u8, path: []const u8) !void {
+    if (std.fs.path.dirname(path)) |d| try sys.mkdirAll(gpa, d);
+    try sys.rename(gpa, kept, path);
+}
+
 fn recoverPrevious(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, rec: []const u8, current: []const u8, events: *records.Events) !void {
+    var first: ?anyerror = null;
     for (try records.pendingAttempts(gpa, a, rec, current)) |p| {
         const name = p.rule;
         const dir = p.dir;
         const r = &wf.rules[wf.ruleIndex(name) orelse continue];
-        for (r.output_abs, r.output, 0..) |o, written, n| {
-            const file = try std.fmt.allocPrint(a, "{d}-{s}", .{ n, std.fs.path.basename(o) });
-            const prev = try std.fs.path.join(a, &.{ dir, "previous", file });
-            const kept = (try sys.lstat(gpa, prev)) orelse continue;
-            if (try sys.lstat(gpa, o)) |_| {
-                const failed_dir = try std.fs.path.join(a, &.{ dir, "failed" });
-                sys.mkdir(gpa, failed_dir) catch |err| if (err != error.PathAlreadyExists) return err;
-                try sys.rename(gpa, o, try std.fs.path.join(a, &.{ failed_dir, file }));
-            }
-            if (std.fs.path.dirname(o)) |d| try sys.mkdirAll(gpa, d);
-            try sys.rename(gpa, prev, o);
-            events.emit("output_restored", .{ .rule = name, .path = written, .moved_from = prev, .bytes = kept.size });
-        }
+        for (r.output_abs, r.output, 0..) |o, written, n| recoverOutput(gpa, a, dir, name, n, o, written, events) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            if (first == null) first = err;
+        };
     }
+    if (first) |err| return err;
+}
+
+fn recoverOutput(gpa: Allocator, a: Allocator, dir: []const u8, rule: []const u8, n: usize, o: []const u8, written: []const u8, events: *records.Events) !void {
+    const file = try std.fmt.allocPrint(a, "{d}-{s}", .{ n, std.fs.path.basename(o) });
+    const prev = try std.fs.path.join(a, &.{ dir, "previous", file });
+    const kept = (try sys.lstat(gpa, prev)) orelse return;
+    if (try sys.lstat(gpa, o)) |_| {
+        const failed_dir = try std.fs.path.join(a, &.{ dir, "failed" });
+        sys.mkdir(gpa, failed_dir) catch |err| if (err != error.PathAlreadyExists) return err;
+        try sys.rename(gpa, o, try std.fs.path.join(a, &.{ failed_dir, file }));
+    }
+    try putBack(gpa, prev, o);
+    events.emit("output_restored", .{ .rule = rule, .path = written, .moved_from = prev, .bytes = kept.size });
 }
 
 pub const SharedSize = struct { bytes: u64, mib: u64, reserve_mib: u64, written_by: ?usize = null };

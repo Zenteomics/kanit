@@ -675,6 +675,17 @@ vrc=$?
 rc=$?
 check "an output changed by hand is still refused after a failed rerun put it back" '[ "$(status_of s4.json failed)" = 1 ] && [ "$(cat dir/a.txt)" = tampered ] && [ $vrc = 1 ] && grep -q "^changed " v.txt && [ $rc = 1 ] && [ "$(cat b.txt)" = good ]'
 
+new failed-rerun-folder
+{ header failed-rerun-folder; rule a '[]' '["out/a.txt", "other/b.txt"]' '"if [ -e bad ]; then rm -r out; [ ! -e worse ] || touch out; exit 3; fi; echo A > out/a.txt; echo B > other/b.txt"'; rule r '["out/a.txt", "other/b.txt"]' '["r.txt"]' '"cat out/a.txt other/b.txt > r.txt"'; } > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s1.json
+touch bad
+"$kanit" run wf.toml "${iso[@]}" --rerun-rule a -q --json > s2.json 2> err2.txt
+"$kanit" run wf.toml "${iso[@]}" -q --json > s3.json
+check "a rule that deletes its output folder and then fails gets every earlier output back" '[ "$(status_of s2.json failed)" = 1 ] && ! grep -q WARN err2.txt && [ "$(cat out/a.txt other/b.txt | xargs)" = "A B" ] && [ "$(status_of s3.json reused)" = 2 ]'
+touch worse
+"$kanit" run wf.toml "${iso[@]}" --rerun-rule a -q --json > s4.json 2> err4.txt
+check "an output that cannot be put back is named with where it is, and the others come back" 'grep -q "WARN .*cannot put its earlier outputs back from .*/attempts/a/001/previous: " err4.txt && [ "$(cat other/b.txt)" = B ] && [ "$(cat "$(last_launch)/attempts/a/001/previous/0-a.txt")" = A ]'
+
 new failed-fresh
 echo s > src.txt
 { header failed-fresh; rule make '["src.txt"]' '["o.txt"]' '"if [ -f fail ]; then echo partial > o.txt; exit 1; fi; cat src.txt > o.txt"'; } > wf.toml
