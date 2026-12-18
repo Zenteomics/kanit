@@ -212,7 +212,7 @@ Some choices in this script are worth copying:
 
 Four commands read the workflow and run nothing:
 
-- `kanit validate` checks every key, value and path, and the graph, and lists every problem at once with its line. It also notes what is valid but likely a mistake: a shared input or resource group no selected rule uses, or a rule without `sample` among rules of its step that have one.
+- `kanit validate` checks every key, value and path, and the graph, and lists every problem at once with its line. It also notes what is valid but likely a mistake: a shared input or resource group no selected rule uses, a rule without `sample` among rules of its step that have one, or a command that reads a variable under its former `WORKZ_` name.
 - `kanit validate --inputs` also lists the inputs that no rule writes and that do not exist, and exits 1 if there are any.
 - `kanit graph` shows what the file declares, in layers.
 - `kanit plan --budget` says what would run and whether every rule fits the budget with its shared inputs; `run` refuses a launch in which one does not.

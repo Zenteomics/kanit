@@ -1409,6 +1409,31 @@ test "[unit] - [lint]: validate notes a resource group that no selected rule use
     try testing.expectEqualStrings("note: resource group disk is used by no selected rule\nnote: rule align_all has no sample, though other rules of step align do; it is left out of the per-sample views\n", out.written());
 }
 
+test "[unit] - [lint]: a command that reads a variable under its earlier name is noted once per variable, with the name to read" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, head ++
+        "[shared.svc]\ncontainer = \"img\"\ncommand = \"load $WORKZ_SHARED\"\nmemory = \"64M\"\n\n" ++
+        "[[rules]]\nname = \"a\"\noutput = [\"a.txt\"]\nshell = \"sort --parallel=${WORKZ_THREADS} in > a.txt\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"b\"\noutput = [\"b.txt\"]\nshell = \"sort --parallel=$WORKZ_THREADS in > b.txt\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"c\"\noutput = [\"c.txt\"]\ncontainer = \"img\"\nshell = \"echo $MY_WORKZ_RULE $WORKZ_RULES $WORKZ_OTHER $KANIT_RULE > c.txt\"\n[rules.resources]\nmemory = \"1M\"\nshared = [\"svc\"]\n", &problem);
+    defer wf.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.Io.Writer.Allocating = .init(a);
+
+    try kanit.lint.earlierNames(a, &out.writer, &wf, &.{ true, true, true });
+
+    try testing.expectEqualStrings("note: rule a and 1 more read WORKZ_THREADS, which kanit does not set; prepare the workflow again, or write KANIT_THREADS in it and in its template\n" ++
+        "note: shared service svc reads WORKZ_SHARED, which kanit does not set; prepare the workflow again, or write KANIT_SHARED in it and in its template\n", out.written());
+
+    out.clearRetainingCapacity();
+    try kanit.lint.earlierNames(a, &out.writer, &wf, &.{ false, true, false });
+    try testing.expectEqualStrings("note: rule b reads WORKZ_THREADS, which kanit does not set; prepare the workflow again, or write KANIT_THREADS in it and in its template\n", out.written());
+}
+
 test "[failure] - [lint]: --inputs names each input that is missing and each dangling symlink" {
     var s = try Scratch.init();
     defer s.deinit();

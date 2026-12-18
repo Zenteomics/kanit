@@ -16,6 +16,10 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 - **Numbers without a cap** (`retries`, `threads`, `max`, `priority`, `memory`, `--retry`, `--interval`): each takes any value its count can hold. Retries stopped at 3, threads at 4096, and names at 161 characters.
 
+### Removed
+
+- **`WORKZ_` variables**: rules and services get only the `KANIT_` names, as announced in 0.9.0. Prepare again any workflow that was prepared before 0.9.0, and write `KANIT_` for `WORKZ_` in templates and workflows of your own that read the old names. `validate` and `run` name each command that still reads the old names.
+
 ### Fixed
 
 - **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.

@@ -135,14 +135,20 @@ printf '[workflow]\nname = "t"\n[[steps]]\nname = "count"\noutput = ["n.txt"]\ns
 "$kanit" run prepared.toml "${iso[@]}" --threads count=3 -q --json > s3.json
 check "--threads reruns a step's rules with that thread count, which a prepared {threads} receives" '[ "$(status_of s2.json completed)" = 2 ] && [ "$(jq .request.threads "$l2/attempts/work_s1/001/record.json")" = 2 ] && [ "$(cat n.txt)" = 3 ]'
 
+new earlier-names
+{ header earlier-names; rule a '[]' '["a.txt"]' '"echo ${WORKZ_THREADS} > a.txt"'; } > wf.toml
+"$kanit" validate wf.toml > v.txt
+"$kanit" run wf.toml "${iso[@]}" -q --json > /dev/null 2> err.txt
+check "a command that reads a WORKZ_ variable is noted by validate and by run, with the variable to read" 'grep -qx "note: rule a reads WORKZ_THREADS, which kanit does not set; prepare the workflow again, or write KANIT_THREADS in it and in its template" v.txt && grep -qx "kanit: note: rule a reads WORKZ_THREADS, which kanit does not set; prepare the workflow again, or write KANIT_THREADS in it and in its template" err.txt'
+
 new names
 { header names
-  rule host '[]' '["h.txt"]' '"echo x > $KANIT_SCRATCH/t && [ \"$KANIT_ATTEMPT_DIR\" = \"$WORKZ_ATTEMPT_DIR\" ] && [ \"$KANIT_SCRATCH\" = \"$KANIT_ATTEMPT_DIR/scratch\" ] && echo $KANIT_THREADS$WORKZ_THREADS > h.txt"'
+  rule host '[]' '["h.txt"]' '"echo x > $KANIT_SCRATCH/t && [ \"$KANIT_SCRATCH\" = \"$KANIT_ATTEMPT_DIR/scratch\" ] && ! env | grep -q ^WORKZ_ && echo $KANIT_RULE $KANIT_THREADS $KANIT_MEMORY_MIB > h.txt"'
 } > wf.toml
 "$kanit" run wf.toml "${iso[@]}" -q --json > s1.json
-threads=$(cat h.txt)
+given=$(cat h.txt)
 "$kanit" clean wf.toml --step host > clean.txt
-check "a rule gets KANIT_ and WORKZ_ variables and a scratch directory, which clean removes after it completed" '[ "$threads" = 11 ] && [ -d .kanit ] && grep -q "^removed scratch of host attempt 001, " clean.txt && [ ! -e "$(last_launch)/attempts/host/001/scratch" ]'
+check "a rule gets its KANIT_ variables and a scratch directory, which clean removes after it completed" '[ "$given" = "host 1 64" ] && [ -d .kanit ] && grep -q "^removed scratch of host attempt 001, " clean.txt && [ ! -e "$(last_launch)/attempts/host/001/scratch" ]'
 
 new workdir
 mkdir data && echo hello > data/in.txt
@@ -464,7 +470,7 @@ check "a service that is not ready within its timeout fails its users and is rem
 new service-retry-start
 echo mounted-ok > flag.txt
 { header service-retry-start
-  service seg '"case $WORKZ_SERVICE_STOP in *-1.stop) echo first start fails >&2; exit 3 ;; esac; cat /etc/kanit-flag >&2; ipcmk -M 1048576"' 64M | sed 's/^memory = "64M"$/&\nretries = 1\nmounts = { "flag.txt" = "\/etc\/kanit-flag" }/'
+  service seg '"case $KANIT_SERVICE_STOP in *-1.stop) echo first start fails >&2; exit 3 ;; esac; cat /etc/kanit-flag >&2; ipcmk -M 1048576"' 64M | sed 's/^memory = "64M"$/&\nretries = 1\nmounts = { "flag.txt" = "\/etc\/kanit-flag" }/'
   srule u '[]' '["u.txt"]' '"ipcs -m > u.txt"' seg
 } > wf.toml
 timeout 60 "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> /dev/null
@@ -1164,7 +1170,7 @@ check "an input changed during the run fails the launch" 'jq -e ".error | test(\
 
 new environment
 { header environment
-  rule env '[]' '["out.txt"]' '"env > env.txt; test -z \"${OPENAI_API_KEY:-}${AWS_SECRET_ACCESS_KEY:-}${BASH_ENV:-}\" && test \"$WORKZ_THREADS\" = 1 && echo clean > out.txt"'
+  rule env '[]' '["out.txt"]' '"env > env.txt; test -z \"${OPENAI_API_KEY:-}${AWS_SECRET_ACCESS_KEY:-}${BASH_ENV:-}\" && test \"$KANIT_THREADS\" = 1 && echo clean > out.txt"'
 } > wf.toml
 OPENAI_API_KEY=canary AWS_SECRET_ACCESS_KEY=canary BASH_ENV=/nonexistent "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> err.txt
 check "credentials and shell start-up variables do not reach rules" '[ "$(status_of s.json completed)" = 1 ] && [ "$(cat out.txt)" = clean ]'

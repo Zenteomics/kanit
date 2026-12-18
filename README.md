@@ -141,7 +141,7 @@ The [user guide](https://github.com/zenteomics/kanit/wiki/Home) follows a workfl
 
 ## Status
 
-kanit is in development, and its current version is 0.9.0. Before 1.0, any release may change the workflow format, the records under `.kanit/` and the command line; the [changelog](CHANGELOG.md) says first what each change needs from you. Versions up to 0.6.0 were released as workz. A launch moves the records an earlier version kept in `.workz/` to `.kanit/` and leaves `.workz` as a link to them, and rules still get the `WORKZ_` names of their variables beside the `KANIT_` ones until a later version removes them.
+kanit is in development, and its current version is 0.9.0. Before 1.0, any release may change the workflow format, the records under `.kanit/` and the command line; the [changelog](CHANGELOG.md) says first what each change needs from you. Versions up to 0.6.0 were released as workz. A launch moves the records an earlier version kept in `.workz/` to `.kanit/` and leaves `.workz` as a link to them.
 
 Issues are welcome on [GitHub](https://github.com/zenteomics/kanit/issues); open one before a pull request, so the change can be agreed first.
 

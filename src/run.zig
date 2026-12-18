@@ -8,8 +8,6 @@
 //! file order; every rule whose CPU, memory, group, shared-input and job
 //! requests fit starts.
 //!
-//! Rules get each variable under its `KANIT_` name and, until those names are
-//! removed, its earlier `WORKZ_` name; `KANIT_SCRATCH` has only its own.
 //! Version commands run before the first rule, at most four at a time, and a
 //! container's answer recorded for the same image ID is reused, since an
 //! image's tools cannot change while its ID stays the same. The first
@@ -23,6 +21,7 @@ const graph = @import("graph.zig");
 const state = @import("state.zig");
 const records = @import("records.zig");
 const process = @import("process.zig");
+const lint = @import("lint.zig");
 const cgroup = @import("cgroup.zig");
 const naming = @import("names.zig");
 const fields = @import("fields.zig");
@@ -1177,21 +1176,13 @@ const Engine = struct {
         return process.Vec.init(a, list.items);
     }
 
-    fn ruleVars(a: Allocator, r: *const workflow.Rule, dir: []const u8, memory_mib: u64) ![9][]const u8 {
-        const named = try std.fmt.allocPrint(a, "RULE={s}", .{r.name});
-        const attempt = try std.fmt.allocPrint(a, "ATTEMPT_DIR={s}", .{dir});
-        const threads = try std.fmt.allocPrint(a, "THREADS={d}", .{r.threads});
-        const memory = try std.fmt.allocPrint(a, "MEMORY_MIB={d}", .{memory_mib});
+    fn ruleVars(a: Allocator, r: *const workflow.Rule, dir: []const u8, memory_mib: u64) ![5][]const u8 {
         return .{
-            try std.mem.concat(a, u8, &.{ "KANIT_", named }),
-            try std.mem.concat(a, u8, &.{ "KANIT_", attempt }),
-            try std.mem.concat(a, u8, &.{ "KANIT_", threads }),
-            try std.mem.concat(a, u8, &.{ "KANIT_", memory }),
+            try std.fmt.allocPrint(a, "KANIT_RULE={s}", .{r.name}),
+            try std.fmt.allocPrint(a, "KANIT_ATTEMPT_DIR={s}", .{dir}),
+            try std.fmt.allocPrint(a, "KANIT_THREADS={d}", .{r.threads}),
+            try std.fmt.allocPrint(a, "KANIT_MEMORY_MIB={d}", .{memory_mib}),
             try std.fmt.allocPrint(a, "KANIT_SCRATCH={s}", .{try scratchOf(a, dir)}),
-            try std.mem.concat(a, u8, &.{ "WORKZ_", named }),
-            try std.mem.concat(a, u8, &.{ "WORKZ_", attempt }),
-            try std.mem.concat(a, u8, &.{ "WORKZ_", threads }),
-            try std.mem.concat(a, u8, &.{ "WORKZ_", memory }),
         };
     }
 
@@ -1320,9 +1311,6 @@ const Engine = struct {
                 try std.fmt.allocPrint(self.a, "KANIT_SHARED={s}", .{s.name}),
                 try std.fmt.allocPrint(self.a, "KANIT_MEMORY_MIB={d}", .{h.mib}),
                 try std.fmt.allocPrint(self.a, "KANIT_SERVICE_STOP={s}", .{fifo}),
-                try std.fmt.allocPrint(self.a, "WORKZ_SHARED={s}", .{s.name}),
-                try std.fmt.allocPrint(self.a, "WORKZ_MEMORY_MIB={d}", .{h.mib}),
-                try std.fmt.allocPrint(self.a, "WORKZ_SERVICE_STOP={s}", .{fifo}),
             }),
             .service = true,
             .image_mounts = s.mounts,
@@ -3053,6 +3041,10 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             return refusal.refuse(.invalid, try std.fmt.allocPrint(a, "rule {s} needs {d} MiB{s}; the run allows {d} MiB: raise --max-memory, or lower the rule's memory", .{ r.name, need, with, max_memory }));
         }
     }
+    var notes: std.Io.Writer.Allocating = .init(a);
+    try lint.earlierNames(a, &notes.writer, wf, runs);
+    var note_lines = std.mem.tokenizeScalar(u8, notes.written(), '\n');
+    while (note_lines.next()) |line| std.debug.print("kanit: {s}\n", .{line});
     const holders = try a.alloc(Holder, wf.shared.len);
     for (holders, sizes, 0..) |*h, z, hi| {
         h.* = if (z) |s| .{ .bytes = s.bytes, .mib = s.mib, .reserve_mib = s.reserve_mib, .measured = s.written_by == null } else .{ .bytes = 0, .mib = 0, .reserve_mib = 0, .measured = false };
