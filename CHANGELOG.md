@@ -32,6 +32,8 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
   - A wrong path is reported together with wrong keys, not after they are fixed.
   - A link that points to itself is reported as a missing input, not as `error: Unexpected`.
 - **Placeholders** (`prepare`): `{input}` in a step without an input is refused, and so are `{input}`, `{output}` and `{threads}` outside `shell`. They were left empty, or as written.
+- **Launches in the background** (`run`): a launch started with `nohup` goes on when its terminal closes.
+- **Output to a pipe**: a command whose reader stops early, as in `kanit graph | head`, ends without `error: Unexpected`.
 - **File names**: container rules run in a folder with a colon in its path, `mounts` can hold colons and commas, and a shared input can hold files with a tab in their name.
 - **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.
 - **Deep folders**: an input folder can nest as deep as its paths allow, and `run --check-reads` watches all of it. kanit refused more than 64 levels, and left them unwatched.

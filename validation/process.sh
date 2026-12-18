@@ -745,6 +745,20 @@ fi
 # --- Termination ---
 
 if want termination; then
+new hangup
+{ header hangup; rule a '[]' '["a.txt"]' '"touch started; sleep 2; touch a.txt"'; } > wf.toml
+for way in "" --no-isolation; do
+  nohup "$kanit" run wf.toml "${iso[@]}" $way --rerun -q --json > "nohup$way.json" 2> /dev/null &
+  wait_until 100 '[ -e started ]' && rm started
+  kill -HUP $!
+  wait $!
+  "$kanit" run wf.toml "${iso[@]}" $way --rerun -q --json > "plain$way.json" 2> /dev/null &
+  wait_until 100 '[ -e started ]' && rm started
+  kill -HUP $!
+  wait $!
+done
+check "a hangup stops a launch, isolated or not, unless nohup started it" '[ "$(cat nohup*.json | jq -r .status | sort | uniq -c | xargs)" = "2 completed" ] && [ "$(cat plain*.json | jq -r .status | sort | uniq -c | xargs)" = "2 interrupted" ]'
+
 new timeout
 { header timeout
   rule sleeper '[]' '["s.txt"]' '"sleep 30; touch s.txt"' 'timeout = "1s"'
@@ -1250,6 +1264,11 @@ fi
 # --- Commands ---
 
 if want commands; then
+new closed-pipe
+{ header closed-pipe; for i in $(seq 900); do rule "a-rule-with-a-long-name-$i" '[]' "[\"out/a-file-with-a-long-name-$i.txt\"]" '"true"'; done; } > wf.toml
+"$kanit" graph wf.toml --layer all --format json 2> err.txt | head -c 1 > first.txt
+check "a command whose reader stops early ends without a message" '[ "$(cat first.txt)" = "{" ] && [ ! -s err.txt ]'
+
 new init
 "$kanit" init > init.txt
 "$kanit" validate --inputs > inputs.txt

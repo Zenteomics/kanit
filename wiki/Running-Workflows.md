@@ -188,6 +188,8 @@ A failed attempt never becomes a completed record. If the rule had an earlier su
 
 `Ctrl-C` (or `SIGTERM`, or `SIGHUP`) stops the launch gracefully: running attempts get `SIGTERM` and the grace period, and no new rule starts. A second interrupt, at least a second after the first, kills them at once. After `kanit control cancel`, which stops the launch the same way, the first interrupt keeps the grace period and the second kills. The launch ends with status `interrupted` and exit status 130; rules that had not started are `cancelled`.
 
+A launch started with `nohup kanit run ... &` goes on when its terminal closes: a `SIGHUP` that was ignored when kanit started stays ignored. Follow it with `kanit watch`, and stop it with `kanit control cancel`.
+
 ## Steering a running launch
 
 `kanit control` sends a command to the newest launch of the working directory, which processes it in its event loop:

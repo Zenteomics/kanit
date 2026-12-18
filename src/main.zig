@@ -81,6 +81,7 @@ pub fn main(init: std.process.Init) !u8 {
     const cmd = args[1];
     const rest = args[2..];
     const eq = std.mem.eql;
+    if (!eq(u8, cmd, "run") and !eq(u8, cmd, "clean") and !std.mem.startsWith(u8, cmd, "__")) kanit.process.defaultAction(.PIPE);
     if (cli.command(cmd) != null) for (rest) |arg| {
         if (eq(u8, arg, "--help") or eq(u8, arg, "-h")) return @intFromEnum(try cmdHelp(ctx, &.{cmd}));
     };

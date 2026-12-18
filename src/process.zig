@@ -1,5 +1,6 @@
 //! Child processes: signals, fork and exec into a process group and cgroup,
-//! non-blocking reaping with resource usage, and group termination.
+//! non-blocking reaping with resource usage, and group termination. A hangup
+//! that the caller already ignores, as `nohup` does, stays ignored.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -7,15 +8,25 @@ const Allocator = std.mem.Allocator;
 
 const handled = [_]linux.SIG{ .INT, .TERM, .HUP, .CHLD };
 
-fn defaultAction(sig: linux.SIG) void {
+fn hangupIgnored() bool {
+    var act: linux.Sigaction = undefined;
+    if (linux.errno(linux.sigaction(.HUP, null, &act)) != .SUCCESS) return false;
+    return act.handler.handler == linux.SIG.IGN;
+}
+
+pub fn defaultAction(sig: linux.SIG) void {
     var act: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
     _ = linux.sigaction(sig, &act, null);
 }
 
 pub fn setupSignals() !sys.Fd {
-    for (handled) |s| defaultAction(s);
+    const keep_running = hangupIgnored();
     var set = linux.sigemptyset();
-    for (handled) |s| linux.sigaddset(&set, s);
+    for (handled) |s| {
+        if (s == .HUP and keep_running) continue;
+        defaultAction(s);
+        linux.sigaddset(&set, s);
+    }
     _ = try sys.check(linux.sigprocmask(linux.SIG.BLOCK, &set, null));
     const fd = try sys.check(linux.signalfd(-1, &set, linux.SFD.CLOEXEC | linux.SFD.NONBLOCK));
     _ = try sys.check(linux.prctl(@intFromEnum(linux.PR.SET_CHILD_SUBREAPER), 1, 0, 0, 0));
