@@ -34,6 +34,7 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
   - A link that points to itself is reported as a missing input, not as `error: Unexpected`.
 - **Placeholders** (`prepare`): `{input}` in a step without an input is refused, and so are `{input}`, `{output}` and `{threads}` outside `shell`. They were left empty, or as written.
 - **Launches in the background** (`run`): a launch started with `nohup` goes on when its terminal closes.
+- **System errors**: a command that a full disk or a missing permission stops says so and names the path. It ended with a bare name such as `error: NoSpace`.
 - **Output to a pipe**: a command whose reader stops early, as in `kanit graph | head`, ends without `error: Unexpected`.
 - **File names**: container rules run in a folder with a colon in its path, `mounts` can hold colons and commas, and a shared input can hold files with a tab in their name.
 - **Run log and summary** (`run`, `status`, `clean`):

@@ -85,11 +85,25 @@ pub fn main(init: std.process.Init) !u8 {
     if (cli.command(cmd) != null) for (rest) |arg| {
         if (eq(u8, arg, "--help") or eq(u8, arg, "-h")) return @intFromEnum(try cmdHelp(ctx, &.{cmd}));
     };
-    const code: Exit = if ((eq(u8, cmd, "version") or eq(u8, cmd, "--version")) and rest.len > 0) fail("version takes no arguments; run kanit version", .{}) else if (eq(u8, cmd, "version") or eq(u8, cmd, "--version")) blk: {
-        try out(init.io, "kanit {s}\n", .{kanit.version});
-        break :blk .ok;
-    } else if (eq(u8, cmd, "help") or eq(u8, cmd, "--help") or eq(u8, cmd, "-h")) try cmdHelp(ctx, rest) else if (eq(u8, cmd, "validate")) try cmdValidate(ctx, rest) else if (eq(u8, cmd, "graph")) try cmdGraph(ctx, rest) else if (eq(u8, cmd, "plan") or eq(u8, cmd, "dry-run")) try cmdPlan(ctx, rest) else if (eq(u8, cmd, "explain")) try cmdExplain(ctx, rest) else if (eq(u8, cmd, "verify")) try cmdVerify(ctx, rest) else if (eq(u8, cmd, "run")) try cmdRun(ctx, rest) else if (eq(u8, cmd, "watch")) try cmdWatch(ctx, rest, false) else if (eq(u8, cmd, "status")) try cmdWatch(ctx, rest, true) else if (eq(u8, cmd, "report")) try cmdReport(ctx, rest) else if (eq(u8, cmd, "clean")) try cmdClean(ctx, rest) else if (eq(u8, cmd, "logs")) try cmdLogs(ctx, rest) else if (eq(u8, cmd, "init")) try cmdInit(ctx, rest) else if (eq(u8, cmd, "schema")) try cmdSchema(ctx, rest) else if (eq(u8, cmd, "prepare")) try cmdPrepare(ctx, rest) else if (eq(u8, cmd, "control")) try cmdControl(ctx, rest) else if (eq(u8, cmd, "completion")) try cmdCompletion(ctx, rest) else if (eq(u8, cmd, "__rules")) try cmdRules(ctx, rest) else if (eq(u8, cmd, "__hold")) hold(a, rest) else if (eq(u8, cmd, "__netns")) netns(rest) else if (eq(u8, cmd, "__guard")) guard(a) else ctx.parser().unknownCommand();
+    const code = dispatch(ctx, cmd, rest) catch |err| switch (err) {
+        error.NoSpace, error.AccessDenied, error.TooManyOpenFiles, error.PathTooLong, error.WriteFailed, error.OutOfMemory => stopped(cmd, err),
+        else => return err,
+    };
     return @intFromEnum(code);
+}
+
+fn stopped(cmd: []const u8, err: anyerror) Exit {
+    const next: []const u8 = if (err == error.NoSpace and std.mem.eql(u8, cmd, "run")) "; free some space, and run again" else "";
+    if (sys.failedPath(err)) |path| return failed("{s} stopped: {s}: {s}{s}", .{ cmd, path, sys.errorText(err), next });
+    return failed("{s} stopped: {s}{s}", .{ cmd, sys.errorText(err), next });
+}
+
+fn dispatch(ctx: Ctx, cmd: []const u8, rest: []const [:0]const u8) !Exit {
+    const eq = std.mem.eql;
+    return if ((eq(u8, cmd, "version") or eq(u8, cmd, "--version")) and rest.len > 0) fail("version takes no arguments; run kanit version", .{}) else if (eq(u8, cmd, "version") or eq(u8, cmd, "--version")) blk: {
+        try out(ctx.io, "kanit {s}\n", .{kanit.version});
+        break :blk .ok;
+    } else if (eq(u8, cmd, "help") or eq(u8, cmd, "--help") or eq(u8, cmd, "-h")) try cmdHelp(ctx, rest) else if (eq(u8, cmd, "validate")) try cmdValidate(ctx, rest) else if (eq(u8, cmd, "graph")) try cmdGraph(ctx, rest) else if (eq(u8, cmd, "plan") or eq(u8, cmd, "dry-run")) try cmdPlan(ctx, rest) else if (eq(u8, cmd, "explain")) try cmdExplain(ctx, rest) else if (eq(u8, cmd, "verify")) try cmdVerify(ctx, rest) else if (eq(u8, cmd, "run")) try cmdRun(ctx, rest) else if (eq(u8, cmd, "watch")) try cmdWatch(ctx, rest, false) else if (eq(u8, cmd, "status")) try cmdWatch(ctx, rest, true) else if (eq(u8, cmd, "report")) try cmdReport(ctx, rest) else if (eq(u8, cmd, "clean")) try cmdClean(ctx, rest) else if (eq(u8, cmd, "logs")) try cmdLogs(ctx, rest) else if (eq(u8, cmd, "init")) try cmdInit(ctx, rest) else if (eq(u8, cmd, "schema")) try cmdSchema(ctx, rest) else if (eq(u8, cmd, "prepare")) try cmdPrepare(ctx, rest) else if (eq(u8, cmd, "control")) try cmdControl(ctx, rest) else if (eq(u8, cmd, "completion")) try cmdCompletion(ctx, rest) else if (eq(u8, cmd, "__rules")) try cmdRules(ctx, rest) else if (eq(u8, cmd, "__hold")) hold(ctx.a, rest) else if (eq(u8, cmd, "__netns")) netns(rest) else if (eq(u8, cmd, "__guard")) guard(ctx.a) else ctx.parser().unknownCommand();
 }
 
 fn out(io: std.Io, comptime fmt: []const u8, args: anytype) !void {

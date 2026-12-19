@@ -49,6 +49,22 @@ pub fn check(rc: usize) Error!usize {
     };
 }
 
+const Failed = struct { err: anyerror, len: usize, path: [linux.PATH_MAX]u8 };
+
+threadlocal var last_failed: Failed = .{ .err = error.Unexpected, .len = 0, .path = undefined };
+
+fn failedAt(path: []const u8, err: Error) Error {
+    last_failed.err = err;
+    last_failed.len = @min(path.len, last_failed.path.len);
+    @memcpy(last_failed.path[0..last_failed.len], path[0..last_failed.len]);
+    return err;
+}
+
+pub fn failedPath(err: anyerror) ?[]const u8 {
+    if (last_failed.len == 0 or last_failed.err != err) return null;
+    return last_failed.path[0..last_failed.len];
+}
+
 pub fn errnoName() []const u8 {
     return @tagName(last_errno);
 }
@@ -65,6 +81,8 @@ pub fn errorText(err: anyerror) []const u8 {
         error.PathTooLong => "the path, or a name in it, is longer than the file system takes",
         error.TooManyOpenFiles => "too many open files",
         error.FileTooBig => "the file is too large",
+        error.WriteFailed => "its output cannot be written",
+        error.OutOfMemory => "out of memory",
         error.NestedDirectorySymlink => "it holds a symlink to a directory; declare that directory on its own",
         else => @errorName(err),
     };
@@ -79,7 +97,7 @@ pub const Fd = i32;
 pub fn openRead(gpa: Allocator, path: []const u8) !Fd {
     const p = try z(gpa, path);
     defer gpa.free(p);
-    return @intCast(try check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0)));
+    return @intCast(check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0)) catch |err| return failedAt(path, err));
 }
 
 pub fn openFifo(gpa: Allocator, path: []const u8) !Fd {
@@ -100,7 +118,7 @@ pub fn openWrite(gpa: Allocator, path: []const u8, mode: WriteMode) !Fd {
         .append => flags.APPEND = true,
         .exclusive => flags.EXCL = true,
     }
-    return @intCast(try check(linux.openat(linux.AT.FDCWD, p, flags, 0o644)));
+    return @intCast(check(linux.openat(linux.AT.FDCWD, p, flags, 0o644)) catch |err| return failedAt(path, err));
 }
 
 pub fn close(fd: Fd) void {
@@ -258,7 +276,7 @@ pub fn rename(gpa: Allocator, from: []const u8, to: []const u8) !void {
     defer gpa.free(a);
     const b = try z(gpa, to);
     defer gpa.free(b);
-    _ = try check(linux.renameat(linux.AT.FDCWD, a, linux.AT.FDCWD, b));
+    _ = check(linux.renameat(linux.AT.FDCWD, a, linux.AT.FDCWD, b)) catch |err| return failedAt(to, err);
 }
 
 pub const Space = struct { free_mib: u64, total_mib: u64 };
@@ -309,7 +327,7 @@ pub fn mkdir(gpa: Allocator, path: []const u8) !void {
     defer gpa.free(p);
     _ = check(linux.mkdirat(linux.AT.FDCWD, p, 0o755)) catch |err| switch (err) {
         error.PathAlreadyExists => {},
-        else => return err,
+        else => return failedAt(path, err),
     };
 }
 
@@ -323,7 +341,7 @@ pub fn mkdirAll(gpa: Allocator, path: []const u8) !void {
             try mkdirAll(gpa, parent);
             return mkdir(gpa, path);
         },
-        else => return err,
+        else => return failedAt(path, err),
     };
 }
 

@@ -1285,6 +1285,13 @@ new closed-pipe
 { header closed-pipe; for i in $(seq 900); do rule "a-rule-with-a-long-name-$i" '[]' "[\"out/a-file-with-a-long-name-$i.txt\"]" '"true"'; done; } > wf.toml
 "$kanit" graph wf.toml --layer all --format json 2> err.txt | head -c 1 > first.txt
 check "a command whose reader stops early ends without a message" '[ "$(cat first.txt)" = "{" ] && [ ! -s err.txt ]'
+"$kanit" graph wf.toml > /dev/full 2> full1.txt
+frc=$?
+mkdir locked && cp wf.toml locked/ && chmod 555 locked
+"$kanit" run locked/wf.toml "${iso[@]}" -q > /dev/null 2> locked.txt
+lrc=$?
+chmod 755 locked
+check "a command that the system stops says why, and names the path" '[ $frc = 1 ] && [ "$(cat full1.txt)" = "kanit: graph stopped: no space left on the device" ] && [ $lrc = 1 ] && [ "$(cat locked.txt)" = "kanit: run stopped: $PWD/locked/.kanit: permission denied, or a read-only file system" ]'
 
 new init
 "$kanit" init > init.txt

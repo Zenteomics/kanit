@@ -14,6 +14,8 @@ The errors you are most likely to meet, what each means, and what to do about it
 
 - `container image NAME is not available locally; kanit does not pull images`: Pull the image with `podman pull NAME`, then run again.
 
+- `COMMAND stopped: PATH: REASON`: The system refused something kanit needs, such as writing in the working directory (`permission denied, or a read-only file system`) or space on the disk (`no space left on the device`). Remove the cause and run the command again. A launch stopped by a full disk loses nothing: once there is space, the next launch puts back the earlier outputs that were moved aside and runs what is missing. `--min-free-disk` keeps kanit from starting rules on a disk that is nearly full ([Resources and scheduling](Resources-and-Scheduling.md)).
+
 ## Workflow errors
 
 Every error in a workflow file names its line and shows it:
