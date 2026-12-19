@@ -4,7 +4,7 @@ While a launch runs, and after it ends, three commands show it: `watch` for the 
 
 Run `kanit watch` in the working directory, or `kanit watch path/to/workflow.toml` from elsewhere, while `kanit run` works in another terminal:
 
-![The kanit watch view of a launch 17 seconds in: gauges at 8 of 25 rules done, 6 of 6 threads reserved and 2.2 of 6.0 GiB of memory, a shared genome index holding 602 MiB, a table of the five steps with a bar and done of total each, then the rules with their tags: three RUN rows first with their time, memory against the request, cores and last output, then WAIT rows for threads, one of them for a second attempt, and the DONE rows.](images/watch.png)
+![The kanit watch view of a launch 17 seconds in: gauges at 8 of 25 rules done, 6 of 6 threads reserved and 2.2 of 6.0 GiB of memory, a shared genome index holding 600 MiB, a table of the five steps with a bar and done of total each, then the rules with their tags: three RUN rows first with their time, memory against the request, cores and last output, then WAIT rows for threads, one of them for a second attempt, and the DONE rows.](images/watch.png)
 
 The view uses the run log's columns, status tags, units and marks ([Running workflows](Running-Workflows.md#starting-a-launch)), so a rule reads the same in both. At the top, beside the kanit mark, the title names the workflow, with the engine and the launch under it, and the launch's state and how long it has run; a terminal under 24 rows gets all of it on one line. Gauges show the launch's use of the budget:
 
@@ -56,11 +56,11 @@ Here the qc and trim rules, which need one or two threads, run first. Each align
 When its output is not a terminal, `watch` prints the same view as text, without the keys, at every refresh until the launch ends; `--once` prints it once:
 
 ```text
- kanit 0.9.0   rnaseq-demo   launch 20261109T041754.108-aaf9b485                                        running  18.0 s
+ kanit 0.9.1   rnaseq-demo   launch 20261109T041754.108-aaf9b485                                        running  18.0 s
  rules    ━━━━━━━━━━━━────────────────────────────  8 of 25 done   3 running   14 waiting
  threads  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────  6 of 6 reserved   5.0 cores busy
  memory   ━━━━━───────────────────────────────────  2.2 GiB of 6.0 GiB reserved   812 MiB in use
- shared   genome   ready   602 MiB held, used by 1 rule
+ shared   genome   ready   600 MiB held, used by 1 rule
 
           fastqc         qc      ━━━━━━━━━━──────  4/6  1 running
           fastp          trim    ━━━━━━━━━━──────  4/6  1 running
@@ -129,7 +129,7 @@ When its output is not a terminal, `watch` prints the same view as text, without
 The summary is the same text off a terminal, without colors. With `--json`, `status` prints the launch's [summary.json](Records.md#summaryjson) as written instead; while the launch runs, it prints the summary's fields so far, with `"status": "running"`, so a script can poll one command whatever the launch's state (shortened here):
 
 ```json
-{"v":1,"engine":"kanit 0.9.0 sha256:...",...,"status":"running","counts":{"completed":10,...},...}
+{"v":1,"engine":"kanit 0.9.1 sha256:...",...,"status":"running","counts":{"completed":10,...},...}
 ```
 
 `kanit status --history [N]` prints one line for each of the last N launches (default 10), newest first:

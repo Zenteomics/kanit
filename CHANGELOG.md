@@ -6,47 +6,54 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-18
+
+One launch can now build a large index and share it among its rules, where this took two before. kanit also takes better care of the results it already has: after a failed rerun, the earlier outputs come back and stay valid. Several limits on sizes and counts are gone. Records of 0.9.0 still work, and so do its workflows, apart from the first two changes below.
+
+Four changes need action:
+
+- **Read the `KANIT_` variables, not the `WORKZ_` ones.** The old names are gone, as 0.9.0 announced. Prepare again any workflow that was prepared before 0.9.0, and change templates and workflows of your own that spell the old names. `validate` and `run` name each command that still reads one.
+- **List the files a rule writes, not their folder.** An output such as `out/` is now refused, because the rules that read files in it did not wait for it.
+- **Check placeholders in templates.** `prepare` now refuses `{input}` in a step that has no input, and `{input}`, `{output}` and `{threads}` outside `shell`. They were left empty, or as written.
+- **Expect some rules that read a folder to run once.** A rule now also waits for the rules whose log, benchmark or `workdir` lies in the folder it reads.
+
 ### Added
 
-- **Shared inputs built in the same launch** (`[shared.NAME]`): a rule can write the index that other rules share, so one workflow builds and uses it.
+- **Shared inputs built in the same launch** (`[shared.NAME]`): a rule can write the index that other rules share.
   - kanit measures the index once it is written, and loads it once for all its users.
-  - `plan --budget` names the rule that writes it, and an index too large for the budget fails its users with both sizes.
+  - `plan --budget` names the rule that writes it. An index that turns out larger than the budget fails the rules that use it, with both sizes, and is kept.
 
 ### Changed
 
-- **Numbers without a cap** (`retries`, `threads`, `max`, `priority`, `memory`, `--retry`, `--interval`): each takes any value its count can hold. Retries stopped at 3, threads at 4096, and names at 161 characters.
+- **Limits** (`retries`, `threads`, `max`, `priority`, `memory`, `--retry`, `--interval`): each takes any value its type can hold, so retries no longer stop at 3 nor threads at 4096. Rule names can have 255 characters.
 
 ### Removed
 
-- **`WORKZ_` variables**: rules and services get only the `KANIT_` names, as announced in 0.9.0. Prepare again any workflow that was prepared before 0.9.0, and write `KANIT_` for `WORKZ_` in templates and workflows of your own that read the old names. `validate` and `run` name each command that still reads the old names.
+- **Old variable names**: rules and services get only the `KANIT_` names.
 
 ### Fixed
 
-- **Failed reruns** (`--rerun`, `--rerun-rule`):
-  - A rule that deletes its output folder and then fails gets its earlier outputs back. kanit left all of them in `previous/`, where `clean --previous` would have removed them.
-  - An output changed outside kanit is still refused after a rerun of its rule failed. kanit put the changed file back and then took it for the rule's own result.
-  - The rules that read an output are reused after its rule failed or was stopped and kanit put the output back. They ran again, although nothing had changed.
-- **Folder inputs**: a rule that reads a folder also waits for the rules whose log, benchmark or `workdir` lies in it. Without this, the first launch could fail because the folder changed while it was read. A rule that reads such a folder runs once more after the upgrade.
+- **Earlier outputs after a failed rerun**:
+  - A rule that deletes its output folder and then fails gets its earlier outputs back. They stayed in `previous/`, where `clean --previous` would have removed them.
+  - An output that was changed outside kanit is still refused. kanit took the changed file for the rule's own result.
+  - The rules that read an output that came back are reused. They ran again, although nothing had changed.
+- **Shared inputs**:
+  - An input or service that ends while no rule uses it loads again for the next rule. It failed every later rule that needed it.
+  - `watch` and the HTML report show the size of a shared file, not the memory charged to the process that loads it.
 - **Workflow checks** (`validate`):
-  - An output that names a folder, such as `out/`, is refused. The rules that read files in it did not wait for it.
-  - A link to an output is refused before the output exists too.
+  - A link to another rule's output is refused before that output exists too.
   - A wrong path is reported together with wrong keys, not after they are fixed.
-  - A link that points to itself is reported as a missing input, not as `error: Unexpected`.
-- **Placeholders** (`prepare`): `{input}` in a step without an input is refused, and so are `{input}`, `{output}` and `{threads}` outside `shell`. They were left empty, or as written.
-- **Launches in the background** (`run`): a launch started with `nohup` goes on when its terminal closes.
-- **System errors**: a command that a full disk or a missing permission stops says so and names the path. It ended with a bare name such as `error: NoSpace`.
-- **Output to a pipe**: a command whose reader stops early, as in `kanit graph | head`, ends without `error: Unexpected`.
+  - A link that points to itself is reported as a missing input.
+- **Large and deep inputs**: workflows, templates and sample sheets can have any size, where files above 64 MiB stopped kanit. An input folder can nest as deep as its paths allow, and `run --check-reads` watches all of it.
 - **File names**: container rules run in a folder with a colon in its path, `mounts` can hold colons and commas, and a shared input can hold files with a tab in their name.
+- **Launches in the background** (`run`): a launch started with `nohup` goes on when its terminal closes.
+- **Error messages**: a command that a full disk or a missing permission stops says so, and names the path where it can. A command whose reader stops early, as in `kanit graph | head`, ends without an error.
 - **Run log and summary** (`run`, `status`, `clean`):
-  - After a failed or interrupted launch, `next` no longer gives a count of the rules that are reused, which could be far too low.
+  - After a failed or interrupted launch, `next` no longer counts the rules that are reused. The number could be far too low.
   - The table of samples keeps its columns in line under long sample names, and says what a blank cell means.
   - A launch that runs nothing prints no table header.
   - `clean` gives small sizes in bytes and KiB, not as `0.0 MiB`.
-- **Large cohorts**: workflows, templates and sample sheets can be of any size. Above 64 MiB, kanit stopped with `error: FileTooBig`. The summary also names tool versions when a launch recorded more than 1 MiB of them.
-- **Deep folders**: an input folder can nest as deep as its paths allow, and `run --check-reads` watches all of it. kanit refused more than 64 levels, and left them unwatched.
-- **Bottleneck report** (`report --bottlenecks`): it no longer fails when a resource group has a long name.
-- **Lost shared inputs** (`[shared.NAME]`): an input or service that ends while no rule uses it loads again for the next rule. It failed every later rule that needed it.
-- **Size of a shared file** (`watch`, `report --format html`): both show the size of its files. They showed the memory charged to the process that loads it, which is near zero when the files are already cached.
+- **Reports**: `report --bottlenecks` no longer fails when a resource group has a long name, and the summary names tool versions however many a launch recorded.
 
 ## [0.9.0] - 2026-12-15
 
@@ -438,6 +445,7 @@ The first release: an engine for prepared graphs of file-producing rules on one 
   - Every attempt keeps its logs, request, result and cgroup counters.
   - `report` prints one row per attempt, and `report --bottlenecks` the critical path, waits and request sizing.
 
+[0.9.1]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.7.0
