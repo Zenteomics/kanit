@@ -1590,6 +1590,29 @@ test "[unit] - [plan]: plan shows a row per step, --rules a row per rule by step
     try testing.expect(std.mem.startsWith(u8, json.written(), "{\"v\":1,\"run\":4,\"reuse\":0,\"rules\":[{\"rule\":\"S1__trim\",\"step\":\"trim\",\"sample\":\"S1\",\"run\":true,\"reason\":\"no completed record\"}"));
 }
 
+test "[unit] - [plan]: a rule without a record says how its last attempt failed, in the newest launch that ran anything" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ ".kanit", ".kanit/launches", ".kanit/launches/L1", ".kanit/launches/L1/attempts", ".kanit/launches/L1/attempts/bad", ".kanit/launches/L1/attempts/bad/001", ".kanit/launches/L1/attempts/bad/002", ".kanit/launches/L1/attempts/cut", ".kanit/launches/L1/attempts/cut/001", ".kanit/launches/L2", ".kanit/launches/L2/attempts" }) |d| _ = try s.dir(d);
+    _ = try s.file(".kanit/launches/L1/attempts/bad/001/record.json", "{\"rule\":\"bad\",\"status\":\"failed\",\"reason\":\"out of memory\"}");
+    _ = try s.file(".kanit/launches/L1/attempts/bad/002/record.json", "{\"rule\":\"bad\",\"status\":\"failed\",\"reason\":\"exited with status 3: no index\"}");
+    _ = try s.file(".kanit/launches/L1/attempts/cut/001/record.json", "{\"rule\":\"cut\",\"status\":\"cancelled\",\"reason\":\"stopped by an interrupt\"}");
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, head ++ "[[rules]]\nname = \"bad\"\noutput = [\"b\"]\nshell = \"true\"\nmemory = \"1M\"\n" ++
+        "[[rules]]\nname = \"cut\"\noutput = [\"c\"]\nshell = \"true\"\nmemory = \"1M\"\n[[rules]]\nname = \"new\"\noutput = [\"n\"]\nshell = \"true\"\nmemory = \"1M\"\n", &problem);
+    defer wf.deinit();
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
+    defer g.deinit();
+    var st = try state.load(testing.allocator, try std.fs.path.join(a, &.{ s.path, ".kanit" }));
+    defer st.deinit();
+
+    try testing.expectEqualStrings("run   bad  (last attempt failed: exited with status 3: no index)\nrun   cut  (no completed record)\nrun   new  (no completed record)\n3 to run, 0 to reuse\n", try planText(a, &wf, &g, &st, env_plain, &.{}, false));
+    try testing.expectEqualStrings("     2 run   no completed record\n     1 run   last attempt failed\n3 to run, 0 to reuse\n", try planText(a, &wf, &g, &st, env_plain, &.{}, true));
+}
+
 const marked = "[[rules]]\nname = \"a\"\ninput = [\"in.txt\"]\noutput = [\"a.txt\"]\nshell = \"cat in.txt > a.txt\"\nmemory = \"1M\"\nintermediate = true\n" ++
     "[[rules]]\nname = \"b\"\ninput = [\"a.txt\"]\noutput = [\"b.txt\"]\nshell = \"cat a.txt > b.txt\"\nmemory = \"1M\"\nintermediate = true\n";
 

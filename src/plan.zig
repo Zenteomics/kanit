@@ -38,6 +38,8 @@ pub const Context = struct {
     names: naming.Names,
     rebuild: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
     folders: named.Folders,
+    looked: bool = false,
+    latest: ?[]const u8 = null,
 
     pub fn init(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, st: *state.State, ids: *state.Identities, env_text: []const u8, environ: *const std.process.Environ.Map) !Context {
         ids.removed = &st.data.removed;
@@ -80,6 +82,29 @@ pub const Context = struct {
                 if (p.changed) try out.append(self.a, .{ .rule = i, .path = workflow.keyPath(self.wf.root, p.path) });
         }
         return out.items;
+    }
+
+    fn lastFailure(self: *Context, rule: []const u8) !?[]const u8 {
+        if (!self.looked) {
+            self.looked = true;
+            const rec = try records.recordsDir(self.a, self.wf.root);
+            const launches = records.launchNames(self.gpa, self.a, rec) catch return null;
+            var k = launches.len;
+            while (k > 0 and self.latest == null) {
+                k -= 1;
+                const dir = try std.fs.path.join(self.a, &.{ rec, "launches", launches[k] });
+                const ran = (sys.dirNames(self.gpa, self.a, try std.fs.path.join(self.a, &.{ dir, "attempts" })) catch continue) orelse continue;
+                if (ran.len > 0) self.latest = dir;
+            }
+        }
+        const dir = try std.fs.path.join(self.a, &.{ self.latest orelse return null, "attempts", rule });
+        const numbers = (records.attemptNames(self.gpa, self.a, dir) catch return null) orelse return null;
+        if (numbers.len == 0) return null;
+        const text = sys.readFile(self.gpa, try std.fs.path.join(self.a, &.{ dir, numbers[numbers.len - 1], "record.json" })) catch return null;
+        defer self.gpa.free(text);
+        const record = std.json.parseFromSliceLeaky(struct { status: []const u8, reason: []const u8 }, self.a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return null;
+        if (!std.mem.eql(u8, record.status, "failed")) return null;
+        return try std.fmt.allocPrint(self.a, last_failed ++ ": {s}", .{record.reason});
     }
 
     fn needsRebuild(self: *Context, mask: []const bool, ds: []const Decision) !bool {
@@ -129,7 +154,7 @@ pub const Context = struct {
                 try std.fmt.allocPrint(self.a, "producer {s} runs", .{self.names.word[p]});
             return .{ .run = true, .reason = reason };
         };
-        const e = self.st.data.rules.map.get(r.name) orelse return .{ .run = true, .reason = "no completed record" };
+        const e = self.st.data.rules.map.get(r.name) orelse return .{ .run = true, .reason = (try self.lastFailure(r.name)) orelse "no completed record" };
         var missing: ?[]const u8 = null;
         const k = (try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, &self.cut.?, Prior{ .ds = prior }, self.env_text, self.engine_id, self.extras[i], &missing)) orelse
             return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{missing.?}) };
@@ -186,9 +211,11 @@ const Prior = struct {
     }
 };
 
+const last_failed = "last attempt failed";
+
 pub fn reasonClass(reason: []const u8) []const u8 {
     if (std.mem.startsWith(u8, reason, "producer ")) return if (std.mem.endsWith(u8, reason, "; reused if its outputs repeat")) "a cutoff producer runs; reused if its outputs repeat" else "a producer runs";
-    for ([_][]const u8{ "input missing", "output missing", "output changed", "removed output needed" }) |p| if (std.mem.startsWith(u8, reason, p)) return p;
+    for ([_][]const u8{ last_failed, "input missing", "output missing", "output changed", "removed output needed" }) |p| if (std.mem.startsWith(u8, reason, p)) return p;
     return reason;
 }
 

@@ -102,10 +102,11 @@ When its output is not a terminal, `watch` prints the same view as text, without
 
 ## status
 
-`kanit status` prints the summary of the newest launch, or with `--launch ID` an earlier one's, while it runs or after it ended. On a terminal it is the same report `kanit run` ends with:
+`kanit status` prints the summary of the newest launch, or with `--launch ID` an earlier one's, while it runs or after it ended. It names the launch, and then gives the report `kanit run` ends with:
 
 ```text
-          failed       7 of 10 rules done in 4.3 s: 1 failed, 2 blocked
+          launch       rnaseq   20261220T023828.144-ca145794
+          failed       7 of 10 rules done in 4.1 s: 1 failed, 2 blocked
           samples      trim  align  count  matrix
           S1           ✓     ✓      ✓
           S2           ✓     ✗      ·
@@ -115,13 +116,13 @@ When its output is not a terminal, `watch` prints the same view as text, without
           failed       align   S2  exited with status 2: STAR: genome index is incomplete: missing SA file
           blocked      count   S2  after align/S2 failed
                        matrix      after align/S2 failed
-          slowest      align/S1 2.0 s   trim/S2 1.5 s   trim/S1 1.0 s
+          slowest      align/S1 2.0 s   trim/S2 1.5 s   trim/S3 1.0 s
           records      .kanit/latest/   log launch.log   page report.html
           next         kanit logs align/S2   the output of the failed attempt
                        kanit run             run again; finished rules are reused
 ```
 
-- The first line is the outcome and the count of each status. While the launch runs it reads `running`, with the rules running and waiting so far.
+- `launch` is the workflow's name and the launch ID. Under it is the outcome, with the count of each status. While the launch runs it reads `running`, with the rules running and waiting so far.
 - A launch of at least two samples shows a matrix of samples by steps: `✓` for a rule done (dim when reused), `✗` failed, `·` blocked or stopped, `~` running, blank not started. Rules without a sample form the `all` row. A launch without samples, or with a matrix too wide for the window, lists its steps instead, each with its tool, its counts and its slowest sample.
 - `failed` names each failed rule with its reason, which quotes the last line of its error output; `blocked` names the rules a failure blocked, with the failure that blocked them.
 - `slowest` names the three slowest rules that completed; `records` says where the launch's records, text log and page are; `next` gives the commands to look further or run again.

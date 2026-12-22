@@ -358,7 +358,7 @@ fn summaryLaunch(s: *Scratch, events: []const u8, summary: ?[]const u8) ![]const
         "[[rules]]\nname = \"merge\"\ninput = [\"a1\", \"a2\"]\noutput = [\"m\"]\nshell = \"true\"\nmemory = \"1M\"\n");
     _ = wf;
     var buf: [512]u8 = undefined;
-    _ = try s.file(launch_at ++ "/launch.json", try std.fmt.bufPrint(&buf, "{{\"workdir\":\"{s}\",\"workflow\":\"{s}/workflow.toml\"}}", .{ s.path, s.path }));
+    _ = try s.file(launch_at ++ "/launch.json", try std.fmt.bufPrint(&buf, "{{\"workdir\":\"{s}\",\"workflow\":\"{s}/workflow.toml\",\"workflow_name\":\"demo\"}}", .{ s.path, s.path }));
     return launch;
 }
 
@@ -413,6 +413,7 @@ test "[unit] - [summary]: an ended launch shows its counts, a sample matrix, its
     defer out.deinit();
     try kanit.summary.write(testing.allocator, &out.writer, launch, .{});
     try testing.expectEqualStrings(
+        \\          launch       demo   20260101T000000.000-0a0b0c0d
         \\          failed       3 of 5 rules done in 6.0 s: 1 reused, 1 failed, 1 blocked
         \\          samples      trim  align  merge
         \\          S1           +     +

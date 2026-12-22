@@ -194,7 +194,16 @@ pub fn write(gpa: Allocator, w: *Writer, launch_dir: []const u8, style: logging.
     var src: Source = undefined;
     try src.load(gpa, launch_dir);
     defer src.deinit();
+    try label(w, style, "launch");
+    if (workflowName(gpa, src.arena.allocator(), launch_dir)) |name| try w.print("{s}   ", .{name});
+    try w.print("{s}\n", .{std.fs.path.basename(launch_dir)});
     try render(&src, w, style);
+}
+
+fn workflowName(gpa: Allocator, a: Allocator, launch_dir: []const u8) ?[]const u8 {
+    const text = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null) catch return null;
+    defer gpa.free(text);
+    return str(std.json.parseFromSliceLeaky(std.json.Value, a, text, .{ .allocate = .alloc_always }) catch return null, "workflow_name");
 }
 
 pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
