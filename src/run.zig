@@ -22,6 +22,7 @@ const state = @import("state.zig");
 const records = @import("records.zig");
 const process = @import("process.zig");
 const lint = @import("lint.zig");
+const named = @import("named.zig");
 const cgroup = @import("cgroup.zig");
 const naming = @import("names.zig");
 const fields = @import("fields.zig");
@@ -142,6 +143,7 @@ const Task = struct {
     lost_service: ?[]const u8 = null,
     spawned: bool = false,
     unchanged: []bool = &.{},
+    undeclared: []const named.Seen = &.{},
     reason: []const u8 = "",
     diagnostics: []const []const u8 = &.{},
     ready_ns: i128 = 0,
@@ -395,6 +397,7 @@ const Engine = struct {
     helpers: std.ArrayList(linux.pid_t) = .empty,
     protects: std.ArrayList(struct { pid: linux.pid_t, mib: u64 }) = .empty,
     path_env: []const u8,
+    folders: named.Folders,
     finished: usize = 0,
     selected: usize = 0,
     previous_bytes: u64 = 0,
@@ -942,6 +945,7 @@ const Engine = struct {
         }
 
         if (r.workdir_abs) |d| if (try self.prepareWorkdir(r, d)) |why| return self.failToStart(i, why);
+        t.undeclared = try named.see(&self.folders, self.a, self.wf, self.g, i);
 
         const out_fd = try sys.openWrite(self.gpa, try std.fmt.allocPrint(sa, "{s}/stdout.log", .{t.dir}), .truncate);
         defer sys.close(out_fd);
@@ -1695,6 +1699,7 @@ const Engine = struct {
             .diagnostics = t.diagnostics,
             .queue = .{ .waited_s = t.queued_s, .reasons = t.waits.items },
             .key = if (t.key) |k| k.key else null,
+            .undeclared = if (ok) try named.untouched(&self.folders, self.a, self.wf.root, t.undeclared) else &.{},
         });
 
         if (ok) {
@@ -2988,7 +2993,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         refused.changed = changed_outputs.items;
         const which = if (changed == 1) "a recorded output" else try std.fmt.allocPrint(a, "{d} recorded outputs", .{changed});
         var opts_text: std.Io.Writer.Allocating = .init(a);
-        var named: usize = 0;
+        var shown: usize = 0;
         var rules_n: usize = 0;
         for (changed_outputs.items, 0..) |c, k| {
             const seen = for (changed_outputs.items[0..k]) |p| {
@@ -2996,11 +3001,11 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             } else false;
             if (seen) continue;
             rules_n += 1;
-            if (named == 5) continue;
-            named += 1;
-            try opts_text.writer.print("{s}--rerun-rule {s}", .{ if (named == 1) "" else " ", c.rule });
+            if (shown == 5) continue;
+            shown += 1;
+            try opts_text.writer.print("{s}--rerun-rule {s}", .{ if (shown == 1) "" else " ", c.rule });
         }
-        if (rules_n > named) try opts_text.writer.print(" (and {d} more {s})", .{ rules_n - named, units.plural(rules_n - named, "rule", "rules") });
+        if (rules_n > shown) try opts_text.writer.print(" (and {d} more {s})", .{ rules_n - shown, units.plural(rules_n - shown, "rule", "rules") });
         return refused.refuse(.failed, try std.fmt.allocPrint(a, "{s} changed outside kanit ({s}{s}); to run {s} again, keeping the earlier bytes in previous/, run with {s}, or with --rerun for every rule", .{ which, if (changed == 1) "" else "first ", first_changed, if (changed == 1) "the rule that wrote it" else "the rules that wrote them", opts_text.written() }));
     }
 
@@ -3090,6 +3095,9 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     }
     var notes: std.Io.Writer.Allocating = .init(a);
     try lint.earlierNames(a, &notes.writer, wf, runs);
+    const changed_since = try decide.stale(decisions, mask);
+    try plan.writeStale(&notes.writer, &decide, changed_since);
+    for (changed_since) |s| events.emit("undeclared_changed", .{ .rule = wf.rules[s.rule].name, .path = s.path });
     var note_lines = std.mem.tokenizeScalar(u8, notes.written(), '\n');
     while (note_lines.next()) |line| std.debug.print("kanit: {s}\n", .{line});
     const holders = try a.alloc(Holder, wf.shared.len);
@@ -3177,6 +3185,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .tasks = try a.alloc(Task, wf.rules.len),
         .holders = holders,
         .path_env = environ.get("PATH") orelse "/usr/bin:/bin",
+        .folders = .init(gpa),
         .group_reasons = blk: {
             const reasons = try a.alloc([]const u8, wf.groups.len);
             for (wf.groups, reasons) |grp, *s| s.* = try std.fmt.allocPrint(a, "group:{s}", .{grp.name});
@@ -3237,6 +3246,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     defer engine.leftover_cgroups.deinit(gpa);
     defer engine.helpers.deinit(gpa);
     defer engine.protects.deinit(gpa);
+    defer engine.folders.deinit();
     if (sys.space(gpa, wf.root)) |sp| {
         engine.disk_floor_mib = opts.min_free_disk_mib orelse schedule.diskFloor(sp.total_mib);
         engine.disk_free_mib = sp.free_mib;

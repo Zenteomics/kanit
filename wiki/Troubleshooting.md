@@ -143,4 +143,4 @@ When rules wait long but do start, `kanit report --bottlenecks` shows what they 
 
 ## Rules that do not rerun when they should
 
-The key covers what kanit can see. If you change something it cannot see, such as a tool binary updated in place or a file the command reads without declaring it, run the affected rules with `--rerun-rule NAME`. To make such changes visible for good, declare the file as an input; a tool's executable or its configuration can be an input like any other file.
+The key covers what kanit can see. If you change something it cannot see, such as a tool binary updated in place or a file the command reads without declaring it, run the affected rules with `--rerun-rule NAME`. When the command names the file, `plan` and `run` note the change ([Undeclared files](Reuse-and-Resume.md#undeclared-files)). To make such changes visible for good, declare the file as an input; a tool's executable or its configuration can be an input like any other file.

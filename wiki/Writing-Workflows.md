@@ -30,7 +30,7 @@ shared = ["index"]
 
 kanit runs a rule's command only after every rule that produces one of its inputs has completed, and it decides reuse by the identity of those files. Declare them completely:
 
-- **Declare every file the command reads**, including scripts, reference files and configuration. An undeclared input is invisible: editing it never reruns the rule, and nothing orders the rule after its producer.
+- **Declare every file the command reads**, including scripts, reference files and configuration. An undeclared input is invisible: editing it never reruns the rule, and nothing orders the rule after its producer. `kanit validate` notes the ones that the command names ([Undeclared files](Reuse-and-Resume.md#undeclared-files)).
 - **Declare every file the command must leave behind.** After the command exits 0, kanit checks that each output exists as a regular file; a missing one fails the attempt with `exited 0 without output <path>`. Temporary files need not be declared.
 - **Outputs live inside the working directory**, as relative paths without `..`, and outside `.kanit/`. Inputs may be anywhere.
 - **Directories can be inputs.** A directory's identity covers every file and directory below it, so adding, removing or changing any of them reruns the rule. A rule cannot write inside its own directory input. An index such as `ref/bowtie2` is a natural directory input.
@@ -212,7 +212,7 @@ Some choices in this script are worth copying:
 
 Four commands read the workflow and run nothing:
 
-- `kanit validate` checks every key, value and path, and the graph, and lists every problem at once with its line. It also notes what is valid but likely a mistake: a shared input or resource group no selected rule uses, a rule without `sample` among rules of its step that have one, or a command that reads a variable under its former `WORKZ_` name.
+- `kanit validate` checks every key, value and path, and the graph, and lists every problem at once with its line. It also notes what is valid but likely a mistake: a shared input or resource group no selected rule uses, a rule without `sample` among rules of its step that have one, a command that reads a variable under its former `WORKZ_` name, or a command that names a file its rule does not declare.
 - `kanit validate --inputs` also lists the inputs that no rule writes and that do not exist, and exits 1 if there are any.
 - `kanit graph` shows what the file declares, in layers.
 - `kanit plan --budget` says what would run and whether every rule fits the budget with its shared inputs; `run` refuses a launch in which one does not.

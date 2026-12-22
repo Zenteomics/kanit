@@ -49,7 +49,7 @@ Prints a JSON Schema of the workflow format: every table and key `validate` acce
 kanit validate [WORKFLOW] [--inputs]
 ```
 
-Checks the file, every key and value, and the graph ([what it checks](Workflow-Reference.md#what-validate-checks-and-what-it-does-not)). It reports every problem it finds, up to 50 and a count of the rest, each with its line where it has one ([Troubleshooting](Troubleshooting.md#workflow-errors)). Prints `valid: NAME (R rules, S selected, G groups, H shared)`, then a `note:` line for a shared input or resource group no selected rule uses, and for a rule without `sample` among rules of its step that have one, which the per-sample views leave out. Notes do not change the exit status. `--inputs` also lists every input that does not exist and that no rule writes, as `run` would refuse it, and exits 1 if there is one.
+Checks the file, every key and value, and the graph ([what it checks](Workflow-Reference.md#what-validate-checks-and-what-it-does-not)). It reports every problem it finds, up to 50 and a count of the rest, each with its line where it has one ([Troubleshooting](Troubleshooting.md#workflow-errors)). Prints `valid: NAME (R rules, S selected, G groups, H shared)`, then a `note:` line for a shared input or resource group no selected rule uses, and for a rule without `sample` among rules of its step that have one, which the per-sample views leave out, and for a command that names a file its rule does not declare ([Undeclared files](Reuse-and-Resume.md#undeclared-files)). Notes do not change the exit status. `--inputs` also lists every input that does not exist and that no rule writes, as `run` would refuse it, and exits 1 if there is one.
 
 ## plan
 
@@ -75,13 +75,15 @@ Prints whether a run would run or reuse each selected rule, and why ([reasons](R
 
 `--budget` then checks the threads of each rule that would run, a reused rule needing none, and its memory with its shared inputs, each counted once, and a container rule's Podman client, against the budget a launch with the same `--max-threads` and `--max-memory` would have: it names each rule that does not fit, a shared input it cannot measure, a shared input that a rule still has to write, and the largest need, and exits 1 when `run` would refuse the launch.
 
+On standard error, `plan` notes each rule that is reused although a file its command names changed since it ran and the rule does not declare it ([Undeclared files](Reuse-and-Resume.md#undeclared-files)). `--json` lists them as `undeclared_changed`, each with its `rule` and `path`.
+
 ## explain
 
 ```text
 kanit explain [WORKFLOW] RULE [options]
 ```
 
-Shows one rule's decision. For a rule that has a record and whose producers do not run, it also shows each part of its key against the record: `command`, `environment`, `request`, `writes`, `inputs`, `producers` and `engine key`, each `same` or `changed`, then what changed: the environment variables, the request, the inputs with their old and new identities, or the producers that run. It takes the options of `plan` that change a decision: `--rerun`, `--rerun-rule`, `--input-manifest`, `--pass-env` and `--threads`.
+Shows one rule's decision. For a rule that has a record and whose producers do not run, it also shows each part of its key against the record: `command`, `environment`, `request`, `writes`, `inputs`, `producers` and `engine key`, each `same` or `changed`, then what changed: the environment variables, the request, the inputs with their old and new identities, or the producers that run. It also lists the existing files that the command names and the rule does not declare, with those that changed since the rule ran. It takes the options of `plan` that change a decision: `--rerun`, `--rerun-rule`, `--input-manifest`, `--pass-env` and `--threads`.
 
 ## graph
 

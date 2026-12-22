@@ -145,6 +145,44 @@ If a digest is stored for the output (a cutoff rule, or `verify --content`) and 
 
 Both work with `plan` and `explain` too, so you can see the effect first. Combine them with `--target RULE` to limit the launch to a rule and the rules it depends on.
 
+## Undeclared files
+
+A rule's key covers only what the rule declares. Here the command runs a script that the rule does not list in `input`:
+
+```toml
+[[rules]]
+name = "count_s1"
+input = ["reads/s1.txt"]
+output = ["counts/s1.txt"]
+shell = "bash scripts/count.sh reads/s1.txt > counts/s1.txt"
+```
+
+After the script is edited, the rule is still reused, and its output is still the old one. kanit cannot know what a command reads, but it can read the command, so it says what it sees there:
+
+- `kanit validate` notes each step whose commands name existing files that their rules do not declare:
+
+  ```text
+  note: the commands of 2 rules of step count name scripts/count.sh, which they do not declare, so a change there reruns nothing; add it to input
+  ```
+
+- `kanit plan` and `kanit run` note the rules that are reused although such a file changed since they ran:
+
+  ```text
+  kanit: note: 2 rules of step count are reused, but undeclared paths their commands name changed since they ran, such as scripts/count.sh; add them to input, or run each again with --rerun-rule (kanit explain count/s1 lists them)
+  ```
+
+- `kanit explain` lists these files for one rule.
+
+Adding the file to `input` settles it: the rule runs once, and again whenever the file changes.
+
+- These are notes and change no decision, because a name is not always a read. A command that only writes a path into a report is noted too.
+- A word of the command counts when it has a slash or a dot, holds nothing the shell expands, and names something that exists. The value of `--option=PATH` and each part of a list with commas count too.
+- Left out are files in the folders of the rule's outputs and in its `workdir`, files the command redirects into, folders that hold a declared file, and system folders such as `/usr` and `/tmp`. For a container rule, so is what its container cannot see.
+- A folder is compared by the files directly in it, not by those in its subfolders.
+- A path built from a variable and a file that a script opens by itself stay unseen. `kanit run --check-reads` finds the ones in the working directory ([Checking declared inputs](Running-Workflows.md#checking-declared-inputs)).
+
+`validate` also notes a command that names another rule's output without declaring it, when nothing makes it wait for that rule.
+
 ## Previous outputs
 
 Before an attempt starts, kanit moves existing outputs into its `previous/` directory, named `<index>-<file name>`. If the command fails, is stopped or cannot start, it moves those files back and retains the earlier successful record when one exists, so neither the rule nor the rules that read its files run again because of the failure. A file that was changed outside kanit comes back as it was, and is still refused as a [changed output](#changed-outputs). Replacement files left by the failed attempt move to `failed/`. The next launch also tries to recover preserved files from interrupted attempts, but those attempts have no reusable completion record. A completed rerun's previous bytes remain under `.kanit/launches/<ID>/attempts/<rule>/<NNN>/previous/` until explicit cleanup ([Records](Records.md#cleaning-up)). Replacing large outputs repeatedly therefore grows the retained records.

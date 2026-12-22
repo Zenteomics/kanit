@@ -1,11 +1,13 @@
 //! What `validate` notes beyond what makes a workflow invalid: declarations
 //! nothing uses, labels that leave a rule out of the per-sample views,
-//! commands that read variables under names kanit does not set, and, with
-//! `--inputs`, inputs that exist nowhere and that no rule writes.
+//! commands that read variables under names kanit does not set, commands that
+//! name files their rules do not declare, and, with `--inputs`, inputs that
+//! exist nowhere and that no rule writes.
 const std = @import("std");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
+const named = @import("named.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -36,6 +38,54 @@ pub fn notes(a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, mask
     for (with.keys(), with.values()) |step, v| if (v.some > 0) if (v.missing) |name|
         try w.print("note: rule {s} has no sample, though other rules of step {s} do; it is left out of the per-sample views\n", .{ name, step });
     try earlierNames(a, w, wf, mask);
+}
+
+const steps_max = 10;
+
+const Group = struct { rules: usize = 0, rule: []const u8 = "", path: []const u8 = "", writer: []const u8 = "", paths: std.StringHashMapUnmanaged(void) = .empty };
+
+const Groups = struct {
+    a: Allocator,
+    map: std.StringArrayHashMapUnmanaged(Group) = .empty,
+    last: ?usize = null,
+
+    fn add(self: *Groups, wf: *const workflow.Workflow, i: usize, path: []const u8, writer: ?usize) !void {
+        const gop = try self.map.getOrPut(self.a, wf.rules[i].labels.step);
+        if (!gop.found_existing) gop.value_ptr.* = .{ .rule = wf.rules[i].name, .path = workflow.keyPath(wf.root, path), .writer = if (writer) |p| wf.rules[p].name else "" };
+        if (self.last != i) gop.value_ptr.rules += 1;
+        self.last = i;
+        try gop.value_ptr.paths.put(self.a, path, {});
+    }
+};
+
+pub fn undeclared(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool) !void {
+    var files: Groups = .{ .a = a };
+    var outputs: Groups = .{ .a = a };
+    for (wf.rules, 0..) |_, i| if (mask[i]) for (try named.find(gpa, a, wf, g, i)) |p| {
+        if (p.producer) |q| {
+            if (!try named.ordered(a, g, q, i)) try outputs.add(wf, i, p.path, q);
+        } else try files.add(wf, i, p.path, null);
+    };
+    for (files.map.keys(), files.map.values(), 0..) |step, v, k| {
+        if (k == steps_max) {
+            try w.print("note: {d} more {s} undeclared paths too; kanit explain RULE lists them\n", .{ files.map.count() - k, if (files.map.count() - k == 1) "step names" else "steps name" });
+            break;
+        }
+        try opening(w, step, v);
+        if (v.paths.count() == 1)
+            try w.print(" {s}, which {s} not declare, so a change there reruns nothing; add it to input\n", .{ v.path, if (v.rules == 1) "it does" else "they do" })
+        else
+            try w.print(" {d} paths {s} not declare, such as {s}, so a change there reruns nothing; add them to input (kanit explain {s} lists them)\n", .{ v.paths.count(), if (v.rules == 1) "it does" else "they do", v.path, v.rule });
+    }
+    for (outputs.map.keys(), outputs.map.values(), 0..) |step, v, k| {
+        if (k == steps_max) return w.print("note: {d} more {s} undeclared outputs of other rules too\n", .{ outputs.map.count() - k, if (outputs.map.count() - k == 1) "step names" else "steps name" });
+        try opening(w, step, v);
+        try w.print(" {s}, which rule {s} writes, without declaring it, so {s} can start before {s} ends; add it to input\n", .{ v.path, v.writer, v.rule, v.writer });
+    }
+}
+
+fn opening(w: *std.Io.Writer, step: []const u8, v: Group) !void {
+    if (v.rules == 1) try w.print("note: the command of rule {s} names", .{v.rule}) else try w.print("note: the commands of {d} rules of step {s} name", .{ v.rules, step });
 }
 
 const earlier_prefix = "WORKZ_";

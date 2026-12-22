@@ -10,6 +10,7 @@ const records = @import("records.zig");
 const container = @import("container.zig");
 const process = @import("process.zig");
 const naming = @import("names.zig");
+const named = @import("named.zig");
 const logging = @import("log.zig");
 const Allocator = std.mem.Allocator;
 
@@ -36,12 +37,14 @@ pub const Context = struct {
     extras: []const []const u8 = &.{},
     names: naming.Names,
     rebuild: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
+    folders: named.Folders,
 
     pub fn init(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, st: *state.State, ids: *state.Identities, env_text: []const u8, environ: *const std.process.Environ.Map) !Context {
         ids.removed = &st.data.removed;
         ids.restored = &st.data.restored;
         return .{
             .environ = environ,
+            .folders = .init(a),
             .gpa = gpa,
             .a = a,
             .wf = wf,
@@ -66,6 +69,17 @@ pub const Context = struct {
             }
             if (!try self.needsRebuild(mask, out)) return out;
         }
+    }
+
+    pub fn stale(self: *Context, ds: []const Decision, mask: []const bool) ![]const Stale {
+        var out: std.ArrayList(Stale) = .empty;
+        for (self.g.order) |i| {
+            if (!mask[i] or ds[i].run) continue;
+            const e = self.st.data.rules.map.get(self.wf.rules[i].name) orelse continue;
+            for (try named.sinceRun(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished)) |p|
+                if (p.changed) try out.append(self.a, .{ .rule = i, .path = workflow.keyPath(self.wf.root, p.path) });
+        }
+        return out.items;
     }
 
     fn needsRebuild(self: *Context, mask: []const bool, ds: []const Decision) !bool {
@@ -138,6 +152,32 @@ pub const Context = struct {
         return .{ .run = true, .reason = reason, .key = k };
     }
 };
+
+const stale_max = 10;
+
+pub const Stale = struct { rule: usize, path: []const u8 };
+
+pub fn writeStale(w: *std.Io.Writer, ctx: *const Context, list: []const Stale) !void {
+    const Step = struct { rules: usize, paths: usize, first: Stale, last: usize };
+    var steps: std.StringArrayHashMapUnmanaged(Step) = .empty;
+    for (list) |s| {
+        const gop = try steps.getOrPut(ctx.a, ctx.wf.rules[s.rule].labels.step);
+        if (!gop.found_existing) gop.value_ptr.* = .{ .rules = 1, .paths = 0, .first = s, .last = s.rule };
+        gop.value_ptr.paths += 1;
+        gop.value_ptr.rules += @intFromBool(gop.value_ptr.last != s.rule);
+        gop.value_ptr.last = s.rule;
+    }
+    for (steps.keys(), steps.values(), 0..) |step, v, k| {
+        if (k == stale_max) return w.print("note: {d} more {s} the same; kanit plan --json lists them all\n", .{ steps.count() - k, if (steps.count() - k == 1) "step has" else "steps have" });
+        const word = ctx.names.word[v.first.rule];
+        if (v.paths == 1)
+            try w.print("note: rule {s} is reused, but {s} changed since it ran, and the rule does not declare it; add it to input, or run again with --rerun-rule {s}\n", .{ word, v.first.path, word })
+        else if (v.rules == 1)
+            try w.print("note: rule {s} is reused, but {d} undeclared paths its command names changed since it ran, such as {s}; add them to input, or run again with --rerun-rule {s}\n", .{ word, v.paths, v.first.path, word })
+        else
+            try w.print("note: {d} rules of step {s} are reused, but undeclared paths their commands name changed since they ran, such as {s}; add them to input, or run each again with --rerun-rule (kanit explain {s} lists them)\n", .{ v.rules, step, v.first.path, word });
+    }
+}
 
 const Prior = struct {
     ds: []const Decision,
@@ -268,7 +308,10 @@ pub fn printRules(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, 
     try w.print("{d} to run, {d} to reuse\n", .{ runs, reuse });
 }
 
-pub fn printJson(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, mask: []const bool) !void {
+pub fn printJson(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, mask: []const bool, changed: []const Stale) !void {
+    const Changed = struct { rule: []const u8, path: []const u8 };
+    const undeclared = try ctx.a.alloc(Changed, changed.len);
+    for (changed, undeclared) |s, *u| u.* = .{ .rule = ctx.wf.rules[s.rule].name, .path = s.path };
     const Entry = struct { rule: []const u8, step: []const u8, sample: ?[]const u8, run: bool, reason: []const u8 };
     var list: std.ArrayList(Entry) = .empty;
     var runs: usize = 0;
@@ -278,7 +321,7 @@ pub fn printJson(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
         runs += @intFromBool(ds[i].run);
         try list.append(ctx.a, .{ .rule = r.name, .step = r.labels.step, .sample = r.labels.sample, .run = ds[i].run, .reason = ds[i].reason });
     }
-    try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .run = runs, .reuse = list.items.len - runs, .rules = list.items }, .{})});
+    try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .run = runs, .reuse = list.items.len - runs, .rules = list.items, .undeclared_changed = undeclared }, .{})});
 }
 
 pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []const u8) !bool {
@@ -291,7 +334,10 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []co
         try w.print("rule {s}: {s} ({s})\n", .{ name, if (d.run) "runs" else "is reused", d.reason })
     else
         try w.print("{s} (rule {s}): {s} ({s})\n", .{ ctx.names.word[i], name, if (d.run) "runs" else "is reused", d.reason });
-    const e = ctx.st.data.rules.map.get(name) orelse return true;
+    const e = ctx.st.data.rules.map.get(name) orelse {
+        for (try named.find(ctx.gpa, ctx.a, ctx.wf, ctx.g, i)) |p| if (p.exists) try w.print("  undeclared: {s}\n", .{p.path});
+        return true;
+    };
     const here = sys.cwd(ctx.a) catch "";
     const attempt = if (here.len > 1 and e.attempt.len > here.len + 1 and std.mem.startsWith(u8, e.attempt, here) and e.attempt[here.len] == '/') e.attempt[here.len + 1 ..] else e.attempt;
     try w.print("  recorded: {s}, attempt {s}\n", .{ e.finished, attempt });
@@ -335,6 +381,8 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []co
         } else false;
         if (!still) try w.print("  input removed: {s}\n", .{x.path});
     }
+    for (try named.sinceRun(&ctx.folders, ctx.a, ctx.wf, ctx.g, i, e.attempt, e.finished)) |p|
+        try w.print("  undeclared: {s}{s}\n", .{ p.path, if (p.changed) ", changed since it ran" else "" });
     for (ctx.g.parents[i]) |p| if (ds[p].run) try w.print("  producer runs: {s} ({s})\n", .{ ctx.wf.rules[p].name, ds[p].reason });
     return true;
 }

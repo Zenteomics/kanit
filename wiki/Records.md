@@ -158,6 +158,7 @@ Written when the launch ends, and printed by `kanit run` as one line. From the d
 | `version`              | the rule's version command, else `null`                    |
 | `queue`                | `waited_s`, and `reasons`: each `reason` with its `seconds` |
 | `key`                  | the rule key the attempt ran under                         |
+| `undeclared`           | files the command names but the rule does not declare, each with `path` and `id` |
 
 `image_digests` lists the image's digests as `podman image inspect` gives them in `RepoDigests`, such as `quay.io/biocontainers/arriba@sha256:...`: a digest a registry serves, so the same image can be pulled by it. A locally built image lists its own `localhost/NAME@sha256:...`, which no registry serves, and an image may list none, or one for each registry it came from.
 
@@ -207,6 +208,7 @@ Rule events:
 - `undeclared_read`: `rule`, `path`, in a run with `--check-reads`: a file under the working directory the rule read without declaring it.
 - `output_failed`: `rule`, `path`, `moved_to`, `bytes`, for what an attempt that did not complete left at an output path, moved into its `failed/`.
 - `output_changed`, `output_identity_refreshed`: `rule`, `path`.
+- `undeclared_changed`: `rule`, `path`: a rule expected to be reused, and a file its command names that changed since it ran and that the rule does not declare.
 
 Shared input events:
 

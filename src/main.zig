@@ -244,6 +244,7 @@ fn cmdValidate(c: Ctx, args: []const [:0]const u8) !Exit {
     try kanit.units.count(w, l.wf.groups.len, "group", "groups");
     try w.print(", {d} shared)\n", .{l.wf.shared.len});
     try kanit.lint.notes(c.a, w, &l.wf, l.mask);
+    try kanit.lint.undeclared(c.gpa, c.a, w, &l.wf, &l.g, l.mask);
     var missing: usize = 0;
     if (v.inputs) missing = try kanit.lint.missingInputs(c.gpa, w, &l.wf, &l.g, l.mask);
     try sys.writeAll(1, text.written());
@@ -316,7 +317,8 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     var buf: [16384]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
     const ds = ctx.decideAll(l.mask) catch |err| return unreadable(err, &ids);
-    try (if (pa.json) plan.printJson(&w.interface, &ctx, ds, l.mask) else if (pa.summary) plan.printSummary(&w.interface, &ctx, ds, l.mask) else if (pa.rules) plan.printRules(&w.interface, &ctx, ds, l.mask) else plan.printPlan(&w.interface, &ctx, ds, l.mask));
+    const changed_since = try ctx.stale(ds, l.mask);
+    try (if (pa.json) plan.printJson(&w.interface, &ctx, ds, l.mask, changed_since) else if (pa.summary) plan.printSummary(&w.interface, &ctx, ds, l.mask) else if (pa.rules) plan.printRules(&w.interface, &ctx, ds, l.mask) else plan.printPlan(&w.interface, &ctx, ds, l.mask));
     var refused: usize = 0;
     var missing: usize = 0;
     var changed: usize = 0;
@@ -328,6 +330,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
         refused += missing + changed;
         std.debug.print("kanit: run would refuse this launch: {d} {s} with a missing input, {d} with an output changed outside kanit\n", .{ missing, if (missing == 1) "rule" else "rules", changed });
     }
+    try noteStale(c, &ctx, changed_since);
     if (!manifest_ok) {
         refused += 1;
         std.debug.print("kanit: run would refuse this launch: inputs do not match the input manifest\n", .{});
@@ -347,6 +350,13 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     }
     try w.interface.flush();
     return if (refused > 0) .failed else .ok;
+}
+
+fn noteStale(c: Ctx, ctx: *const plan.Context, changed: []const plan.Stale) !void {
+    var text: std.Io.Writer.Allocating = .init(c.a);
+    try plan.writeStale(&text.writer, ctx, changed);
+    var lines = std.mem.tokenizeScalar(u8, text.written(), '\n');
+    while (lines.next()) |line| std.debug.print("kanit: {s}\n", .{line});
 }
 
 fn cmdExplain(c: Ctx, args: []const [:0]const u8) !Exit {

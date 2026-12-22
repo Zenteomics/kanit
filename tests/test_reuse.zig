@@ -1585,7 +1585,8 @@ test "[unit] - [plan]: plan shows a row per step, --rules a row per rule by step
         \\
     , by_rule.written());
     var json: std.Io.Writer.Allocating = .init(a);
-    try plan.printJson(&json.writer, &ctx, ds, mask);
+    try plan.printJson(&json.writer, &ctx, ds, mask, &.{.{ .rule = 0, .path = "lib/trim.sh" }});
+    try testing.expect(std.mem.endsWith(u8, json.written(), "\"undeclared_changed\":[{\"rule\":\"S1__trim\",\"path\":\"lib/trim.sh\"}]}\n"));
     try testing.expect(std.mem.startsWith(u8, json.written(), "{\"v\":1,\"run\":4,\"reuse\":0,\"rules\":[{\"rule\":\"S1__trim\",\"step\":\"trim\",\"sample\":\"S1\",\"run\":true,\"reason\":\"no completed record\"}"));
 }
 

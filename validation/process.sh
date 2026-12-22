@@ -141,6 +141,22 @@ printf '[workflow]\nname = "t"\n[[steps]]\nname = "count"\noutput = ["n.txt"]\ns
 "$kanit" run prepared.toml "${iso[@]}" --threads count=3 -q --json > s3.json
 check "--threads reruns a step's rules with that thread count, which a prepared {threads} receives" '[ "$(status_of s2.json completed)" = 2 ] && [ "$(jq .request.threads "$l2/attempts/work_s1/001/record.json")" = 2 ] && [ "$(cat n.txt)" = 3 ]'
 
+new undeclared
+echo 'sort "$1"' > do.sh && printf 'b\na\n' > in.txt
+{ header undeclared; rule a '["in.txt"]' '["out/a.txt"]' '"bash do.sh in.txt > out/a.txt"'; } > wf.toml
+"$kanit" validate wf.toml > v.txt
+"$kanit" run wf.toml "${iso[@]}" -q --json > s1.json
+"$kanit" plan wf.toml > /dev/null 2> p1.txt
+echo 'sort -r "$1"' > do.sh
+"$kanit" plan wf.toml > /dev/null 2> p2.txt
+"$kanit" run wf.toml "${iso[@]}" -q --json > s2.json 2> r2.txt
+ev="$(last_launch)/events.jsonl"
+note="kanit: note: rule a is reused, but do.sh changed since it ran, and the rule does not declare it; add it to input, or run again with --rerun-rule a"
+check "a script a command names without declaring it is noted by validate, and by plan and run once it changed" 'grep -qx "note: the command of rule a names do.sh, which it does not declare, so a change there reruns nothing; add it to input" v.txt && [ ! -s p1.txt ] && grep -qxF "$note" p2.txt && grep -qxF "$note" r2.txt && [ "$(status_of s2.json reused)" = 1 ] && jq -e "select(.event == \"undeclared_changed\") | .rule == \"a\" and .path == \"do.sh\"" "$ev" > /dev/null'
+"$kanit" run wf.toml "${iso[@]}" --rerun-rule a -q --json > s3.json
+"$kanit" plan wf.toml > /dev/null 2> p3.txt
+check "after the rule ran again, its undeclared script counts as it is now" '[ "$(status_of s3.json completed)" = 1 ] && [ ! -s p3.txt ] && [ "$(head -1 out/a.txt)" = b ] && jq -e ".undeclared[0].path == \"do.sh\"" "$(last_launch)/attempts/a/001/record.json" > /dev/null'
+
 new earlier-names
 { header earlier-names; rule a '[]' '["a.txt"]' '"echo ${WORKZ_THREADS} > a.txt"'; } > wf.toml
 "$kanit" validate wf.toml > v.txt

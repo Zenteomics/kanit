@@ -6,6 +6,12 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Undeclared files** (`validate`, `plan`, `run`, `explain`): kanit notes files that a command names and its rule does not declare, such as a script. A change to one reruns nothing.
+  - `validate` names them, and another rule's output that a command reads without waiting for that rule.
+  - `plan` and `run` name each rule that is reused although such a file changed since it ran, also for results of earlier versions.
+
 ## [0.9.1] - 2026-12-18
 
 One launch can now build a large index and share it among its rules, where this took two before. kanit also takes better care of the results it already has: after a failed rerun, the earlier outputs come back and stay valid. Several limits on sizes and counts are gone. Records of 0.9.0 still work, and so do its workflows, apart from the first two changes below.
