@@ -373,6 +373,7 @@ const Engine = struct {
     images: std.StringHashMapUnmanaged([]const u8) = .empty,
     image_digests: std.StringHashMapUnmanaged([]const []const u8) = .empty,
     rebuild: []const bool = &.{},
+    planned: []const bool,
     extras: []const []const u8 = &.{},
     sigfd: sys.Fd,
 
@@ -649,6 +650,34 @@ const Engine = struct {
         }
     }
 
+    fn neededAgain(self: *Engine, i: usize) !bool {
+        if (self.st.data.removed.map.count() == 0) return false;
+        for (self.rule(i).output_abs) |o| {
+            if (!self.st.data.removed.map.contains(o) or sys.exists(self.gpa, o)) continue;
+            for (self.g.children[i]) |c| {
+                if (!self.mask[c]) continue;
+                const reads_it = for (self.rule(c).input_abs) |in| {
+                    if (std.mem.eql(u8, in, o)) break true;
+                } else false;
+                if (reads_it and try self.mayRun(c, i)) return true;
+            }
+        }
+        return false;
+    }
+
+    fn mayRun(self: *Engine, i: usize, reused: usize) anyerror!bool {
+        if (!self.planned[i]) return false;
+        const r = self.rule(i);
+        if (self.opts.forced(r.name)) return true;
+        for (self.g.parents[i]) |p| {
+            if (p != reused and self.planned[p] and self.tasks[p].status != .completed and self.tasks[p].status != .reused) return true;
+        }
+        const e = self.st.data.rules.map.get(r.name) orelse return true;
+        var missing: ?[]const u8 = null;
+        const key = (state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, self.env_text, self.engine_id, self.extras[i], &missing) catch |err| return if (err == error.Unreadable) true else err) orelse return true;
+        return try state.reuseCheck(self.gpa, self.ids, &e, &key) != .reuse or try self.neededAgain(i);
+    }
+
     fn makeReady(self: *Engine, i: usize) !void {
         const t = &self.tasks[i];
         const r = self.rule(i);
@@ -676,7 +705,7 @@ const Engine = struct {
         t.key = key.?;
         const rebuilds = self.rebuild.len > 0 and self.rebuild[i];
         if (!self.opts.forced(r.name) and !rebuilds) if (self.st.data.rules.map.get(r.name)) |e| {
-            if (try state.reuseCheck(self.gpa, self.ids, &e, &key.?) == .reuse) {
+            if (try state.reuseCheck(self.gpa, self.ids, &e, &key.?) == .reuse and !try self.neededAgain(i)) {
                 if (!self.st.data.envs.map.contains(e.env)) {
                     const sa = self.st.allocator();
                     try self.st.data.envs.map.put(sa, try sa.dupe(u8, e.env), try sa.dupe(u8, self.env_text));
@@ -1631,6 +1660,7 @@ const Engine = struct {
             }
         } else {
             ok = true;
+            for ([_]?[]const u8{ r.log_abs, r.benchmark_abs, r.workdir_abs }) |p| if (p) |x| self.ids.forget(x);
             for (r.output_abs, r.output) |o, written| {
                 self.ids.forget(o);
                 const id = try sys.lstat(self.gpa, o);
@@ -2934,8 +2964,14 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     });
     const refusal: Refusal = .{ .gpa = gpa, .a = a, .events = &events, .launch = launch.id, .dir = launch.dir, .engine = engine_id, .selected = selected, .t0 = t_open, .json = opts.json };
 
+    var st = state.loadRecorded(gpa, a, rec) catch |err| switch (err) {
+        error.UnsupportedState, error.CorruptState, error.UnsupportedLog, error.CorruptLog => return refusal.refuse(.invalid, (try state.loadErrorText(a, err, rec)).?),
+        else => return err,
+    };
+    defer st.deinit();
     var ids = state.Identities.init(gpa);
     defer ids.deinit();
+    ids.restored = &st.data.restored;
     for (wf.rules, 0..) |r, i| {
         if (!mask[i]) continue;
         for (r.input_abs, r.input) |in, written| {
@@ -2948,13 +2984,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         }
     }
 
-    var st = state.loadRecorded(gpa, a, rec) catch |err| switch (err) {
-        error.UnsupportedState, error.CorruptState, error.UnsupportedLog, error.CorruptLog => return refusal.refuse(.invalid, (try state.loadErrorText(a, err, rec)).?),
-        else => return err,
-    };
-    defer st.deinit();
     ids.removed = &st.data.removed;
-    ids.restored = &st.data.restored;
     recoverPrevious(gpa, a, wf, rec, launch.id, &events) catch |err| switch (err) {
         error.OutOfMemory => return err,
         else => std.debug.print("kanit: cannot put back the earlier outputs a killed launch moved aside: {s}\n", .{sys.errorText(err)}),
@@ -3206,6 +3236,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .images = images,
         .image_digests = image_digests,
         .rebuild = rebuild,
+        .planned = runs,
         .extras = extras,
         .bash = findBash(gpa) orelse {
             std.debug.print("kanit: bash not found\n", .{});

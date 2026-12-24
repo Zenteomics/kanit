@@ -144,7 +144,8 @@ pub const Context = struct {
         const r = &self.wf.rules[i];
         for (r.input_abs, r.input) |in, written| {
             if (self.g.produces(in)) continue;
-            if ((try self.ids.get(in)) == null) return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{written}) };
+            const gone = self.st.data.removed.map.contains(in) and !sys.exists(self.gpa, in);
+            if (gone or (try self.ids.get(in)) == null) return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{written}) };
         }
         for (self.g.parents[i]) |p| if (prior[p].run) {
             const pr = &self.wf.rules[p];

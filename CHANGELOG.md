@@ -17,6 +17,14 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 - **Status** (`status`): it opens with the workflow's name and the launch ID.
 - **Plan** (`plan`, `explain`): a rule whose last attempt failed says so, with the reason, where it said `no completed record`.
 
+### Fixed
+
+- **Failed reruns** (`run`): after a failed rerun put an output back, removing its rule from the workflow no longer makes every launch fail with `its inputs changed while the launch ran`.
+- **Removed intermediates**:
+  - `run` rebuilds one when a rule that reads it runs, also behind a `cutoff` rule whose outputs repeat. The launch failed there, and only the next one worked.
+  - A rule that reads a folder no longer fails with `its inputs changed while the launch ran` after a rebuilt rule has written in that folder.
+  - `plan` names one as a missing input when the rule that wrote it has left the workflow, as `run` does.
+
 ## [0.9.1] - 2026-12-18
 
 One launch can now build a large index and share it among its rules, where this took two before. kanit also takes better care of the results it already has: after a failed rerun, the earlier outputs come back and stay valid. Several limits on sizes and counts are gone. Records of 0.9.0 still work, and so do its workflows, apart from the first two changes below.

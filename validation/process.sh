@@ -205,6 +205,34 @@ wait_until 100 '[ -s count.pid ] && { [ -s .kanit/state.log ] || ! jq -e ".remov
 kill -KILL $engine
 wait $engine 2> /dev/null
 check "the rebuilt output's removal mark leaves the saved state before the engine is killed" 'grep -q "^removed a.bam, " clean2.txt && [ -e a.bam ] && ! jq -e ".removed[\"a.bam\"]" .kanit/state.json > /dev/null'
+
+new removed-behind-cutoff
+{ header removed-behind-cutoff
+  rule list '[]' '["list.txt"]' '"echo same > list.txt"' 'cutoff = true'
+  rule sort '["list.txt"]' '["sorted.txt"]' '"sort list.txt > sorted.txt"' 'intermediate = true'
+  rule count '["sorted.txt"]' '["count.txt"]' '"wc -l < sorted.txt > count.txt"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q > /dev/null 2>&1
+"$kanit" clean wf.toml --intermediates > /dev/null
+sed -i 's/echo same/echo  same/' wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s1.json 2> /dev/null
+kept=$(ls sorted.txt 2> /dev/null)
+sed -i 's/echo  same/echo   same/; s/wc -l < sorted.txt/wc -c < sorted.txt/' wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s2.json 2> /dev/null
+check "a removed intermediate behind a cutoff rule that repeats stays removed, and is rebuilt once a rule that reads it runs" '[ "$(status_of s1.json reused)" = 2 ] && [ -z "$kept" ] && [ "$(status_of s2.json completed)" = 3 ] && [ "$(cat count.txt)" = 5 ]'
+
+new rebuilt-below-folder
+{ header rebuilt-below-folder
+  rule trim '[]' '["trim.txt"]' '"echo reads > trim.txt"' 'intermediate = true'
+  rule align '["trim.txt"]' '["bam/a.bam"]' '"cat trim.txt > bam/a.bam"'
+  rule pack '["bam"]' '["pack.txt"]' '"cat bam/* > pack.txt"'
+  rule stats '["trim.txt"]' '["stats.txt"]' '"wc -c < trim.txt > stats.txt"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q > /dev/null 2>&1
+"$kanit" clean wf.toml --intermediates > /dev/null
+sed -i 's/wc -c/wc -l/' wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> /dev/null
+check "a rule that reads a folder sees it as it is after a rebuilt rule has written in it" '[ "$(status_of s.json completed)" = 4 ] && [ "$(cat pack.txt stats.txt | xargs)" = "reads 1" ]'
 fi
 
 # --- Early cutoff ---
@@ -690,6 +718,16 @@ vrc=$?
 "$kanit" run wf.toml "${iso[@]}" -q --json > s5.json 2> /dev/null
 rc=$?
 check "an output changed by hand is still refused after a failed rerun put it back" '[ "$(status_of s4.json failed)" = 1 ] && [ "$(cat dir/a.txt)" = tampered ] && [ $vrc = 1 ] && grep -q "^changed " v.txt && [ $rc = 1 ] && [ "$(cat b.txt)" = good ]'
+
+new left-rule
+{ header left-rule; rule a '[]' '["a.txt"]' '"echo A > a.txt"'; rule b '["a.txt"]' '["b.txt"]' '"cat a.txt > b.txt"'; } > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q > /dev/null 2>&1
+sed -i 's/echo A > a.txt/echo B > a.txt; exit 1/' wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q > /dev/null 2>&1
+{ header left-rule; rule b '["a.txt"]' '["b.txt"]' '"cat a.txt > b.txt"'; } > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q --json > s3.json 2> /dev/null
+"$kanit" run wf.toml "${iso[@]}" -q --json > s4.json 2> /dev/null
+check "a file put back after a failed rerun is a plain input once its rule has left the workflow" '[ "$(cat a.txt b.txt | xargs)" = "A A" ] && [ "$(status_of s3.json completed)" = 1 ] && [ "$(status_of s4.json reused)" = 1 ]'
 
 new failed-rerun-folder
 { header failed-rerun-folder; rule a '[]' '["out/a.txt", "other/b.txt"]' '"if [ -e bad ]; then rm -r out; [ ! -e worse ] || touch out; exit 3; fi; echo A > out/a.txt; echo B > other/b.txt"'; rule r '["out/a.txt", "other/b.txt"]' '["r.txt"]' '"cat out/a.txt other/b.txt > r.txt"'; } > wf.toml

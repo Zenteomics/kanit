@@ -365,6 +365,24 @@ fn identityOf(a: std.mem.Allocator, st: *const state.State, path: []const u8) ![
     return a.dupe(u8, (try ids.get(path)).?);
 }
 
+test "[regression] - [state]: forgetting a file also forgets every folder above it" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const d = try s.dir("d");
+    const deep = try s.dir("d/deep");
+    const f = try s.file("d/deep/out.txt", "one");
+    const other = try s.file("other.txt", "one");
+    var ids = state.Identities.init(testing.allocator);
+    defer ids.deinit();
+    var was: [4][]const u8 = undefined;
+    for ([_][]const u8{ d, deep, f, other }, &was) |p, *x| x.* = (try ids.get(p)).?;
+    try sys.writeFile(testing.allocator, f, "two!");
+    try testing.expectEqualStrings(was[0], (try ids.get(d)).?);
+    ids.forget(f);
+    for ([_][]const u8{ d, deep, f }, was[0..3]) |p, x| try testing.expect(!std.mem.eql(u8, x, (try ids.get(p)).?));
+    try testing.expectEqualStrings(was[3], (try ids.get(other)).?);
+}
+
 test "[unit] - [state]: outputs put back are saved with paths below the root, and the field is left out when there are none" {
     var s = try Scratch.init();
     defer s.deinit();
@@ -895,6 +913,24 @@ test "[unit] - [plan]: an input that no rule makes and no file holds is named" {
     defer st.deinit();
 
     try testing.expectEqualStrings("run   count  (input missing: reads/s9.txt)\n1 to run, 0 to reuse\n", try planText(a, &wf, &g, &st, env_plain, &.{}, false));
+}
+
+test "[regression] - [plan]: a removed intermediate whose rule left the workflow is a missing input" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, head ++ "[[rules]]\nname = \"count\"\ninput = [\"trimmed.txt\"]\noutput = [\"c.txt\"]\nshell = \"wc -l trimmed.txt > c.txt\"\nmemory = \"1M\"\n", &problem);
+    defer wf.deinit();
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
+    defer g.deinit();
+    var st = try state.load(testing.allocator, s.path);
+    defer st.deinit();
+    try st.data.removed.map.put(st.allocator(), wf.rules[0].input_abs[0], "1:2:3:4");
+
+    try testing.expectEqualStrings("run   count  (input missing: trimmed.txt)\n1 to run, 0 to reuse\n", try planText(a, &wf, &g, &st, env_plain, &.{}, false));
 }
 
 test "[unit] - [plan]: explain names a changed input with the identity it had and the one it has" {

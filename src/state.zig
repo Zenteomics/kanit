@@ -359,7 +359,8 @@ pub const Identities = struct {
     }
 
     pub fn forget(self: *Identities, path: []const u8) void {
-        _ = self.memo.remove(path);
+        var at: ?[]const u8 = path;
+        while (at) |p| : (at = std.fs.path.dirname(p)) _ = self.memo.remove(p);
     }
 
     pub fn get(self: *Identities, path: []const u8) !?[]const u8 {
