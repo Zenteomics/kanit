@@ -10,6 +10,7 @@ pub const cgroup = @import("cgroup.zig");
 pub const run = @import("run.zig");
 pub const reads = @import("reads.zig");
 pub const plan = @import("plan.zig");
+pub const take = @import("take.zig");
 pub const monitor = @import("monitor.zig");
 pub const tracker = @import("tracker.zig");
 pub const fields = @import("fields.zig");

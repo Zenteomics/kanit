@@ -7,6 +7,7 @@ const workflow = kanit.workflow;
 const graph = kanit.graph;
 const run = kanit.run;
 const plan = kanit.plan;
+const take = kanit.take;
 const state = kanit.state;
 const monitor = kanit.monitor;
 const report = kanit.report;
@@ -317,7 +318,19 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     var buf: [16384]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
     const ds = ctx.decideAll(l.mask) catch |err| return unreadable(err, &ids);
-    const changed_since = try ctx.stale(ds, l.mask);
+    var changed_since = try ctx.stale(ds, l.mask);
+    if (pa.from) |given| {
+        const from = (try workdirOf(c, try sys.cwd(c.a), given)) orelse return .usage;
+        var why: []const u8 = "";
+        const src = take.Source.open(c.gpa, c.a, from, &l.wf, l.wf.path, false, &why) catch |err| return if (err == error.Refused) fail("cannot take results with --from: {s}", .{why}) else err;
+        defer src.deinit();
+        if (kanit.records.running(c.gpa, try kanit.records.recordsDir(c.a, from))) std.debug.print("kanit: a launch is running in {s}; run --from would refuse until it has ended\n", .{from});
+        var choice = take.choose(&ctx, src, l.mask, ds, false) catch |err| return unreadable(err, if (src.ids.problem.len > 0) &src.ids else &ids);
+        take.merge(&choice, l.mask, ds);
+        ctx.from = from;
+        const there = try choice.there.stale(choice.decided, choice.take);
+        changed_since = try std.mem.concat(c.a, plan.Stale, &.{ changed_since, there });
+    }
     try (if (pa.json) plan.printJson(&w.interface, &ctx, ds, l.mask, changed_since) else if (pa.summary) plan.printSummary(&w.interface, &ctx, ds, l.mask) else if (pa.rules) plan.printRules(&w.interface, &ctx, ds, l.mask) else plan.printPlan(&w.interface, &ctx, ds, l.mask));
     var refused: usize = 0;
     var missing: usize = 0;
@@ -813,6 +826,7 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) !Exit {
     if (opts.max_threads) |n| if (opts.ceiling.threads) |cap| if (n > cap) return fail("--max-threads {d} is more than the {d} {s} the cgroup kanit starts in allows", .{ n, cap, kanit.units.plural(cap, "thread", "threads") });
     if (opts.max_memory_mib) |m| if (opts.ceiling.memory_mib) |cap| if (m > cap) return fail("--max-memory {d}M is more than the {d} MiB the cgroup kanit starts in allows", .{ m, cap });
     if (opts.input_manifest) |m| opts.input_manifest = try sys.absolute(c.a, try sys.cwd(c.a), m);
+    if (opts.from) |given| opts.from = (try workdirOf(c, try sys.cwd(c.a), given)) orelse return .usage;
     if (opts.isolation and !try insideOwnScope(c)) return isolate(c, opts);
     var l = (try load(c, &ra.common)) orelse return .usage;
     defer l.deinit();

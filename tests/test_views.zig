@@ -405,6 +405,23 @@ test "[unit] - [watch]: the view shows each step's progress and names a blocked 
     try testing.expect(std.mem.indexOf(u8, text, "\n  FAIL    align  S2") != null);
 }
 
+const taken_events = taken: {
+    @setEvalBranchQuota(20_000);
+    const reused = "\"event\":\"task_reused\",\"rule\":\"S2__trim\"";
+    const at = std.mem.indexOf(u8, summary_events, reused).?;
+    break :taken summary_events[0 .. at + reused.len] ++ ",\"taken\":true" ++ summary_events[at + reused.len ..];
+};
+
+test "[unit] - [summary]: results taken from another folder are counted beside the reused rules, with the folder" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const launch = try summaryLaunch(&s, event("00", "\"event\":\"results_taken\",\"from\":\"/runs/v1\",\"rules\":1") ++ taken_events ++ event("06", "\"event\":\"launch_finished\",\"status\":\"failed\""), "{\"status\":\"failed\",\"elapsed_s\":6.0}");
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try kanit.summary.write(testing.allocator, &out.writer, launch, .{});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "3 of 5 rules done in 6.0 s: 1 reused (1 taken from /runs/v1), 1 failed, 1 blocked\n") != null);
+}
+
 test "[unit] - [summary]: an ended launch shows its counts, a sample matrix, its failure, what it blocked and what to type next" {
     var s = try Scratch.init();
     defer s.deinit();

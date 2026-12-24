@@ -8,6 +8,10 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- **Results from another run folder** (`run --from DIR`, `plan --from DIR`): a new run folder takes the results an earlier one already has and runs only the rest.
+  - A result is taken when it would be reused there with this workflow. `plan` shows each rule as `take`, `run` or `reuse`, with the reason.
+  - Files are shared on Btrfs and XFS and copied elsewhere. Undeclared files beside them, such as an index, come along, and the other folder is only read.
+  - Behind a `cutoff` rule that runs again, a result comes along and is reused if that rule writes the same bytes.
 - **Undeclared files** (`validate`, `plan`, `run`, `explain`): kanit notes files that a command names and its rule does not declare, such as a script. A change to one reruns nothing.
   - `validate` names them, and another rule's output that a command reads without waiting for that rule.
   - `plan` and `run` name each rule that is reused although such a file changed since it ran, also for results of earlier versions.

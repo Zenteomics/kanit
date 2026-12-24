@@ -32,6 +32,10 @@ Everything kanit writes for itself lives in `.kanit/` in the working directory, 
             previous/               earlier outputs, moved aside before it ran
             failed/                 what an attempt that did not complete left at its output paths
             diagnostics/            tails of the rule's diagnostics files, kept when it failed
+      taken/                        results this launch took with --from
+        20261106T150214.002-9c41d7e0/   the launch that made them, in the other folder
+          launch.json  versions.json  workflow
+          attempts/                 its attempts, without their scratch/ and previous/
 ```
 
 Versions before 0.8.0 kept these records in `.workz/`. The first `run` or `clean` of a working directory that has them takes their lock, renames `.workz` to `.kanit` and leaves `.workz` as a link to it, so earlier versions and the paths recorded in launches still find the records; other commands read `.workz/` where it is still a directory. A working directory with both as directories is refused: keep the one with the launches you want, and move the other away. A `.gitignore` entry `.workz/` does not match the link; ignore `.kanit/` and `.workz`.
@@ -73,7 +77,7 @@ Written when the launch starts:
 - `workflow` and `workflow_sha256`, and `workflow_name` and `workflow_version` from its `[workflow]` table;
 - `workdir` and `started`;
 - the budget: `max_threads`, `max_memory_mib` and `jobs`;
-- the options: `isolation`, `keep_going`, `rerun`, `retry`, `timeout_s`, `input_manifest`, `pass_env`, `thread_overrides` (each `--threads STEP=N` as given) and `slice`;
+- the options: `isolation`, `keep_going`, `rerun`, `from` (the folder given with `--from`, or `null`), `retry`, `timeout_s`, `input_manifest`, `pass_env`, `thread_overrides` (each `--threads STEP=N` as given) and `slice`;
 - `selected`, the number of selected rules.
 
 ### versions.json
@@ -113,7 +117,8 @@ Written when the launch ends, and printed by `kanit run` as one line. From the d
   "launch_dir": ".../.kanit/launches/20261107T060905.136-0b96682a",
   "failures": [],
   "changed_outputs": [],
-  "previous_bytes": 0
+  "previous_bytes": 0,
+  "taken": 0
 }
 ```
 
@@ -125,6 +130,7 @@ Written when the launch ends, and printed by `kanit run` as one line. From the d
 - In that running summary, `not_started` counts the rules waiting and pending, `finished`, `error` and `engine_cost` are `null`, and `failures` holds the failures so far.
 - `failures` lists each rule that failed, was blocked or was cancelled: `rule`, `status`, `reason`, and `stderr`, the path of its last attempt's standard error, or `null` when no attempt started, and `diagnostics`, the paths of the copies its last attempt kept ([Writing workflows](Writing-Workflows.md#diagnostics)).
 - `changed_outputs` lists, for a launch refused because recorded outputs changed outside kanit, each `path` and the `rule` that wrote it; `--rerun-rule` with those rules replaces them.
+- `taken` counts the reused rules whose results came from another run folder in this launch, with `--from`.
 - `previous_bytes` counts the bytes of earlier outputs the launch moved into `previous/` and kept there, which stay until `kanit clean --previous` removes them. Outputs put back after an attempt that did not complete are not counted.
 
 ## Attempt files
@@ -188,6 +194,7 @@ Launch events:
 - `launch_finished`: `status`, `counts`, `elapsed_s`, `error`; a refused launch counts every selected rule as `not_started`.
 - `inputs_checked`: `manifest`, `files`, `files_read`, `bytes_read`, `seconds`, `ok`.
 - `containers_checked`: `images`, `leftovers_removed`, `seconds`.
+- `results_taken`: `from`, `rules`, `waiting` (results that count only if a `cutoff` rule before them repeats its outputs), `files`, `undeclared` (the files among them that no rule declares), `unreadable`, `bytes`, `copied_bytes` (the part the file system could not share), `seconds`, in a run with `--from`.
 - `memory_protected`: `memory_low_mib`, `ok`.
 - `sample`: `running`, `ready`, `threads_reserved`, `memory_reserved_mib` (with `shared_reserved_mib`, the part shared inputs hold), `memory_current`, `cpu_cores_used`.
 - `control`: `command`, `rule`, `result`.
@@ -201,7 +208,7 @@ Rule events:
 - `task_finished`: `rule`, `attempt`, `status`, `wall_s`; then `cpu_s`, `maxrss_kib` and `memory_peak` for a completed attempt, or `reason`, `exit_code` and `signal` for a failed or cancelled one. A rule cancelled before its attempt started has only `rule`, a null `attempt`, `status` `cancelled` and `reason`, and an attempt that could not start has `rule`, `attempt`, `status` `failed` and `reason`.
 - `task_retry`: `rule`, `next_attempt`, `memory_mib` (the next attempt's memory, doubled after an out-of-memory kill).
 - `task_failed`: `rule`, `attempt` and `reason`, for a rule that failed outside a `task_finished`: before an attempt started (`attempt` null, such as a missing input), while its attempt was set up, or after its attempt completed when its inputs changed during the run. A command that fails is reported by `task_finished` alone.
-- `task_blocked`, `task_reused`, `task_cancelling`: `rule`.
+- `task_blocked`, `task_reused`, `task_cancelling`: `rule`. `task_reused` has `taken` `true` when the result came from another run folder in this launch.
 - `task_timeout`: `rule`, `attempt`.
 - `output_preserved`: `rule`, `path`, `moved_to`, `bytes`.
 - `output_restored`: `rule`, `path`, `moved_from`, `bytes`, for an earlier output put back after an attempt that did not complete.

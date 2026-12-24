@@ -57,7 +57,7 @@ Checks the file, every key and value, and the graph ([what it checks](Workflow-R
 kanit plan [WORKFLOW] [options]
 ```
 
-Prints whether a run would run or reuse each selected rule, and why ([reasons](Reuse-and-Resume.md#plan-explain-run)): one row per step, with its tool and how many of its rules run and are reused, or with `--rules` one row per rule by step and sample; then `R to run, U to reuse`. A workflow whose rules are each their own step and have no sample gets one row per rule. `--json` prints every rule's decision as `{"v", "run", "reuse", "rules": [{"rule", "step", "sample", "run", "reason"}]}`. It exits 1 when `run` would refuse the launch: a selected rule with a missing input that no rule makes, an output changed outside kanit without `--rerun`, or an input that does not match `--input-manifest`, which it names on standard error. While a launch runs in the working directory, it says so: the rules that launch has not finished show their earlier records. `dry-run` is another name for `plan`.
+Prints whether a run would run or reuse each selected rule, and why ([reasons](Reuse-and-Resume.md#plan-explain-run)): one row per step, with its tool and how many of its rules run and are reused, or with `--rules` one row per rule by step and sample; then `R to run, U to reuse`. A workflow whose rules are each their own step and have no sample gets one row per rule. `--json` prints every rule's decision as `{"v", "run", "take", "reuse", "from", "rules": [{"rule", "step", "sample", "run", "take", "reason"}]}`. With `--from DIR`, a rule whose result DIR has is counted as `take` ([Results from another run folder](Reuse-and-Resume.md#results-from-another-run-folder)). It exits 1 when `run` would refuse the launch: a selected rule with a missing input that no rule makes, an output changed outside kanit without `--rerun`, or an input that does not match `--input-manifest`, which it names on standard error. While a launch runs in the working directory, it says so: the rules that launch has not finished show their earlier records. `dry-run` is another name for `plan`.
 
 | Option             | Argument | Meaning                                    |
 | ------------------ | -------- | ------------------------------------------ |
@@ -67,6 +67,7 @@ Prints whether a run would run or reuse each selected rule, and why ([reasons](R
 | `--budget`         |          | check every request against the budget     |
 | `--max-threads`    | N        | with `--budget`: its threads; usable CPUs  |
 | `--max-memory`     | SIZE     | with `--budget`: its memory; 3/4 of memory |
+| `--from`           | DIR      | as `run --from` would                      |
 | `--rerun`          |          | as `run --rerun` would                     |
 | `--rerun-rule`     | RULE     | as `run --rerun-rule` would; repeatable    |
 | `--input-manifest` | FILE     | as `run --input-manifest` would            |
@@ -126,6 +127,7 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 | `--timeout`          | DURATION   | none              | limit of rules that set none, such as `2h` |
 | `--min-free-disk`    | SIZE       | 10G or 5%         | start no rule below this free space, or `0` |
 | `--check-reads`      |            |                   | one rule at a time; report undeclared reads |
+| `--from`             | DIR        |                   | take the results the run folder DIR has    |
 | `--rerun`            |            | off               | run every selected rule                    |
 | `--rerun-rule`       | RULE       |                   | run RULE even if reusable; repeatable      |
 | `--input-manifest`   | FILE       |                   | check external inputs against digests      |

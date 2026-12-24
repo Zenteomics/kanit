@@ -93,6 +93,7 @@ leaks report --methods
 leaks report --compare "$(ls .kanit/launches | head -1)"
 leaks logs report
 leaks verify --content
+mkdir next && cp -r data workflow.toml next/ && (cd next && leaks plan --from .. && leaks plan --from .. --json && leaks run --no-isolation -q --from .. && leaks explain report && leaks run --no-isolation -q --from ..)
 leaks clean --keep 1 --dry-run
 leaks clean --previous
 leaks schema
@@ -160,9 +161,9 @@ commands_for() {
   case $1 in
     workflow.toml) echo "validate workflow.toml|plan workflow.toml" ;;
     pipeline.toml|samples.tsv) echo "prepare --check pipeline.toml" ;;
-    .kanit/state.json|.kanit/journal) echo "plan|verify|clean --keep 1 --dry-run" ;;
+    .kanit/state.json|.kanit/journal) echo "plan|verify|clean --keep 1 --dry-run|plan workflow.toml -d $next --from .|run workflow.toml -d $next --from . --no-isolation -q" ;;
     */events.jsonl) echo "status|report --bottlenecks|report --format html|watch --once" ;;
-    */record.json) echo "report|report --suggest|report --format html" ;;
+    */record.json) echo "report|report --suggest|report --format html|run workflow.toml -d $next --from . --no-isolation -q" ;;
     */launch.json) echo "status|report --format html|report --methods" ;;
     */summary.json) echo "status|status --history|report" ;;
     */versions.json) echo "report --methods|report --methods --format json" ;;
@@ -173,6 +174,8 @@ bad_cases=0
 for i in $(seq "$mutations"); do
   target=${targets[$((RANDOM % ${#targets[@]}))]}
   mutate "$target"
+  next="$m/next/$i"
+  case $target in .kanit/*state.json|.kanit/journal|*/record.json) mkdir -p "$next" && cp -r data "$next/" ;; esac
   IFS='|' read -ra cmds <<< "$(commands_for "$target")"
   for c in "${cmds[@]}"; do
     read -ra words <<< "$c"

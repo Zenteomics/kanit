@@ -35,6 +35,9 @@ pub fn find(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *cons
     if (words.len == 0) return &.{};
     var spelled: std.StringHashMapUnmanaged(void) = .empty;
     if (r.workdir_abs == null) for ([_][]const []const u8{ r.input, r.output }) |list| for (list) |p| try spelled.put(t, p, {});
+    for (words) |word| {
+        if (!word.written and !spelled.contains(word.text)) break;
+    } else return &.{};
     var declared: std.StringHashMapUnmanaged(void) = .empty;
     for ([_][]const []const u8{ r.input_abs, r.output_abs, r.diagnostics_abs }) |list| for (list) |p| try declared.put(t, p, {});
     for ([_]?[]const u8{ r.log_abs, r.benchmark_abs, r.workdir_abs }) |p| if (p) |x| try declared.put(t, x, {});

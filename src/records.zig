@@ -21,6 +21,9 @@
 //!       stdout.log, stderr.log, record.json (written last), previous/,
 //!       failed/ (what a failed attempt left at its outputs), diagnostics/
 //!       (the tails a failed attempt kept), scratch/ ($KANIT_SCRATCH)
+//!   .kanit/launches/<id>/taken/<their id>/ results this launch took from
+//!       another run folder (take.zig): the launch.json, versions.json and
+//!       workflow of the launch that made them, and its attempts/
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -28,6 +31,7 @@ const Allocator = std.mem.Allocator;
 
 pub const event_version = 1;
 pub const record_version = 1;
+pub const taken_dir = "taken";
 
 pub fn recordsDir(a: Allocator, root: []const u8) ![]const u8 {
     const current = try std.fs.path.join(a, &.{ root, ".kanit" });
@@ -100,6 +104,30 @@ pub fn lock(gpa: Allocator, records: []const u8) !sys.Fd {
         };
         return fd;
     }
+}
+
+pub fn hold(gpa: Allocator, records: []const u8) !?sys.Fd {
+    const p = try std.fs.path.join(gpa, &.{ records, "lock" });
+    defer gpa.free(p);
+    const fd = sys.openRead(gpa, p) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+    const LOCK_SH = 1;
+    const LOCK_NB = 4;
+    const e = linux.errno(linux.flock(fd, LOCK_SH | LOCK_NB));
+    if (e == .SUCCESS) return fd;
+    sys.close(fd);
+    return if (e == .AGAIN) error.Busy else null;
+}
+
+pub fn isRecords(name: []const u8) bool {
+    return std.mem.eql(u8, name, ".kanit") or std.mem.eql(u8, name, ".workz");
+}
+
+pub fn attemptDirs(gpa: Allocator, a: Allocator, launch_dir: []const u8, own: bool) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    if (own) try out.append(a, try std.fs.path.join(a, &.{ launch_dir, "attempts" }));
+    const taken = try std.fs.path.join(a, &.{ launch_dir, taken_dir });
+    for ((try sys.dirNames(gpa, a, taken)) orelse &.{}) |launch| try out.append(a, try std.fs.path.join(a, &.{ taken, launch, "attempts" }));
+    return out.items;
 }
 
 pub fn running(gpa: Allocator, records: []const u8) bool {

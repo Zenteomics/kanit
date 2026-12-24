@@ -285,6 +285,11 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
             try w.writeAll(on(style, p.code));
             try logging.thousands(w, p.n);
             try w.print(" {s}{s}", .{ p.what, if (p.code.len > 0) off(style) else "" });
+            if (tr.taken > 0 and std.mem.eql(u8, p.what, "reused")) {
+                try w.writeAll(" (");
+                try logging.thousands(w, tr.taken);
+                try w.print(" taken from {s})", .{commands.shownFrom(src.here, tr.taken_from)});
+            }
         };
         try w.writeAll("\n");
     }

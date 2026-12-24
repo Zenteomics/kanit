@@ -38,14 +38,16 @@ pub fn find(gpa: Allocator, a: Allocator, root: []const u8, rule: []const u8, op
     var i = launches.len;
     while (i > 0) {
         i -= 1;
-        const rule_dir = try std.fs.path.join(a, &.{ rec, "launches", launches[i], "attempts", rule });
-        if (!sys.exists(gpa, rule_dir)) continue;
-        if (opts.attempt) |n| {
-            const dir = try std.fmt.allocPrint(a, "{s}/{d:0>3}", .{ rule_dir, n });
-            return if (sys.exists(gpa, dir)) dir else null;
+        for (try records.attemptDirs(gpa, a, try std.fs.path.join(a, &.{ rec, "launches", launches[i] }), true)) |dirs| {
+            const rule_dir = try std.fs.path.join(a, &.{ dirs, rule });
+            if (!sys.exists(gpa, rule_dir)) continue;
+            if (opts.attempt) |n| {
+                const dir = try std.fmt.allocPrint(a, "{s}/{d:0>3}", .{ rule_dir, n });
+                return if (sys.exists(gpa, dir)) dir else null;
+            }
+            const numbers = (try records.attemptNames(gpa, a, rule_dir)) orelse continue;
+            if (numbers.len > 0) return try std.fs.path.join(a, &.{ rule_dir, numbers[numbers.len - 1] });
         }
-        const numbers = (try records.attemptNames(gpa, a, rule_dir)) orelse continue;
-        if (numbers.len > 0) return try std.fs.path.join(a, &.{ rule_dir, numbers[numbers.len - 1] });
     }
     if (opts.launch != null) return null;
     var st = try state.load(gpa, rec);

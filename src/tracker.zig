@@ -189,6 +189,8 @@ pub const Tracker = struct {
     finished: bool = false,
     finished_ns: i128 = 0,
     final_status: []const u8 = "",
+    taken: usize = 0,
+    taken_from: []const u8 = "",
     last_ns: i128 = 0,
     final_error: []const u8 = "",
     memory_current: ?u64 = null,
@@ -357,6 +359,8 @@ pub const Tracker = struct {
                 const r = try self.rule(n);
                 r.status = .pending;
             }
+        } else if (eql(u8, ev, "results_taken")) {
+            self.taken_from = try a.dupe(u8, v.str("from") orelse "");
         } else if (eql(u8, ev, "launch_ending")) {
             self.ending = true;
         } else if (eql(u8, ev, "launch_finished")) {
@@ -453,6 +457,7 @@ pub const Tracker = struct {
                 r.status = .retrying;
             } else if (eql(u8, ev, "task_reused")) {
                 r.status = .reused;
+                if (v.get("taken")) |x| self.taken += @intFromBool(x == .bool and x.bool);
             } else if (eql(u8, ev, "task_blocked")) {
                 r.status = .blocked;
             } else if (eql(u8, ev, "task_failed")) {

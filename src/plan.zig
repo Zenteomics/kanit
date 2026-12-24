@@ -11,11 +11,13 @@ const container = @import("container.zig");
 const process = @import("process.zig");
 const naming = @import("names.zig");
 const named = @import("named.zig");
+const take = @import("take.zig");
 const logging = @import("log.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Decision = struct {
     run: bool,
+    take: bool = false,
     reason: []const u8,
     key: ?state.Key = null,
 };
@@ -31,6 +33,7 @@ pub const Context = struct {
     engine_id: []const u8,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
+    held: []const bool = &.{},
     cut: ?state.Cutoff = null,
     environ: *const std.process.Environ.Map,
     pass_env: []const []const u8 = &.{},
@@ -38,6 +41,7 @@ pub const Context = struct {
     names: naming.Names,
     rebuild: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
     folders: named.Folders,
+    from: ?[]const u8 = null,
     looked: bool = false,
     latest: ?[]const u8 = null,
 
@@ -140,6 +144,12 @@ pub const Context = struct {
         return container.ruleExtras(self.a, self.wf, &images);
     }
 
+    pub fn asked(self: *const Context, i: usize) bool {
+        if (self.rerun or (self.held.len > 0 and self.held[i])) return true;
+        for (self.rerun_rules) |n| if (std.mem.eql(u8, n, self.wf.rules[i].name)) return true;
+        return false;
+    }
+
     fn decide(self: *Context, i: usize, prior: []const Decision) !Decision {
         const r = &self.wf.rules[i];
         for (r.input_abs, r.input) |in, written| {
@@ -150,7 +160,7 @@ pub const Context = struct {
         for (self.g.parents[i]) |p| if (prior[p].run) {
             const pr = &self.wf.rules[p];
             const reason = if (pr.cutoff)
-                try std.fmt.allocPrint(self.a, "producer {s} runs; reused if its outputs repeat", .{self.names.word[p]})
+                try std.fmt.allocPrint(self.a, "producer {s} runs" ++ if_repeated, .{self.names.word[p]})
             else
                 try std.fmt.allocPrint(self.a, "producer {s} runs", .{self.names.word[p]});
             return .{ .run = true, .reason = reason };
@@ -159,10 +169,7 @@ pub const Context = struct {
         var missing: ?[]const u8 = null;
         const k = (try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, &self.cut.?, Prior{ .ds = prior }, self.env_text, self.engine_id, self.extras[i], &missing)) orelse
             return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{missing.?}) };
-        const asked = self.rerun or for (self.rerun_rules) |n| {
-            if (std.mem.eql(u8, n, r.name)) break true;
-        } else false;
-        if (asked) return .{ .run = true, .reason = "rerun requested", .key = k };
+        if (self.asked(i)) return .{ .run = true, .reason = "rerun requested", .key = k };
         if (self.rebuild.get(i)) |path| return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "removed output needed: {s}", .{workflow.keyPath(self.wf.root, path)}), .key = k };
         const reason = switch (try state.reuseCheck(self.gpa, self.ids, &e, &k)) {
             .reuse => return .{ .run = false, .reason = "unchanged", .key = k },
@@ -214,19 +221,22 @@ const Prior = struct {
 
 const last_failed = "last attempt failed";
 
+pub const if_repeated = "; reused if its outputs repeat";
+
 pub fn reasonClass(reason: []const u8) []const u8 {
-    if (std.mem.startsWith(u8, reason, "producer ")) return if (std.mem.endsWith(u8, reason, "; reused if its outputs repeat")) "a cutoff producer runs; reused if its outputs repeat" else "a producer runs";
-    for ([_][]const u8{ last_failed, "input missing", "output missing", "output changed", "removed output needed" }) |p| if (std.mem.startsWith(u8, reason, p)) return p;
+    for (take.reasons) |r| if (std.mem.endsWith(u8, reason, r.end)) return r.class;
+    if (std.mem.startsWith(u8, reason, "producer ")) return if (std.mem.endsWith(u8, reason, if_repeated)) "a cutoff producer runs" ++ if_repeated else "a producer runs";
+    for ([_][]const u8{ last_failed, "input missing", "output missing", "output changed", "removed output needed", take.changed_there }) |p| if (std.mem.startsWith(u8, reason, p)) return p;
     return reason;
 }
 
 pub fn printSummary(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, mask: []const bool) !void {
-    var groups: std.StringArrayHashMapUnmanaged(struct { run: bool, n: usize }) = .empty;
+    var groups: std.StringArrayHashMapUnmanaged(struct { d: Decision, n: usize }) = .empty;
     for (ctx.g.order) |i| {
         if (!mask[i]) continue;
-        const key = try std.fmt.allocPrint(ctx.a, "{s}\x00{s}", .{ if (ds[i].run) "run" else "reuse", reasonClass(ds[i].reason) });
+        const key = try std.fmt.allocPrint(ctx.a, "{s}\x00{s}", .{ decided(ds[i]), reasonClass(ds[i].reason) });
         const gop = try groups.getOrPut(ctx.a, key);
-        if (!gop.found_existing) gop.value_ptr.* = .{ .run = ds[i].run, .n = 0 };
+        if (!gop.found_existing) gop.value_ptr.* = .{ .d = ds[i], .n = 0 };
         gop.value_ptr.n += 1;
     }
     const Sort = struct {
@@ -236,15 +246,34 @@ pub fn printSummary(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision
         }
     };
     groups.sort(Sort{ .vals = groups.values() });
-    var runs: usize = 0;
-    var reuse: usize = 0;
+    var total: Totals = .{};
     for (groups.keys(), groups.values()) |k, v| {
         const reason = k[std.mem.indexOfScalar(u8, k, 0).? + 1 ..];
-        try w.print("{d:>6} {s:<5} {s}\n", .{ v.n, if (v.run) "run" else "reuse", reason });
-        if (v.run) runs += v.n else reuse += v.n;
+        try w.print("{d:>6} {s:<5} {s}\n", .{ v.n, decided(v.d), reason });
+        total.add(v.d, v.n);
     }
-    try w.print("{d} to run, {d} to reuse\n", .{ runs, reuse });
+    try total.write(w, ctx.from);
 }
+
+fn decided(d: Decision) []const u8 {
+    return if (d.run) "run" else if (d.take) "take" else "reuse";
+}
+
+const Totals = struct {
+    run: usize = 0,
+    take: usize = 0,
+    reuse: usize = 0,
+
+    fn add(self: *Totals, d: Decision, n: usize) void {
+        (if (d.run) &self.run else if (d.take) &self.take else &self.reuse).* += n;
+    }
+
+    fn write(self: Totals, w: *std.Io.Writer, from: ?[]const u8) !void {
+        try w.print("{d} to run, ", .{self.run});
+        if (from) |dir| try w.print("{d} to take from {s}, ", .{ self.take, dir });
+        try w.print("{d} to reuse\n", .{self.reuse});
+    }
+};
 
 fn grouped(ctx: *const Context, mask: []const bool) bool {
     var steps: usize = 0;
@@ -263,13 +292,14 @@ fn grouped(ctx: *const Context, mask: []const bool) bool {
 pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, mask: []const bool) !void {
     if (!grouped(ctx, mask)) return printRules(w, ctx, ds, mask);
     const n = &ctx.names;
-    const Row = struct { rules: usize = 0, run: usize = 0, first: ?usize = null, reasons: std.StringArrayHashMapUnmanaged(usize) = .empty };
+    const Row = struct { rules: usize = 0, run: usize = 0, take: usize = 0, first: ?usize = null, reasons: std.StringArrayHashMapUnmanaged(usize) = .empty };
     const rows = try ctx.a.alloc(Row, n.steps.len);
     @memset(rows, .{});
     for (ctx.g.order) |i| {
         if (!mask[i]) continue;
         const r = &rows[n.step_of[i]];
         r.rules += 1;
+        r.take += @intFromBool(ds[i].take);
         if (!ds[i].run) continue;
         r.run += 1;
         if (r.first == null) r.first = i;
@@ -285,16 +315,18 @@ pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
     if (tool_w > 0) tool_w = @max(tool_w, 4);
     try logging.pad(w, "STEP", step_w + 2);
     if (tool_w > 0) try logging.pad(w, "TOOL", tool_w + 2);
-    try w.writeAll("RULES    RUN  REUSE  WHY\n");
-    var runs: usize = 0;
-    var reuse: usize = 0;
+    try w.writeAll(if (ctx.from == null) "RULES    RUN  REUSE  WHY\n" else "RULES    RUN   TAKE  REUSE  WHY\n");
+    var total: Totals = .{};
     for (rows, n.steps) |r, st| {
         if (r.rules == 0) continue;
-        runs += r.run;
-        reuse += r.rules - r.run;
+        total.run += r.run;
+        total.take += r.take;
+        total.reuse += r.rules - r.run - r.take;
         try logging.pad(w, st.name, step_w + 2);
         if (tool_w > 0) try logging.pad(w, st.tool orelse "", tool_w + 2);
-        try w.print("{d:>5}  {d:>5}  {d:>5}  ", .{ r.rules, r.run, r.rules - r.run });
+        try w.print("{d:>5}  {d:>5}  ", .{ r.rules, r.run });
+        if (ctx.from != null) try w.print("{d:>5}  ", .{r.take});
+        try w.print("{d:>5}  ", .{r.rules - r.run - r.take});
         if (r.run == 0) {
             try w.writeAll("unchanged\n");
             continue;
@@ -312,7 +344,7 @@ pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
         for (r.reasons.keys(), r.reasons.values(), 0..) |why, count, k| try w.print("{s}{s} ({d})", .{ if (k > 0) ", " else "", why, count });
         try w.writeAll("\n");
     }
-    try w.print("{d} to run, {d} to reuse\n", .{ runs, reuse });
+    try total.write(w, ctx.from);
 }
 
 pub fn printRules(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, mask: []const bool) !void {
@@ -322,34 +354,33 @@ pub fn printRules(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, 
     try logging.pad(w, if (widths.sample > 0) "STEP" else "RULE", step_w + 2);
     if (widths.sample > 0) try logging.pad(w, "SAMPLE", @max(widths.sample, 6) + 2);
     try w.writeAll("DECISION  WHY\n");
-    var runs: usize = 0;
-    var reuse: usize = 0;
+    var total: Totals = .{};
     for (ctx.g.order) |i| {
         if (!mask[i]) continue;
         const d = ds[i];
-        if (d.run) runs += 1 else reuse += 1;
+        total.add(d, 1);
         try logging.pad(w, n.step[i], step_w + 2);
         if (widths.sample > 0) try logging.pad(w, n.sample[i], @max(widths.sample, 6) + 2);
-        try logging.pad(w, if (d.run) "run" else "reuse", 10);
+        try logging.pad(w, decided(d), 10);
         try w.print("{s}\n", .{d.reason});
     }
-    try w.print("{d} to run, {d} to reuse\n", .{ runs, reuse });
+    try total.write(w, ctx.from);
 }
 
 pub fn printJson(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, mask: []const bool, changed: []const Stale) !void {
     const Changed = struct { rule: []const u8, path: []const u8 };
     const undeclared = try ctx.a.alloc(Changed, changed.len);
     for (changed, undeclared) |s, *u| u.* = .{ .rule = ctx.wf.rules[s.rule].name, .path = s.path };
-    const Entry = struct { rule: []const u8, step: []const u8, sample: ?[]const u8, run: bool, reason: []const u8 };
+    const Entry = struct { rule: []const u8, step: []const u8, sample: ?[]const u8, run: bool, take: bool, reason: []const u8 };
     var list: std.ArrayList(Entry) = .empty;
-    var runs: usize = 0;
+    var total: Totals = .{};
     for (ctx.g.order) |i| {
         if (!mask[i]) continue;
         const r = &ctx.wf.rules[i];
-        runs += @intFromBool(ds[i].run);
-        try list.append(ctx.a, .{ .rule = r.name, .step = r.labels.step, .sample = r.labels.sample, .run = ds[i].run, .reason = ds[i].reason });
+        total.add(ds[i], 1);
+        try list.append(ctx.a, .{ .rule = r.name, .step = r.labels.step, .sample = r.labels.sample, .run = ds[i].run, .take = ds[i].take, .reason = ds[i].reason });
     }
-    try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .run = runs, .reuse = list.items.len - runs, .rules = list.items, .undeclared_changed = undeclared }, .{})});
+    try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .run = total.run, .take = total.take, .reuse = total.reuse, .from = ctx.from, .rules = list.items, .undeclared_changed = undeclared }, .{})});
 }
 
 pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []const u8) !bool {
@@ -369,6 +400,7 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []co
     const here = sys.cwd(ctx.a) catch "";
     const attempt = if (here.len > 1 and e.attempt.len > here.len + 1 and std.mem.startsWith(u8, e.attempt, here) and e.attempt[here.len] == '/') e.attempt[here.len + 1 ..] else e.attempt;
     try w.print("  recorded: {s}, attempt {s}\n", .{ e.finished, attempt });
+    if (try take.origin(ctx.gpa, ctx.a, e.attempt)) |from| try w.print("  taken from: {s}\n", .{from});
     if (d.key) |k| {
         const parts = [_]struct { []const u8, []const u8, []const u8 }{
             .{ "command", e.command, k.command },

@@ -41,6 +41,38 @@ test "[edge] - [named]: words the shell expands, options, addresses and plain wo
     try expectWords("", &.{});
 }
 
+test "[property] - [named]: any bytes are read to their end, and plain words come out as they are written" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var prng = std.Random.DefaultPrng.init(0x6b616e6974);
+    const rand = prng.random();
+    const shell = "ab/. \t\n'\"\\$`#=,;&|()<>*?[{~-\x00\x7f\xc3";
+    const words = [_][]const u8{ "in/a.txt", "sort", "-n", "b.txt", "--db=ref/x", "./c", ".." };
+    var buf: [64]u8 = undefined;
+    for (0..4_000) |_| {
+        _ = arena.reset(.retain_capacity);
+        const text = buf[0..rand.uintLessThan(usize, buf.len)];
+        for (text) |*c| c.* = shell[rand.uintLessThan(usize, shell.len)];
+        for (try named.wordsOf(a, text)) |w| {
+            try testing.expect(w.text.len > 1 and w.text[0] != '-' and std.mem.indexOfAny(u8, w.text, "/.") != null);
+            for (w.text) |c| try testing.expect(c >= 0x20 and c != 0x7f);
+        }
+
+        var line: std.ArrayList(u8) = .empty;
+        var want: std.ArrayList([]const u8) = .empty;
+        for (0..rand.uintLessThan(usize, 6)) |_| {
+            const w = words[rand.uintLessThan(usize, words.len)];
+            try line.appendSlice(a, w);
+            try line.appendSlice(a, if (rand.boolean()) " " else " | ");
+            if (std.mem.indexOfScalar(u8, w, '/') != null or std.mem.endsWith(u8, w, ".txt")) try want.append(a, if (w[0] == '-') "ref/x" else w);
+        }
+        const got = try named.wordsOf(a, line.items);
+        try testing.expectEqual(want.items.len, got.len);
+        for (want.items, got) |x, g| try testing.expectEqualStrings(x, g.text);
+    }
+}
+
 const Case = struct {
     s: Scratch,
     wf: workflow.Workflow,

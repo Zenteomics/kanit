@@ -31,6 +31,7 @@ const clock = @import("clock.zig");
 const summary_text = @import("summary.zig");
 const container = @import("container.zig");
 const plan = @import("plan.zig");
+const taking = @import("take.zig");
 const model = @import("model.zig");
 const html = @import("html.zig");
 const monitor = @import("monitor.zig");
@@ -56,6 +57,7 @@ pub const Options = struct {
     timeout_s: ?u64 = null,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
+    from: ?[]const u8 = null,
 
     input_manifest: ?[]const u8 = null,
     isolation: bool = true,
@@ -399,6 +401,8 @@ const Engine = struct {
     protects: std.ArrayList(struct { pid: linux.pid_t, mib: u64 }) = .empty,
     path_env: []const u8,
     folders: named.Folders,
+    came: []const bool = &.{},
+    taken: usize = 0,
     finished: usize = 0,
     selected: usize = 0,
     previous_bytes: u64 = 0,
@@ -715,7 +719,10 @@ const Engine = struct {
                 self.setStatus(i, .reused);
                 self.finished += 1;
                 self.settled(i);
-                self.events.emit("task_reused", .{ .rule = r.name });
+                if (self.came.len > 0 and self.came[i]) {
+                    self.taken += 1;
+                    self.events.emit("task_reused", .{ .rule = r.name, .taken = true });
+                } else self.events.emit("task_reused", .{ .rule = r.name });
                 return;
             }
         };
@@ -2699,6 +2706,45 @@ fn recoverOutput(gpa: Allocator, a: Allocator, dir: []const u8, rule: []const u8
     events.emit("output_restored", .{ .rule = rule, .path = written, .moved_from = prev, .bytes = kept.size });
 }
 
+fn takeResults(decide: *plan.Context, mask: []const bool, from: []const u8, launch_dir: []const u8, opts: Options, events: *records.Events, why: *[]const u8) ![]const bool {
+    const gpa = decide.gpa;
+    const a = decide.a;
+    const began = sys.monoNs();
+    const here = try decide.decideAll(mask);
+    for (here, mask) |d, m| {
+        if (m and d.run) break;
+    } else return &.{};
+    const src = try taking.Source.open(gpa, a, from, decide.wf, try std.fs.path.join(a, &.{ launch_dir, "workflow" }), true, why);
+    defer src.deinit();
+    var choice = taking.choose(decide, src, mask, here, true) catch |err| {
+        if (err == error.Unreadable and src.ids.problem.len > 0) why.* = try a.dupe(u8, src.ids.problem);
+        return err;
+    };
+    const space = try sys.space(gpa, decide.wf.root);
+    const t = taking.carry(decide, src, &choice, launch_dir, opts.min_free_disk_mib orelse schedule.diskFloor(space.total_mib), why) catch |err| switch (err) {
+        error.OutOfMemory, error.Refused, error.Unreadable => return err,
+        else => {
+            why.* = try std.fmt.allocPrint(a, "{s}: {s}", .{ sys.failedPath(err) orelse from, sys.errorText(err) });
+            return error.Refused;
+        },
+    };
+    events.emit("results_taken", .{ .from = from, .rules = t.rules, .waiting = t.waiting, .files = t.files, .undeclared = t.undeclared, .unreadable = t.unreadable, .bytes = t.bytes, .copied_bytes = t.copied_bytes, .seconds = @as(f64, @floatFromInt(sys.monoNs() - began)) / 1e9 });
+    decide.rebuild = .empty;
+    const came = try a.alloc(bool, mask.len);
+    for (came, 0..) |*c, i| c.* = choice.comes(i);
+    if (opts.quiet) return came;
+    if (t.rules + t.waiting == 0) {
+        std.debug.print("kanit: nothing to take from {s}; kanit plan --from {s} --rules says why\n", .{ from, try hints.word(a, from) });
+        return came;
+    }
+    std.debug.print("kanit: took {d} {s} from {s}", .{ t.rules, units.plural(t.rules, "result", "results"), from });
+    if (t.undeclared > 0) std.debug.print(", with {d} undeclared {s}", .{ t.undeclared, units.plural(t.undeclared, "file", "files") });
+    std.debug.print("\n", .{});
+    if (t.waiting > 0) std.debug.print("kanit: {d} more came along and {s} if the rules before {s} write the same bytes again\n", .{ t.waiting, units.plural(t.waiting, "counts", "count"), units.plural(t.waiting, "it", "them") });
+    if (t.unreadable > 0) std.debug.print("kanit: {d} undeclared {s} beside them could not be read, and stayed there\n", .{ t.unreadable, units.plural(t.unreadable, "file or folder", "files or folders") });
+    return came;
+}
+
 pub const SharedSize = struct { bytes: u64, mib: u64, reserve_mib: u64, written_by: ?usize = null };
 
 pub fn sharedSizes(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, users: []const bool, runs: []const bool, failure: *[]const u8) ![]?SharedSize {
@@ -2826,6 +2872,7 @@ const Summary = struct {
     failures: []const Failure = &.{},
     changed_outputs: []const ChangedOutput = &.{},
     previous_bytes: u64 = 0,
+    taken: usize = 0,
 };
 
 const Failure = struct { rule: []const u8, status: []const u8, reason: []const u8, stderr: ?[]const u8, diagnostics: []const []const u8 };
@@ -2954,6 +3001,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .isolation = opts.isolation,
         .keep_going = opts.keep_going,
         .rerun = opts.rerun,
+        .from = opts.from,
         .retry = opts.retry,
         .timeout_s = opts.timeout_s,
         .input_manifest = opts.input_manifest,
@@ -3048,7 +3096,6 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         if (!m.usable) return refusal.refuse(.invalid, "the input manifest cannot be used");
         if (!m.ok) return refusal.refuse(.failed, "inputs do not match the input manifest");
     }
-    var cut = try state.Cutoff.init(a, gpa, wf, &st, &ids, true);
 
     var journal = try records.Journal.open(gpa, rec);
     defer journal.close();
@@ -3087,6 +3134,16 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     decide.rerun = opts.rerun;
     decide.rerun_rules = opts.rerun_rules;
     decide.extras = extras;
+    var came: []const bool = &.{};
+    if (opts.from) |from| {
+        var why: []const u8 = ids.problem;
+        came = takeResults(&decide, mask, from, launch.dir, opts, &events, &why) catch |err| switch (err) {
+            error.Refused => return refusal.refuse(.invalid, try std.fmt.allocPrint(a, "cannot take results with --from: {s}", .{why})),
+            error.Unreadable => return refusal.refuse(.invalid, if (why.len > 0) why else ids.problem),
+            else => return err,
+        };
+    }
+    var cut = try state.Cutoff.init(a, gpa, wf, &st, &ids, true);
     const decisions = decide.decideAll(mask) catch |err| switch (err) {
         error.Unreadable => return refusal.refuse(.invalid, ids.problem),
         else => return err,
@@ -3216,6 +3273,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .holders = holders,
         .path_env = environ.get("PATH") orelse "/usr/bin:/bin",
         .folders = .init(gpa),
+        .came = came,
         .group_reasons = blk: {
             const reasons = try a.alloc([]const u8, wf.groups.len);
             for (wf.groups, reasons) |grp, *s| s.* = try std.fmt.allocPrint(a, "group:{s}", .{grp.name});
@@ -3522,6 +3580,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .finished = try records.timeText(a, sys.realNs()),
         .@"error" = engine.fatal,
         .previous_bytes = engine.previous_bytes,
+        .taken = engine.taken,
         .engine_cost = engineCost(),
         .launch_dir = launch.dir,
         .failures = failures.items,

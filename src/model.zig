@@ -268,10 +268,9 @@ pub fn reusedAttempts(gpa: Allocator, a: Allocator, launch_dir: []const u8, name
     while (k > 0 and wanted.count() > 0) {
         k -= 1;
         const launch = launches[k];
-        if (!std.mem.lessThan(u8, launch, id)) continue;
-        const attempts_dir = try std.fs.path.join(a, &.{ launches_dir, launch, "attempts" });
-        const ran = (try sys.dirNames(gpa, a, attempts_dir)) orelse continue;
-        for (ran) |rule| {
+        const order = std.mem.order(u8, launch, id);
+        if (order == .gt) continue;
+        for (try records.attemptDirs(gpa, a, try std.fs.path.join(a, &.{ launches_dir, launch }), order == .lt)) |attempts_dir| for ((try sys.dirNames(gpa, a, attempts_dir)) orelse &.{}) |rule| {
             const i = wanted.getIndex(rule) orelse continue;
             const rule_dir = try std.fs.path.join(a, &.{ attempts_dir, rule });
             const numbers = (try records.attemptNames(gpa, a, rule_dir)) orelse &.{};
@@ -283,11 +282,11 @@ pub fn reusedAttempts(gpa: Allocator, a: Allocator, launch_dir: []const u8, name
             } else null;
             if (found) |r| {
                 var reused = r;
-                reused.reused_from = launch;
+                reused.reused_from = std.fs.path.basename(std.fs.path.dirname(attempts_dir).?);
                 try out.append(a, reused);
                 wanted.swapRemoveAt(i);
             }
-        }
+        };
     }
     return out.items;
 }

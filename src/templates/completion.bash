@@ -14,7 +14,7 @@ _kanit() {
     for ((i = 2; i < COMP_CWORD; i++)); do
         case ${COMP_WORDS[i]} in
             -d | --workdir) wd=${COMP_WORDS[i+1]}; ((i++)) ;;
-            -t | --target | --rerun-rule | --pass-env | -j | --jobs | --max-threads | --max-memory | -r | --retry | --retry-on | --min-free-disk | \
+            -t | --target | --rerun-rule | --from | --pass-env | -j | --jobs | --max-threads | --max-memory | -r | --retry | --retry-on | --min-free-disk | \
                 --timeout | --grace | --input-manifest | --slice | --launch | --attempt | --format | -o | --output | --params | \
                 --compare | --keep | --step | -n | --lines | --interval | --threads | --layer | --by | --focus | --why | --users) ((i++)) ;;
             *.toml | *.toml\" | *.toml\') wf=${COMP_WORDS[i]//\\/}; wf=${wf#[\"\']}; wf=${wf%[\"\']} ;;
@@ -33,7 +33,7 @@ _kanit() {
         -j | --jobs | --max-threads | --max-memory | -r | --retry | --min-free-disk | --timeout | --grace | --slice | --attempt | \
             --keep | --step | -n | --lines | --interval | --threads | --why | --users)
             COMPREPLY=(); return ;;
-        -d | --workdir) compopt -o filenames 2> /dev/null; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
+        -d | --workdir | --from) compopt -o filenames 2> /dev/null; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
         --input-manifest | -o | --output | --params) compopt -o filenames 2> /dev/null; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
         --format)
             if [ "$cmd" = graph ]; then COMPREPLY=($(compgen -W "text dot json" -- "$cur"))
@@ -50,8 +50,8 @@ _kanit() {
     esac
     local opts="-h --help -d --workdir"
     case $cmd in
-        run) opts="$opts -t --target -j --jobs --max-threads --max-memory -k --keep-going -r --retry --retry-on --min-free-disk --timeout --rerun --rerun-rule --check-reads --input-manifest --pass-env --threads --grace --slice --no-isolation -q --quiet -v --verbose --json --no-color" ;;
-        plan | dry-run) opts="$opts -t --target --rules --summary --json --budget --max-threads --max-memory --rerun --rerun-rule --input-manifest --pass-env --threads" ;;
+        run) opts="$opts -t --target -j --jobs --max-threads --max-memory -k --keep-going -r --retry --retry-on --min-free-disk --timeout --from --rerun --rerun-rule --check-reads --input-manifest --pass-env --threads --grace --slice --no-isolation -q --quiet -v --verbose --json --no-color" ;;
+        plan | dry-run) opts="$opts -t --target --rules --summary --json --budget --max-threads --max-memory --from --rerun --rerun-rule --input-manifest --pass-env --threads" ;;
         explain) opts="$opts -t --target --rerun --rerun-rule --input-manifest --pass-env --threads" ;;
         validate) opts="$opts -t --target --inputs" ;;
         graph) opts="$opts -t --target --layer --by --focus --why --users --format" ;;

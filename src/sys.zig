@@ -53,7 +53,7 @@ const Failed = struct { err: anyerror, len: usize, path: [linux.PATH_MAX]u8 };
 
 threadlocal var last_failed: Failed = .{ .err = error.Unexpected, .len = 0, .path = undefined };
 
-fn failedAt(path: []const u8, err: Error) Error {
+fn failedAt(path: []const u8, err: anytype) @TypeOf(err) {
     last_failed.err = err;
     last_failed.len = @min(path.len, last_failed.path.len);
     @memcpy(last_failed.path[0..last_failed.len], path[0..last_failed.len]);
@@ -81,6 +81,7 @@ pub fn errorText(err: anyerror) []const u8 {
         error.PathTooLong => "the path, or a name in it, is longer than the file system takes",
         error.TooManyOpenFiles => "too many open files",
         error.FileTooBig => "the file is too large",
+        error.ChangedWhileCopied => "it changed while it was copied",
         error.WriteFailed => "its output cannot be written",
         error.OutOfMemory => "out of memory",
         error.NestedDirectorySymlink => "it holds a symlink to a directory; declare that directory on its own",
@@ -367,6 +368,10 @@ pub const Identity = struct {
         return self.mode & 0o170000 == 0o100000;
     }
 
+    pub fn isLink(self: Identity) bool {
+        return self.mode & 0o170000 == 0o120000;
+    }
+
     pub fn format(self: Identity, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.print("{d}:{d}:{d}:{d}", .{ self.ino, self.size, self.mtime_ns, self.ctime_ns });
     }
@@ -454,6 +459,74 @@ pub fn randomBytes(buf: []u8) void {
 }
 
 pub const Digest = [64]u8;
+
+const copy_block = 1 << 20;
+
+pub fn sameBytes(gpa: Allocator, x: []const u8, y: []const u8) !bool {
+    const p = try openRead(gpa, x);
+    defer close(p);
+    const q = try openRead(gpa, y);
+    defer close(q);
+    const buf = try gpa.alloc(u8, 2 * copy_block);
+    defer gpa.free(buf);
+    while (true) {
+        const n = try readFull(p, buf[0..copy_block]);
+        const m = try readFull(q, buf[copy_block..]);
+        if (n != m or !std.mem.eql(u8, buf[0..n], buf[copy_block..][0..m])) return false;
+        if (n < copy_block) return true;
+    }
+}
+
+fn readFull(fd: Fd, buf: []u8) !usize {
+    var n: usize = 0;
+    while (n < buf.len) {
+        const k = try read(fd, buf[n..]);
+        if (k == 0) break;
+        n += k;
+    }
+    return n;
+}
+
+pub const Copied = struct { shared: bool, id: Identity };
+
+pub fn copyFile(gpa: Allocator, from: []const u8, to: []const u8, how: enum { whole, plain }) !Copied {
+    const in = try openRead(gpa, from);
+    defer close(in);
+    const was = try statFd(in);
+    const final = try z(gpa, to);
+    defer gpa.free(final);
+    const dir = try z(gpa, std.fs.path.dirname(to) orelse ".");
+    defer gpa.free(dir);
+    const rc = if (how == .whole) linux.openat(linux.AT.FDCWD, dir, .{ .ACCMODE = .RDWR, .DIRECTORY = true, .TMPFILE = true, .CLOEXEC = true }, 0o600) else 0;
+    const unnamed = how == .whole and linux.errno(rc) == .SUCCESS;
+    const named = if (how == .whole) try std.fmt.allocPrint(gpa, "{s}.tmp", .{to}) else try gpa.dupe(u8, to);
+    defer gpa.free(named);
+    if (!unnamed and how == .whole and exists(gpa, to)) return failedAt(to, error.PathAlreadyExists);
+    const out: Fd = if (unnamed) @intCast(rc) else try openWrite(gpa, named, if (how == .whole) .truncate else .exclusive);
+    defer close(out);
+    errdefer if (!unnamed) unlink(gpa, named) catch {};
+    const FICLONE = 0x40049409;
+    const shared = linux.errno(linux.ioctl(out, FICLONE, @intCast(in))) == .SUCCESS;
+    if (!shared) {
+        const buf = try gpa.alloc(u8, copy_block);
+        defer gpa.free(buf);
+        while (true) {
+            const n = try read(in, buf);
+            if (n == 0) break;
+            writeAll(out, buf[0..n]) catch |err| return failedAt(to, err);
+        }
+    }
+    if (!std.meta.eql(was, try statFd(in))) return failedAt(from, error.ChangedWhileCopied);
+    _ = try check(linux.fchmod(out, was.mode & 0o777));
+    const mtime: linux.timespec = .{ .sec = @intCast(@divFloor(was.mtime_ns, std.time.ns_per_s)), .nsec = @intCast(@mod(was.mtime_ns, std.time.ns_per_s)) };
+    _ = try check(linux.futimens(out, &.{ mtime, mtime }));
+    if (unnamed) {
+        var name: [32]u8 = undefined;
+        const open = std.fmt.bufPrintZ(&name, "/proc/self/fd/{d}", .{out}) catch unreachable;
+        _ = check(linux.linkat(linux.AT.FDCWD, open, linux.AT.FDCWD, final, linux.AT.SYMLINK_FOLLOW)) catch |err| return failedAt(to, err);
+    } else if (how == .whole) try rename(gpa, named, to);
+    return .{ .shared = shared, .id = was };
+}
 
 pub fn sha256File(gpa: Allocator, path: []const u8) !Digest {
     const fd = try openRead(gpa, path);

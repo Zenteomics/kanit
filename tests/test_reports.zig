@@ -200,6 +200,29 @@ test "[regression] - [report]: a launch that reused rules shows them with the ru
     try testing.expect(has(page, "Attempts (1)"));
 }
 
+test "[unit] - [report]: a result taken from another folder is shown with the launch that made it there, not with an older attempt here" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const first = ".kanit/launches/20260102T000000.000-aaaaaaaa";
+    const second = ".kanit/launches/20260103T000000.000-bbbbbbbb";
+    const there = second ++ "/taken/20260101T000000.000-cccccccc";
+    for ([_][]const u8{ ".kanit", ".kanit/launches", first, first ++ "/attempts", first ++ "/attempts/sort", first ++ "/attempts/sort/001", second, second ++ "/taken", there, there ++ "/attempts", there ++ "/attempts/sort", there ++ "/attempts/sort/001" }) |d| _ = try s.dir(d);
+    for ([_][]const u8{ first, there }, [_][]const u8{ "1.0", "30.0" }) |launch, wall| {
+        var buf: [256]u8 = undefined;
+        const name = try std.fmt.allocPrint(testing.allocator, "{s}/attempts/sort/001/record.json", .{launch});
+        defer testing.allocator.free(name);
+        _ = try s.file(name, try std.fmt.bufPrint(&buf, "{{\"rule\":\"sort\",\"attempt\":1,\"status\":\"completed\",\"reason\":\"\",\"wall_s\":{s},\"cpu_s\":1.0,\"started\":\"2026-01-01T00:00:01.000Z\"}}", .{wall}));
+    }
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const reused = try kanit.model.reusedAttempts(testing.allocator, a, try std.fs.path.join(a, &.{ s.path, second }), &.{"sort"}, null);
+    try testing.expectEqual(@as(usize, 1), reused.len);
+    try testing.expectEqual(@as(f64, 30.0), reused[0].wall_s);
+    try testing.expectEqualStrings("20260101T000000.000-cccccccc", reused[0].reused_from.?);
+    try testing.expectEqualStrings(try std.fs.path.join(a, &.{ s.path, there, "attempts/sort/001" }), (try kanit.logs.find(testing.allocator, a, s.path, "sort", .{})).?);
+}
+
 test "[regression] - [report]: a reused rule's run may be a retry beyond its declared retries" {
     var s = try Scratch.init();
     defer s.deinit();

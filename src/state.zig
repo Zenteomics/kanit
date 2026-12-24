@@ -363,6 +363,21 @@ pub const Identities = struct {
         while (at) |p| : (at = std.fs.path.dirname(p)) _ = self.memo.remove(p);
     }
 
+    pub fn stillIs(self: *Identities, path: []const u8, id: sys.Identity) !bool {
+        var buf: [160]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{f}", .{id}) catch unreachable;
+        return std.mem.eql(u8, self.recorded(path, text), (try self.get(path)) orelse return false);
+    }
+
+    pub fn forgetAll(self: *Identities) void {
+        self.memo.clearRetainingCapacity();
+    }
+
+    pub fn assume(self: *Identities, path: []const u8, id: []const u8) !void {
+        const a = self.arena.allocator();
+        try self.memo.put(self.gpa, try a.dupe(u8, path), try a.dupe(u8, id));
+    }
+
     pub fn get(self: *Identities, path: []const u8) !?[]const u8 {
         if (self.memo.get(path)) |v| return v;
         const a = self.arena.allocator();

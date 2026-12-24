@@ -14,6 +14,7 @@ test {
     testing.refAllDecls(kanit.process);
     testing.refAllDecls(kanit.cgroup);
     testing.refAllDecls(kanit.plan);
+    testing.refAllDecls(kanit.take);
     testing.refAllDecls(kanit.monitor);
     testing.refAllDecls(kanit.tracker);
     testing.refAllDecls(kanit.fields);
@@ -44,6 +45,7 @@ test {
     testing.refAllDecls(kanit.summary);
     _ = @import("test_workflow.zig");
     _ = @import("test_reuse.zig");
+    _ = @import("test_take.zig");
     _ = @import("test_named.zig");
     _ = @import("test_engine.zig");
     _ = @import("test_views.zig");

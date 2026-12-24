@@ -233,6 +233,56 @@ new rebuilt-below-folder
 sed -i 's/wc -c/wc -l/' wf.toml
 "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> /dev/null
 check "a rule that reads a folder sees it as it is after a rebuilt rule has written in it" '[ "$(status_of s.json completed)" = 4 ] && [ "$(cat pack.txt stats.txt | xargs)" = "reads 1" ]'
+
+new from
+mkdir v1 v2 && cd v1 && mkdir tools && echo "S1 S2" > sheet.csv && echo 'sort "$1"' > tools/norm.sh
+{ header from
+  rule align '["sheet.csv"]' '["bam/a.bam"]' '"cat sheet.csv > bam/a.bam; echo index > bam/a.bam.bai; mkdir -p bam/work; echo part > bam/work/part"' 'log = "logs/align.log"'
+  rule norm '["bam/a.bam"]' '["norm.txt"]' '"bash tools/norm.sh bam/a.bam > norm.txt"' 'cutoff = true'
+  rule trim '["sheet.csv"]' '["trim.txt"]' '"cat sheet.csv > trim.txt"' 'intermediate = true'
+  rule files '["bam", "trim.txt"]' '["files.txt"]' '"find bam -type f | LC_ALL=C sort > files.txt"'
+  rule call '["bam/a.bam", "norm.txt"]' '["out/calls.txt"]' '"cat bam/a.bam.bai norm.txt > out/calls.txt"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q > /dev/null 2>&1
+"$kanit" clean wf.toml --intermediates > /dev/null
+cp -r sheet.csv tools wf.toml ../v2/ && cd ../v2 && sed -i 's/norm.txt > out/norm.txt norm.txt > out/' wf.toml
+listed() { (cd ../v1 && find . -printf '%p %i %s %T@ %C@\n' | LC_ALL=C sort | sha256sum); }
+before=$(listed)
+"$kanit" plan wf.toml --from ../v1 --json > plan.json
+"$kanit" run wf.toml --from ../v1 "${iso[@]}" -q --json > s.json
+after=$(listed)
+check "a new folder takes the results another folder has, runs only what differs as plan says, and leaves that folder as it was" '[ "$(jq -c "[.take, .run]" plan.json)" = "[4,1]" ] && [ "$(jq -c "[.taken, .counts.reused, .counts.completed]" s.json)" = "[4,4,1]" ] && [ "$(xargs < out/calls.txt)" = "index S1 S2 S1 S2" ] && [ "$before" = "$after" ]'
+check "undeclared files beside a taken output come along, and a removed intermediate counts as removed" '[ "$(cat bam/a.bam.bai bam/work/part | xargs)" = "index part" ] && cmp -s logs/align.log ../v1/logs/align.log && [ ! -e trim.txt ] && "$kanit" verify wf.toml | grep -q "all match; 1 intermediate removed"'
+cd .. && mv v1 gone && cd v2
+"$kanit" run wf.toml "${iso[@]}" -q --json > again.json
+"$kanit" explain wf.toml norm > explain.txt
+"$kanit" logs align > logs.txt 2>&1
+"$kanit" report --methods > methods.txt
+"$kanit" clean wf.toml --keep 0 > clean.txt
+check "taken results stand on their own once the other folder is gone: reuse, explain, logs, methods and clean --keep" '[ "$(status_of again.json reused)" = 5 ] && grep -q "^  taken from: .*/from/v1$" explain.txt && ! grep -q "changed since" explain.txt && grep -q "attempt 1  completed" logs.txt && [ "$(sed -n "/^launches$/,/^$/p" methods.txt | grep -c " rule")" = 2 ] && grep -q "holds recorded attempts" clean.txt && "$kanit" logs align > /dev/null'
+cd .. && mv gone v1 && mkdir v3 v4 && cp -r v1/sheet.csv v1/tools v1/wf.toml v3/ && cp -r v1/sheet.csv v1/tools v1/wf.toml v4/ && cd v3
+echo 'sort -r "$1"' > tools/norm.sh && mkdir bam && cp -p ../v1/bam/a.bam bam/
+"$kanit" plan wf.toml --from ../v1 --rules > plan.txt
+check "plan --from names a script that differs here, and takes up the copies a killed launch left" 'grep -qE "^norm +run +tools/norm.sh, which its command names, differs here$" plan.txt && grep -qE "^call +run +producer norm runs; reused if its outputs repeat$" plan.txt && grep -qE "^align +take +unchanged$" plan.txt && grep -q "^2 to run, 3 to take from .*/from/v1, 0 to reuse$" plan.txt'
+"$kanit" run wf.toml --from ../v1 "${iso[@]}" -q --json > s.json 2> /dev/null
+check "a result behind a cutoff rule that runs comes along, and is reused once that rule writes the same bytes" '[ "$(jq -c "[.taken, .counts.reused, .counts.completed]" s.json)" = "[4,4,1]" ] && [ "$(xargs < out/calls.txt)" = "index S1 S2" ] && "$kanit" verify wf.toml | grep -q "all match"'
+mkdir ../v5 ../v6 && cp -r ../v1/sheet.csv ../v1/tools ../v1/wf.toml ../v5/ && cp -r ../v1/sheet.csv ../v1/tools ../v1/wf.toml ../v6/ && cd ../v5
+"$kanit" run wf.toml --from ../v1 -t align "${iso[@]}" -q > /dev/null 2>&1
+"$kanit" run wf.toml --from ../v1 "${iso[@]}" -q > /dev/null 2>&1
+cd ../v6
+"$kanit" run wf.toml --from ../v5 "${iso[@]}" -q --json > s.json 2> /dev/null
+"$kanit" explain wf.toml call > explain.txt
+check "results are taken on from a folder that took them itself in two launches, and still name the folder that made them" '[ "$(jq -c "[.taken, .counts.completed]" s.json)" = "[5,0]" ] && grep -q "^  taken from: .*/from/v1$" explain.txt && "$kanit" verify wf.toml > /dev/null'
+cd ../v4
+"$kanit" run wf.toml --from . "${iso[@]}" -q > /dev/null 2> own.txt
+rc1=$?
+"$kanit" run wf.toml --from ../v1/tools "${iso[@]}" -q > /dev/null 2> none.txt
+rc2=$?
+exec 8< ../v1/.kanit/lock && flock -x 8
+"$kanit" run wf.toml --from ../v1 "${iso[@]}" -q > /dev/null 2> busy.txt
+rc3=$?
+exec 8<&-
+check "--from refuses the working directory itself, a folder without records and one where a launch runs" '[ "$rc1 $rc2 $rc3" = "2 2 2" ] && grep -q "names the working directory itself" own.txt && grep -q "v1/tools holds no kanit records" none.txt && grep -q "a launch is running in .*/v1; take its results once it has ended" busy.txt && [ ! -e bam ]'
 fi
 
 # --- Early cutoff ---

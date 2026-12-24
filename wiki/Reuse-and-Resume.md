@@ -146,6 +146,52 @@ If a digest is stored for the output (a cutoff rule, or `verify --content`) and 
 
 Both work with `plan` and `explain` too, so you can see the effect first. Combine them with `--target RULE` to limit the launch to a rule and the rules it depends on.
 
+## Results from another run folder
+
+A new version of a pipeline usually gets a run folder of its own, and a new folder has no results. `--from` takes the ones an earlier folder already has:
+
+```sh
+kanit plan --from ../v1
+kanit run --from ../v1
+```
+
+Here the script of one step changed between the two folders (path shortened):
+
+```text
+STEP    SAMPLE  DECISION  WHY
+align   S1      take      unchanged
+align   S2      take      unchanged
+call    S1      run       scripts/call.sh, which its command names, differs here
+call    S2      run       scripts/call.sh, which its command names, differs here
+report          run       producer call/S1 runs
+3 to run, 2 to take from .../v1, 0 to reuse
+```
+
+A result is taken when it would be reused if this workflow ran in the other folder: with the same key, and with outputs that are still as recorded there. A relative path, such as that of a sample sheet, can name one file there and another here; the two count as the same when their bytes are equal. After that the result belongs to this folder like one it made itself, and the other folder can go.
+
+Behind a `cutoff` rule that has to run, a result may still hold. It comes along too, `plan` shows it as `run` with `reused if its outputs repeat`, and the launch reuses it if that rule writes the same bytes again ([Cutoff](#cutoff)).
+
+A rule also runs, where the other folder alone would reuse it, for these reasons:
+
+- `PATH differs here`: an input file or folder does not hold the same bytes in both places.
+- `PATH exists here`: one of its outputs lies here already.
+- `PATH, which its command names, differs here`: an [undeclared file](#undeclared-files) is not the same in both places.
+- `FOLDER holds other files here`: it reads a folder that would not hold the same files.
+- `producer NAME was made here`: it reads a result this folder made itself. So `--from` helps most in the first launch of a folder.
+
+What moves, and what does not:
+
+- Outputs, logs and benchmarks are copied. Where the file system can share data between files, as Btrfs and XFS can, a copy takes no space and almost no time. The other folder is only read.
+- Undeclared files beside a taken output come along, such as the index a tool writes next to an alignment, because a later rule may need them. A file that lies here already stays as it is.
+- An intermediate that `clean --intermediates` removed in the other folder counts as removed here.
+- The record, command and output of each attempt are copied too, so `explain`, `logs` and `report --methods` describe a taken result.
+
+Limits:
+
+- `PATH` is part of the key, so nothing is taken when the other folder ran from a shell with another `PATH`.
+- A folder that was copied to another place has new file identities, so nothing is taken from it. Renaming it changes nothing.
+- A result that holds the path of its own folder, such as a list of files, still names the other folder.
+
 ## Undeclared files
 
 A rule's key covers only what the rule declares. Here the command runs a script that the rule does not list in `input`:

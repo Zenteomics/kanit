@@ -14,6 +14,8 @@ const helpers = @import("helpers.zig");
 const Scratch = helpers.Scratch;
 const loadText = helpers.loadText;
 const head = helpers.head;
+const record = helpers.record;
+const no_images = helpers.no_images;
 
 test "[property] - [rule key]: the key changes with each of its parts" {
     var s = try Scratch.init();
@@ -354,7 +356,11 @@ test "[unit] - [state]: an output put back reads as its recorded identity, also 
 
     try testing.expectEqualStrings(file_was, try identityOf(a, &st, f));
     try testing.expectEqualStrings(dir_was, try identityOf(a, &st, d));
+    var ids = state.Identities.initFor(testing.allocator, &st);
+    defer ids.deinit();
+    try testing.expect(try ids.stillIs(f, (try sys.stat(testing.allocator, f)).?));
     _ = try s.file("d/out.txt", "edited!");
+    try testing.expect(!try ids.stillIs(f, (try sys.stat(testing.allocator, f)).?));
     try testing.expect(!std.mem.eql(u8, file_was, try identityOf(a, &st, f)));
     try testing.expect(!std.mem.eql(u8, dir_was, try identityOf(a, &st, d)));
 }
@@ -663,15 +669,6 @@ test "[unit] - [records]: logs and reports take attempt 1000 as the one after 99
     try testing.expectEqual(@as(i64, 1000), list[1].attempt);
 }
 
-const Keys = struct {
-    keys: []const ?state.Key,
-
-    pub fn get(self: Keys, p: usize) ?[]const u8 {
-        return if (self.keys[p]) |k| k.key else null;
-    }
-};
-
-const no_images: std.StringHashMapUnmanaged([]const u8) = .empty;
 const env_plain = "PATH=/bin\nLANG unset\n";
 const env_locale = "PATH=/bin\nLANG=C\n";
 
@@ -694,44 +691,6 @@ fn writeFiles(s: *Scratch, names: []const []const u8) !void {
 fn cutFlow(a: Allocator, shell: []const u8, up_flag: []const u8) ![]const u8 {
     return std.fmt.allocPrint(a, head ++ "[[rules]]\nname = \"up\"\ninput = [\"in.txt\"]\noutput = [\"up.txt\"]\nshell = \"{s}\"\nmemory = \"1M\"\n{s}" ++
         "[[rules]]\nname = \"down\"\ninput = [\"up.txt\"]\noutput = [\"down.txt\"]\nshell = \"cat up.txt up.txt > down.txt\"\nmemory = \"1M\"\n", .{ shell, up_flag });
-}
-
-fn record(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, st: *state.State, env_text: []const u8) ![]const ?state.Key {
-    var ids = state.Identities.init(testing.allocator);
-    defer ids.deinit();
-    var cut = try state.Cutoff.init(a, testing.allocator, wf, st, &ids, false);
-    const extras = try container.ruleExtras(a, wf, &no_images);
-    const keys = try a.alloc(?state.Key, wf.rules.len);
-    @memset(keys, null);
-    for (g.order) |i| {
-        const r = &wf.rules[i];
-        var missing: ?[]const u8 = null;
-        const k = (try state.ruleKey(a, &ids, wf, g.parents[i], i, st, &cut, Keys{ .keys = keys }, env_text, state.engine_key_text, extras[i], &missing)) orelse return error.InputMissing;
-        keys[i] = k;
-        const outs = try a.alloc(state.Output, r.output_abs.len);
-        for (r.output_abs, outs) |p, *o| o.* = .{
-            .path = p,
-            .id = (try ids.get(p)) orelse return error.OutputMissing,
-            .sha256 = if (r.cutoff) try a.dupe(u8, &(try sys.sha256File(testing.allocator, p))) else null,
-        };
-        try st.data.rules.map.put(st.allocator(), try a.dupe(u8, r.name), .{
-            .key = k.key,
-            .command = k.command,
-            .env = k.env,
-            .request = k.request,
-            .writes = k.writes,
-            .inputs = k.inputs,
-            .parents = k.parents,
-            .engine = k.engine,
-            .outputs = outs,
-            .attempt = "attempts",
-            .finished = "2026-01-01T00:00:00.000Z",
-            .input_ids = k.input_ids,
-        });
-        try st.data.envs.map.put(st.allocator(), k.env, env_text);
-        if (r.cutoff) try cut.record(a, i, outs);
-    }
-    return keys;
 }
 
 fn planText(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, st: *state.State, env_text: []const u8, rerun: []const []const u8, summary: bool) ![]const u8 {
@@ -1623,7 +1582,21 @@ test "[unit] - [plan]: plan shows a row per step, --rules a row per rule by step
     var json: std.Io.Writer.Allocating = .init(a);
     try plan.printJson(&json.writer, &ctx, ds, mask, &.{.{ .rule = 0, .path = "lib/trim.sh" }});
     try testing.expect(std.mem.endsWith(u8, json.written(), "\"undeclared_changed\":[{\"rule\":\"S1__trim\",\"path\":\"lib/trim.sh\"}]}\n"));
-    try testing.expect(std.mem.startsWith(u8, json.written(), "{\"v\":1,\"run\":4,\"reuse\":0,\"rules\":[{\"rule\":\"S1__trim\",\"step\":\"trim\",\"sample\":\"S1\",\"run\":true,\"reason\":\"no completed record\"}"));
+    try testing.expect(std.mem.startsWith(u8, json.written(), "{\"v\":1,\"run\":4,\"take\":0,\"reuse\":0,\"from\":null,\"rules\":[{\"rule\":\"S1__trim\",\"step\":\"trim\",\"sample\":\"S1\",\"run\":true,\"take\":false,\"reason\":\"no completed record\"}"));
+}
+
+test "[unit] - [plan]: reasons that name a path or a producer are counted together" {
+    for ([_][2][]const u8{
+        .{ "producer align runs", "a producer runs" },
+        .{ "producer align was made here", "a producer was made here" },
+        .{ "calls/S1.vcf exists here", "an output exists here" },
+        .{ "bam holds other files here", "a folder it reads holds other files here" },
+        .{ "call.sh, which its command names, differs here", "a file its command names differs here" },
+        .{ "../sheet.csv differs here", "an input differs here" },
+        .{ "changed since it was made: /runs/v1/a.bam", "changed since it was made" },
+        .{ "input missing: reads/S1.fq", "input missing" },
+        .{ "command changed", "command changed" },
+    }) |c| try testing.expectEqualStrings(c[1], plan.reasonClass(c[0]));
 }
 
 test "[unit] - [plan]: a rule without a record says how its last attempt failed, in the newest launch that ran anything" {

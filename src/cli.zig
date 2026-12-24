@@ -145,12 +145,13 @@ pub const commands = [_]Command{
         \\that does not match --input-manifest.
         \\'dry-run' is another name for it.
         ,
-        .options = &([_]Opt{ .{ .flag = "--rules", .desc = "one row per rule instead of one per step" }, .{ .flag = "--summary", .desc = "count the decisions by reason instead" }, .{ .flag = "--json", .desc = "every rule's decision as JSON" }, .{ .flag = "--budget", .desc = "check every request against the budget, as run does" }, .{ .flag = "--max-threads N", .desc = "budget --budget checks (default: the CPUs it may use)" }, .{ .flag = "--max-memory SIZE", .desc = "budget --budget checks (default: 3/4 of RAM or cgroup)" } } ++ rerun_opts),
+        .options = &([_]Opt{ .{ .flag = "--from DIR", .desc = "decide as 'run --from DIR' would" }, .{ .flag = "--rules", .desc = "one row per rule instead of one per step" }, .{ .flag = "--summary", .desc = "count the decisions by reason instead" }, .{ .flag = "--json", .desc = "every rule's decision as JSON" }, .{ .flag = "--budget", .desc = "check every request against the budget, as run does" }, .{ .flag = "--max-threads N", .desc = "budget --budget checks (default: the CPUs it may use)" }, .{ .flag = "--max-memory SIZE", .desc = "budget --budget checks (default: 3/4 of RAM or cgroup)" } } ++ rerun_opts),
         .examples =
         \\kanit plan workflow.toml
         \\kanit plan workflow.toml --rules
         \\kanit plan workflow.toml --summary
         \\kanit plan workflow.toml --rerun-rule align_s1
+        \\kanit plan --from ../run-v1
         ,
     },
     .{
@@ -215,6 +216,7 @@ pub const commands = [_]Command{
             .{ .flag = "--retry-on LIST", .desc = "failures to retry, such as memory,exit (default: all)" },
             .{ .flag = "--timeout DURATION", .desc = "time limit of rules that set none, such as 2h" },
             .{ .flag = "--min-free-disk SIZE", .desc = "hold rules below this free space (default: 10G or 5%)" },
+            .{ .flag = "--from DIR", .desc = "take the results the run folder DIR already has" },
             .{ .flag = "--rerun", .desc = "run every selected rule, even when reusable" },
             .{ .flag = "--rerun-rule RULE", .desc = "run RULE even when reusable (repeatable)" },
             .{ .flag = "--check-reads", .desc = "rerun one rule at a time, reporting undeclared reads" },
@@ -233,6 +235,7 @@ pub const commands = [_]Command{
         \\kanit run workflow.toml --max-threads 16 --max-memory 60G
         \\kanit run workflow.toml --target align_s1 --keep-going
         \\kanit run workflow.toml --rerun-rule align_s1
+        \\kanit run --from ../run-v1
         ,
     },
     .{
@@ -827,6 +830,7 @@ pub const Plan = struct {
     pass: std.ArrayList([]const u8) = .empty,
     threads: std.ArrayList([]const u8) = .empty,
     reruns: std.ArrayList([]const u8) = .empty,
+    from: ?[]const u8 = null,
     rule: []const u8 = "",
 
     pub fn parse(self: *Plan, p: Parser, args: Args) !?Exit {
@@ -844,6 +848,7 @@ pub const Plan = struct {
         }
         if (!self.budget and (self.max_threads != null or self.max_memory != null))
             return p.fail("{s} sets the budget --budget checks; give --budget too", .{if (self.max_threads != null) "--max-threads" else "--max-memory"});
+        if (self.rerun and self.from != null) return p.fail(rerun_from, .{});
         if (self.json and (self.summary or self.budget or self.rules))
             return p.fail("--json prints every rule's decision; leave out {s}", .{if (self.summary) "--summary" else if (self.budget) "--budget" else "--rules"});
         return p.extraArgs(&self.common);
@@ -874,6 +879,10 @@ pub const Plan = struct {
             return 2;
         }
         if (self.explain) return 0;
+        if (eq(u8, arg, "--from")) {
+            self.from = value orelse return p.missing(arg);
+            return 2;
+        }
         if (eq(u8, arg, "--summary")) {
             self.summary = true;
             return 1;
@@ -904,6 +913,8 @@ pub const Plan = struct {
     }
 };
 
+const rerun_from = "--rerun runs every rule, so --from has nothing to take; give one of them";
+
 pub const Run = struct {
     common: Common = .{},
     opts: run.Options = .{},
@@ -917,6 +928,8 @@ pub const Run = struct {
         self.opts.rerun_rules = self.reruns.items;
         self.opts.pass_env = self.pass.items;
         self.opts.thread_overrides = self.threads.items;
+        if (self.opts.rerun and self.opts.from != null) return p.fail(rerun_from, .{});
+        if (self.opts.check_reads and self.opts.from != null) return p.fail("--check-reads runs every rule, so --from has nothing to take; give one of them", .{});
         if (self.opts.slice != null and !self.opts.isolation)
             return p.fail("--slice places the run's scope, which --no-isolation does not make; give one of them", .{});
         return null;
@@ -957,7 +970,7 @@ pub const Run = struct {
             o.check_reads = true;
             return 1;
         }
-        const takes_value = for ([_][]const u8{ "-j", "--jobs", "--max-threads", "--max-memory", "-r", "--retry", "--retry-on", "--min-free-disk", "--timeout", "--grace", "--input-manifest", "--slice", "--pass-env", "--threads", "--rerun-rule" }) |name| {
+        const takes_value = for ([_][]const u8{ "-j", "--jobs", "--max-threads", "--max-memory", "-r", "--retry", "--retry-on", "--min-free-disk", "--timeout", "--grace", "--input-manifest", "--slice", "--pass-env", "--threads", "--rerun-rule", "--from" }) |name| {
             if (eq(u8, arg, name)) break true;
         } else false;
         if (!takes_value) return 0;
@@ -980,6 +993,8 @@ pub const Run = struct {
             o.grace_s = if (zeroDuration(v)) 0 else workflow.parseDuration(v) orelse return p.invalid(arg, v, "use a duration such as 10s or 1m, or 0");
         } else if (eq(u8, arg, "--input-manifest")) {
             o.input_manifest = v;
+        } else if (eq(u8, arg, "--from")) {
+            o.from = v;
         } else if (eq(u8, arg, "--slice")) {
             if (!std.mem.endsWith(u8, v, ".slice") or v.len <= ".slice".len or std.mem.indexOfScalar(u8, v, '/') != null) return p.invalid(arg, v, "use a unit name ending in .slice, without /");
             o.slice = v;
