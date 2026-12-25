@@ -199,10 +199,8 @@ const Guard = struct {
         return .{ .pid = try process.spawn(&spec), .fd = pipe[1] };
     }
 
-    fn note(self: Guard, sign: u8, pgid: linux.pid_t) void {
-        var buf: [24]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, "{c}{d}\n", .{ sign, pgid }) catch return;
-        sys.writeAll(self.fd, text) catch {};
+    fn ended(self: Guard, pgid: linux.pid_t) void {
+        process.note(self.fd, '-', pgid);
     }
 
     fn stop(self: Guard) void {
@@ -654,6 +652,10 @@ const Engine = struct {
         }
     }
 
+    fn guardFd(self: *const Engine) sys.Fd {
+        return if (self.guard) |gd| gd.fd else -1;
+    }
+
     fn neededAgain(self: *Engine, i: usize) !bool {
         if (self.st.data.removed.map.count() == 0) return false;
         for (self.rule(i).output_abs) |o| {
@@ -1045,6 +1047,7 @@ const Engine = struct {
             };
         }
         try self.by_pid.ensureUnusedCapacity(self.gpa, 1);
+        spec.guard = self.guardFd();
         t.pid = process.spawn(&spec) catch |err| {
             return self.failToStart(i, try std.fmt.allocPrint(self.a, "cannot start: {s} ({s})", .{ sys.errorText(err), sys.errnoName() }));
         };
@@ -1052,7 +1055,6 @@ const Engine = struct {
         self.setStatus(i, .running);
         self.listActive(i);
         self.by_pid.putAssumeCapacity(t.pid, i);
-        if (self.guard) |gd| gd.note('+', t.pid);
         self.queueVersion(i) catch {};
         for (r.shared_index) |hi| self.holders[hi].served += 1;
         t.started_ns = sys.monoNs();
@@ -1328,9 +1330,9 @@ const Engine = struct {
             .stdout = pipe[1],
             .stderr = 2,
             .cgroup_procs = procs,
+            .guard = self.guardFd(),
         };
         h.pid = try process.spawn(&spec);
-        if (self.guard) |gd| gd.note('+', h.pid);
         h.pipe = pipe[0];
         h.st = .loading;
         self.events.emit("shared_loading", .{ .name = s.name, .path = s.path, .bytes = h.bytes, .pid = h.pid, .cgroup = if (h.cg) |cg| cg.path else null });
@@ -1396,9 +1398,9 @@ const Engine = struct {
             .stdout = out[1],
             .stderr = log_fd,
             .cgroup_procs = procs,
+            .guard = self.guardFd(),
         };
         h.pid = try process.spawn(&spec);
-        if (self.guard) |gd| gd.note('+', h.pid);
         h.pipe = out[0];
         h.stop_fd = stop_fd;
         h.container_name = name;
@@ -1512,7 +1514,7 @@ const Engine = struct {
         const h = &self.holders[hi];
         const s = self.wf.shared[hi];
         const was = h.st;
-        if (self.guard) |gd| gd.note('-', h.pid);
+        if (self.guard) |gd| gd.ended(h.pid);
         h.pid = 0;
         h.kill_at = null;
         for ([_]*sys.Fd{ &h.pipe, &h.stop_fd }) |fd| if (fd.* >= 0) {
@@ -1616,7 +1618,7 @@ const Engine = struct {
 
     fn finish(self: *Engine, i: usize, reaped: process.Reaped) !void {
         const t = &self.tasks[i];
-        if (self.guard) |gd| gd.note('-', t.pid);
+        if (self.guard) |gd| gd.ended(t.pid);
         const r = self.rule(i);
         const now_real = sys.realNs();
         const wall_s = @as(f64, @floatFromInt(sys.monoNs() - t.started_ns)) / 1e9;
@@ -2345,7 +2347,7 @@ const Engine = struct {
                 var status: u32 = 0;
                 var usage: linux.rusage = undefined;
                 if (linux.errno(linux.wait4(v.pid, &status, 0, &usage)) == .SUCCESS) {
-                    if (self.guard) |gd| gd.note('-', v.pid);
+                    if (self.guard) |gd| gd.ended(v.pid);
                     v.exit_code = if (linux.W.IFEXITED(status)) linux.W.EXITSTATUS(status) else 128 + @as(u32, @intFromEnum(linux.W.TERMSIG(status)));
                     v.running = false;
                 }
@@ -2464,9 +2466,8 @@ const Engine = struct {
                 .netns = if (self.network) |n| n.netns else -1,
             };
         }
-        const pid = try process.spawn(&spec);
-        if (self.guard) |gd| gd.note('+', pid);
-        return pid;
+        spec.guard = self.guardFd();
+        return process.spawn(&spec);
     }
 
     fn versionOfPid(self: *const Engine, pid: linux.pid_t) ?usize {
@@ -2476,7 +2477,7 @@ const Engine = struct {
 
     fn versionExited(self: *Engine, vi: usize, rp: process.Reaped) void {
         const v = &self.versions.items[vi];
-        if (self.guard) |gd| gd.note('-', v.pid);
+        if (self.guard) |gd| gd.ended(v.pid);
         v.exit_code = rp.exitCode() orelse if (rp.signal()) |s| 128 + @as(u32, @intCast(s)) else null;
         v.running = false;
         self.startVersion();

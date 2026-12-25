@@ -1589,18 +1589,18 @@ check "t shows the timeline" 'wait_for "slow  *>>>"'
 wait $runner
 check "the view follows the launch to its end and stays open" 'wait_for "completed" && wait_for "slow  *===="'
 tm send-keys -t "$sess" q q
-wait_until 50 '[ -s exit.txt ]'
+wait_until 50 '[ -s stty.txt ]'
 check "q leaves the view with status 0 and the terminal restored" '[ "$(cat exit.txt)" = 0 ] && grep -q " icanon" stty.txt && grep -q " echo " stty.txt'
 rm -f exit.txt stty.txt
 sess=w2; start -s "$sess" -x 100 -y 14 "NO_COLOR=1 \"$kanit\" watch -d . --interval 200; echo \$? > exit.txt; stty -a > stty.txt"
 wait_for "kanit .*launch" && tm send-keys -t "$sess" C-c
-wait_until 50 '[ -s exit.txt ]'
+wait_until 50 '[ -s stty.txt ]'
 c_rc=$(cat exit.txt); grep -q " icanon" stty.txt && c_tty=1 || c_tty=0
 rm -f exit.txt stty.txt
 sess=w3; start -s "$sess" -x 100 -y 14 "NO_COLOR=1 \"$kanit\" watch -d . --interval 200; echo \$? > exit.txt; stty -a > stty.txt"
 wait_for "kanit .*launch"
 kill -TERM "$(pgrep -P "$(tm display-message -p -t "$sess" '#{pane_pid}')" -x kanit)"
-wait_until 50 '[ -s exit.txt ]'
+wait_until 50 '[ -s stty.txt ]'
 check "an interrupt key and SIGTERM leave the view with the terminal restored" '[ "$c_rc" = 0 ] && [ $c_tty = 1 ] && [ "$(cat exit.txt)" = 0 ] && grep -q " icanon" stty.txt'
 
 new watch-control

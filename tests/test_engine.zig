@@ -450,6 +450,34 @@ test "[failure] - [process]: a program on PATH must be executable, and a later o
     try testing.expectEqualStrings(real, found.?);
 }
 
+test "[regression] - [process]: a child tells its guard of itself before its program starts, and the caller takes it back when none starts" {
+    const linux = std.os.linux;
+    var pipe: [2]i32 = undefined;
+    _ = try sys.check(linux.pipe2(&pipe, .{ .CLOEXEC = true }));
+    defer sys.close(pipe[0]);
+    const devnull = try sys.openRead(testing.allocator, "/dev/null");
+    defer sys.close(devnull);
+    const none = [_:null]?[*:0]const u8{"none"};
+    const spec: kanit.process.Spec = .{ .path = "/var/tmp/kanit-test-no-such-program", .argv = &none, .envp = &none, .cwd = "/", .stdin = devnull, .stdout = devnull, .stderr = devnull, .guard = pipe[1] };
+    try testing.expectError(error.ExecFailed, kanit.process.spawn(&spec));
+    sys.close(pipe[1]);
+
+    var buf: [64]u8 = undefined;
+    var n: usize = 0;
+    while (true) {
+        const k = try sys.read(pipe[0], buf[n..]);
+        if (k == 0) break;
+        n += k;
+    }
+    var lines = std.mem.splitScalar(u8, buf[0..n], '\n');
+    const began = lines.next().?;
+    const ended = lines.next().?;
+    try testing.expect(began[0] == '+' and ended[0] == '-' and began.len > 1);
+    try testing.expectEqualStrings(began[1..], ended[1..]);
+    _ = try std.fmt.parseInt(u32, began[1..], 10);
+    try testing.expectEqualStrings("", lines.rest());
+}
+
 test "[edge] - [files]: a file larger than 64 MiB is read whole" {
     var s = try Scratch.init();
     defer s.deinit();

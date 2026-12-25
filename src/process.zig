@@ -1,6 +1,8 @@
 //! Child processes: signals, fork and exec into a process group and cgroup,
 //! non-blocking reaping with resource usage, and group termination. A hangup
-//! that the caller already ignores, as `nohup` does, stays ignored.
+//! that the caller already ignores, as `nohup` does, stays ignored. A child
+//! that a guard watches tells it so itself, before its program starts: the
+//! caller may be killed at any moment after the fork.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -60,7 +62,14 @@ pub const Spec = struct {
     new_group: bool = true,
     userns: sys.Fd = -1,
     netns: sys.Fd = -1,
+    guard: sys.Fd = -1,
 };
+
+pub fn note(guard: sys.Fd, sign: u8, pgid: linux.pid_t) void {
+    var buf: [24]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, "{c}{d}\n", .{ sign, pgid }) catch return;
+    _ = linux.write(guard, text.ptr, text.len);
+}
 
 pub fn spawn(spec: *const Spec) !linux.pid_t {
     var pipe: [2]i32 = undefined;
@@ -82,6 +91,7 @@ pub fn spawn(spec: *const Spec) !linux.pid_t {
     if (n == @sizeOf(u32)) {
         var status: u32 = 0;
         _ = linux.wait4(pid, &status, 0, null);
+        if (spec.guard >= 0) note(spec.guard, '-', pid);
         sys.last_errno = @enumFromInt(code);
         return error.ExecFailed;
     }
@@ -99,6 +109,7 @@ fn childEntry(arg: usize) callconv(.c) u8 {
 
 fn child(spec: *const Spec, err_pipe: i32) noreturn {
     if (spec.new_group) _ = linux.setpgid(0, 0);
+    if (spec.guard >= 0) note(spec.guard, '+', linux.getpid());
     if (spec.cgroup_procs >= 0) step(err_pipe, linux.write(spec.cgroup_procs, "0", 1));
     if (spec.userns >= 0) step(err_pipe, linux.setns(spec.userns, linux.CLONE.NEWUSER));
     if (spec.netns >= 0) step(err_pipe, linux.setns(spec.netns, linux.CLONE.NEWNET));

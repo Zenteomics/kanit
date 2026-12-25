@@ -24,6 +24,7 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 ### Fixed
 
 - **Failed reruns** (`run`): after a failed rerun put an output back, removing its rule from the workflow no longer makes every launch fail with `its inputs changed while the launch ran`.
+- **Killed launches** (`run --no-isolation`): a command, or the helper that holds a shared input, no longer stays behind when kanit is killed in the instant it starts one.
 - **Removed intermediates**:
   - `run` rebuilds one when a rule that reads it runs, also behind a `cutoff` rule whose outputs repeat. The launch failed there, and only the next one worked.
   - A rule that reads a folder no longer fails with `its inputs changed while the launch ran` after a rebuilt rule has written in that folder.
