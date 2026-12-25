@@ -358,6 +358,9 @@ a="$(last_launch)/attempts/up/001"
 check "a container rule writes its output, owned by the user, and logs its stdout" '[ "$(cat out/up.txt)" = HELLO ] && [ "$(stat -c %u out/up.txt)" = "$(id -u)" ] && head -1 "$a/stdout.log" | grep -q to-stdout'
 check "a container sees a read-only working directory and no network" 'grep -q read-only "$a/stdout.log" && grep -q no-net "$a/stdout.log" && [ ! -e rogue.txt ]'
 check "the attempt counters cover the container, not only the podman client" 'jq -e ".cpu_source == \"cgroup\" and .cpu_s > .rusage.cpu_s and .cpu_s > 0.1" "$a/record.json" > /dev/null'
+podman image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$img" | sed '/^$/d; s/^/    digest   /' > digests.txt
+"$kanit" report --methods > methods.txt
+check "the methods text names the registry digests of a container rule's image under its name" '[ -s digests.txt ] && [ "$(grep "^    digest " methods.txt)" = "$(cat digests.txt)" ] && grep -A1 -F "    image    $img" methods.txt | grep -q "^    digest "'
 check "a finished container is removed" '[ "$(leftovers)" = 0 ]'
 podman tag "$img" localhost/kanit-check:alias
 { header container; crule up '["in.txt"]' '["out/up.txt"]' '"tr a-z A-Z < in.txt > out/up.txt; echo to-stdout; head -c 60000000 /dev/zero | gzip -1 > /dev/null; if touch rogue.txt 2>/dev/null; then echo writable; else echo read-only; fi; if (exec 3<>/dev/tcp/1.1.1.1/53) 2>/dev/null; then echo net; else echo no-net; fi"' localhost/kanit-check:alias; } > alias.toml

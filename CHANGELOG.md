@@ -6,6 +6,10 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Registry digests** (`report --methods`): each image is named with its digest in the registry, so that a reader can pull the same one.
+
 ### Changed
 
 - **PATH** (`plan`, `run`, `explain`): it counts for the programs it finds, not for its text.

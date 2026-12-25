@@ -27,6 +27,7 @@ pub const Tool = struct {
     version_command: ?[]const u8,
     container: ?[]const u8,
     image: ?[]const u8,
+    image_digests: []const []const u8 = &.{},
     steps: []const []const u8,
     rules: usize,
 };
@@ -63,6 +64,7 @@ const Rule = struct {
     memory_mib: ?f64,
     container: ?[]const u8,
     image: ?[]const u8,
+    image_digests: []const []const u8,
     version_command: ?[]const u8,
     version: ?[]const u8,
     shell: []const u8,
@@ -101,6 +103,14 @@ fn str(v: ?Value, key: []const u8) []const u8 {
 fn optStr(v: ?Value, key: []const u8) ?[]const u8 {
     const s = fields.str(v orelse return null, key) orelse return null;
     return if (s.len > 0) s else null;
+}
+
+fn digestsOf(a: Allocator, record: ?Value) ![]const []const u8 {
+    const list = get(record orelse return &.{}, "image_digests") orelse return &.{};
+    if (list != .array) return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    for (list.array.items) |x| if (x == .string) try out.append(a, x.string);
+    return out.items;
 }
 
 fn versionOf(l: *const Launch, command: []const u8, image: ?[]const u8) ?[]const u8 {
@@ -201,6 +211,7 @@ pub fn collect(gpa: Allocator, a: Allocator, root: []const u8) !Methods {
             .memory_mib = if (req) |q| fields.float(q, "memory_mib") else if (request) |q| fields.float(q, "memory_mib") else null,
             .container = optStr(req, "container"),
             .image = image,
+            .image_digests = try digestsOf(a, record),
             .version_command = command,
             .version = if (command) |c| versionOf(l, c, image) else null,
             .shell = str(request, "shell"),
@@ -260,6 +271,7 @@ pub fn collect(gpa: Allocator, a: Allocator, root: []const u8) !Methods {
         };
         tool.rules += 1;
         if (tool.version == null) tool.version = r.version;
+        if (tool.image_digests.len == 0) tool.image_digests = r.image_digests;
         for (tool.steps) |s| {
             if (eql(u8, s, r.step)) break;
         } else {
@@ -317,6 +329,7 @@ pub fn writeText(w: *std.Io.Writer, m: Methods) !void {
         try w.writeAll("\n");
         if (t.container) |c| {
             try w.print("    image    {s}\n", .{c});
+            for (t.image_digests) |d| try w.print("    digest   {s}\n", .{d});
             if (t.image) |id| try w.print("             sha256:{s}\n", .{id});
         } else try w.writeAll("    host\n");
         if (t.version_command) |c| {

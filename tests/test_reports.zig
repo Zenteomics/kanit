@@ -1376,7 +1376,7 @@ test "[unit] - [methods]: the methods text and JSON name the workflow, the tools
         _ = try s.file(try std.fmt.allocPrint(a, ".kanit/launches/L1/attempts/{s}/001/request.json", .{name}), try std.fmt.allocPrint(a, "{{\"shell\":\"{s}\"}}", .{shell}));
     }
     _ = try s.file(".kanit/launches/L2/attempts/join/001/record.json",
-        \\{"rule":"join","attempt":1,"status":"completed","reason":"","wall_s":1.0,"cpu_s":1.0,"request":{"threads":1,"memory_mib":64}}
+        \\{"rule":"join","attempt":1,"status":"completed","reason":"","wall_s":1.0,"cpu_s":1.0,"image":"ab","image_digests":["quay.io/x/join@sha256:cd"],"request":{"threads":1,"memory_mib":64,"container":"quay.io/x/join:1"}}
     );
     _ = try s.file(".kanit/launches/L2/attempts/join/001/request.json", "{\"shell\":\"cat s1.txt s2.txt > all.txt\"}");
     const m = try kanit.methods.collect(testing.allocator, a, s.path);
@@ -1387,12 +1387,16 @@ test "[unit] - [methods]: the methods text and JSON name the workflow, the tools
     try testing.expect(std.mem.indexOf(u8, text, "\n  methods 2.1, file sha256:ab12\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "\n  upper: upper 1.4.2\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "\n    up_s1: echo one > s1.txt\n") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "\n    image    quay.io/x/join:1\n    digest   quay.io/x/join@sha256:cd\n             sha256:ab\n") != null);
 
     out.clearRetainingCapacity();
     try kanit.methods.writeJson(&out.writer, m);
     const v = try std.json.parseFromSliceLeaky(std.json.Value, a, out.written(), .{});
     try testing.expectEqual(@as(i64, 3), v.object.get("rules").?.integer);
     try testing.expectEqual(@as(usize, 2), v.object.get("launches").?.array.items.len);
+    const tools = v.object.get("tools").?.array.items;
+    try testing.expectEqual(@as(usize, 0), tools[0].object.get("image_digests").?.array.items.len);
+    try testing.expectEqualStrings("quay.io/x/join@sha256:cd", tools[1].object.get("image_digests").?.array.items[0].string);
     const first_step = v.object.get("steps").?.array.items[0].object;
     try testing.expectEqualStrings("up", first_step.get("step").?.string);
     try testing.expectEqual(@as(i64, 2), first_step.get("rules").?.integer);

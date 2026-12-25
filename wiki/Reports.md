@@ -257,7 +257,7 @@ steps
 ```
 
 - **workflow**, **engine** and **launches** list each workflow file (its `[workflow]` name and version, and the digest of its bytes), engine and launch that made the results, with their rules when there are several.
-- **tools** groups rules by their `tool` label, image and version command. A container rule's tool names its image reference and the image ID it ran; a host rule's says `host`. The version is the first line its rule's `version` command printed when it exited 0 ([Writing workflows](Writing-Workflows.md#tool-versions)); `(no version recorded)` follows a command that failed, did not run, or ran in a launch since removed.
+- **tools** groups rules by their `tool` label, image and version command. A container rule's tool names its image reference, the digests its registries know it by and the image ID it ran; a host rule's says `host`. Cite a digest, such as `quay.io/biocontainers/samtools@sha256:...`: anyone can pull that image by it, while a tag may move. An image that was built here and never pushed has only its ID. The version is the first line its rule's `version` command printed when it exited 0 ([Writing workflows](Writing-Workflows.md#tool-versions)); `(no version recorded)` follows a command that failed, did not run, or ran in a launch since removed.
 - **steps** lists each step in the order its rules first finished, with its requests and the command of its first rule by name; `request not recorded` marks a step whose attempt records are gone.
 - `--format json` gives the same as one JSON object, and `-o FILE` writes it to a file.
 
