@@ -319,6 +319,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
     const ds = ctx.decideAll(l.mask) catch |err| return unreadable(err, &ids);
     var changed_since = try ctx.stale(ds, l.mask);
+    var elsewhere: ?kanit.programs.Unnamed = null;
     if (pa.from) |given| {
         const from = (try workdirOf(c, try sys.cwd(c.a), given)) orelse return .usage;
         var why: []const u8 = "";
@@ -330,6 +331,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
         ctx.from = from;
         const there = try choice.there.stale(choice.decided, choice.take);
         changed_since = try std.mem.concat(c.a, plan.Stale, &.{ changed_since, there });
+        elsewhere = try choice.there.env.unnamed(&src.st, src.wf.rules, choice.take);
     }
     try (if (pa.json) plan.printJson(&w.interface, &ctx, ds, l.mask, changed_since) else if (pa.summary) plan.printSummary(&w.interface, &ctx, ds, l.mask) else if (pa.rules) plan.printRules(&w.interface, &ctx, ds, l.mask) else plan.printPlan(&w.interface, &ctx, ds, l.mask));
     var refused: usize = 0;
@@ -344,6 +346,13 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
         std.debug.print("kanit: run would refuse this launch: {d} {s} with a missing input, {d} with an output changed outside kanit\n", .{ missing, if (missing == 1) "rule" else "rules", changed });
     }
     try noteStale(c, &ctx, changed_since);
+    const kept = try c.a.alloc(bool, l.wf.rules.len);
+    for (kept, ds, l.mask) |*x, d, m| x.* = m and !d.run and !d.take;
+    if (try ctx.env.unnamed(&st, l.wf.rules, kept) orelse elsewhere) |u| {
+        var text: std.Io.Writer.Allocating = .init(c.a);
+        try plan.writePrograms(&text.writer, u);
+        std.debug.print("kanit: {s}", .{text.written()});
+    }
     if (!manifest_ok) {
         refused += 1;
         std.debug.print("kanit: run would refuse this launch: inputs do not match the input manifest\n", .{});

@@ -246,7 +246,7 @@ const Chooser = struct {
         }
     }
 
-    fn mayHold(self: *Chooser, out: *const Choice, i: usize) !bool {
+    fn mayHold(self: *Chooser, out: *Choice, i: usize) !bool {
         const there = &out.there;
         const cut = &there.cut.?;
         const e = there.st.data.rules.map.get(there.wf.rules[i].name) orelse return false;
@@ -258,7 +258,7 @@ const Chooser = struct {
         }
         if (!waits) return false;
         var missing: ?[]const u8 = null;
-        const k = (try state.ruleKey(self.a, there.ids, there.wf, there.g.parents[i], i, there.st, cut, Recorded{}, there.env_text, there.engine_id, there.extras[i], &missing)) orelse return false;
+        const k = (try state.ruleKey(self.a, there.ids, there.wf, there.g.parents[i], i, there.st, cut, Recorded{}, try out.there.env.of(there.st, &there.wf.rules[i]), there.engine_id, there.extras[i], &missing)) orelse return false;
         return try state.reuseCheck(self.gpa, there.ids, &e, &k) == .reuse;
     }
 
@@ -680,7 +680,8 @@ fn record(ctx: *plan.Context, src: *Source, choice: *Choice, launch_dir: []const
             if (src.st.data.removed.map.get(from)) |id| try st.data.removed.map.put(sa, try sa.dupe(u8, o), try sa.dupe(u8, id));
         }
         var missing: ?[]const u8 = null;
-        const k = (try state.ruleKey(sa, ctx.ids, ctx.wf, ctx.g.parents[i], i, st, &cut, Recorded{}, ctx.env_text, ctx.engine_id, ctx.extras[i], &missing)) orelse continue;
+        const env_text = src.st.data.envs.map.get(was.env) orelse ctx.env_text;
+        const k = (try state.ruleKey(sa, ctx.ids, ctx.wf, ctx.g.parents[i], i, st, &cut, Recorded{}, env_text, ctx.engine_id, ctx.extras[i], &missing)) orelse continue;
         const outputs = try sa.alloc(state.Output, r.output_abs.len);
         const whole = for (r.output_abs, src.wf.rules[i].output_abs, outputs) |o, from, *x| {
             const digest = for (known) |y| {
@@ -705,7 +706,7 @@ fn record(ctx: *plan.Context, src: *Source, choice: *Choice, launch_dir: []const
             .input_ids = try ownedIds(sa, k.input_ids),
         });
         (if (choice.take[i]) &t.rules else &t.waiting).* += 1;
-        if (!st.data.envs.map.contains(k.env)) try st.data.envs.map.put(sa, k.env, try sa.dupe(u8, ctx.env_text));
+        if (!st.data.envs.map.contains(k.env)) try st.data.envs.map.put(sa, k.env, try sa.dupe(u8, env_text));
         for ([_][]const []const u8{ r.input_abs, r.output_abs }) |paths| for (paths) |p| {
             try st.data.files.map.put(sa, try sa.dupe(u8, p), try sa.dupe(u8, (try ctx.ids.get(p)) orelse continue));
         };

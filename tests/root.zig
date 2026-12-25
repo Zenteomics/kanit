@@ -35,6 +35,7 @@ test {
     testing.refAllDecls(kanit.methods);
     testing.refAllDecls(kanit.lint);
     testing.refAllDecls(kanit.named);
+    testing.refAllDecls(kanit.programs);
     testing.refAllDecls(kanit.schema);
     testing.refAllDecls(kanit.prepare);
     testing.refAllDecls(kanit.cli);
@@ -47,6 +48,7 @@ test {
     _ = @import("test_reuse.zig");
     _ = @import("test_take.zig");
     _ = @import("test_named.zig");
+    _ = @import("test_programs.zig");
     _ = @import("test_engine.zig");
     _ = @import("test_views.zig");
     _ = @import("test_reports.zig");

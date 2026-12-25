@@ -11,6 +11,7 @@ const container = @import("container.zig");
 const process = @import("process.zig");
 const naming = @import("names.zig");
 const named = @import("named.zig");
+const programs = @import("programs.zig");
 const take = @import("take.zig");
 const logging = @import("log.zig");
 const Allocator = std.mem.Allocator;
@@ -30,6 +31,7 @@ pub const Context = struct {
     st: *state.State,
     ids: *state.Identities,
     env_text: []const u8,
+    env: programs.Environment,
     engine_id: []const u8,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
@@ -58,6 +60,7 @@ pub const Context = struct {
             .st = st,
             .ids = ids,
             .env_text = env_text,
+            .env = .init(gpa, a, wf.root, env_text),
             .engine_id = state.engine_key_text,
             .names = try naming.Names.init(a, wf.rules),
         };
@@ -167,7 +170,7 @@ pub const Context = struct {
         };
         const e = self.st.data.rules.map.get(r.name) orelse return .{ .run = true, .reason = (try self.lastFailure(r.name)) orelse "no completed record" };
         var missing: ?[]const u8 = null;
-        const k = (try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, &self.cut.?, Prior{ .ds = prior }, self.env_text, self.engine_id, self.extras[i], &missing)) orelse
+        const k = (try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, &self.cut.?, Prior{ .ds = prior }, try self.env.of(self.st, r), self.engine_id, self.extras[i], &missing)) orelse
             return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{missing.?}) };
         if (self.asked(i)) return .{ .run = true, .reason = "rerun requested", .key = k };
         if (self.rebuild.get(i)) |path| return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "removed output needed: {s}", .{workflow.keyPath(self.wf.root, path)}), .key = k };
@@ -175,9 +178,13 @@ pub const Context = struct {
             .reuse => return .{ .run = false, .reason = "unchanged", .key = k },
             .key => |what| if (std.mem.eql(u8, what, "environment")) env: {
                 const was = self.st.data.envs.map.get(e.env) orelse break :env "environment changed";
-                var changed: std.Io.Writer.Allocating = .init(self.a);
-                for (try state.envChanges(self.a, was, self.env_text), 0..) |c, n| try changed.writer.print("{s}{s}", .{ if (n > 0) ", " else "", c.name });
-                break :env try std.fmt.allocPrint(self.a, "environment changed: {s}", .{changed.written()});
+                var names: std.ArrayList([]const u8) = .empty;
+                for (try state.envChanges(self.a, was, self.env_text)) |c| {
+                    if (!std.mem.eql(u8, c.name, "PATH") or try self.env.counts(self.st, r)) try names.append(self.a, c.name);
+                }
+                if (names.items.len == 1) if (try self.env.moved(self.st, r)) |m|
+                    break :env try std.fmt.allocPrint(self.a, "PATH {s} {s}{s}{s}", .{ if (m.now == null) "no longer finds" else if (m.was == null) "now finds" else "finds another", m.name, if (m.script != null) ", named in " else "", m.script orelse "" });
+                break :env try std.fmt.allocPrint(self.a, "environment changed: {s}", .{try std.mem.join(self.a, ", ", names.items)});
             } else try std.fmt.allocPrint(self.a, "{s} changed", .{what}),
             .output_missing => |p| try std.fmt.allocPrint(self.a, "output missing: {s}", .{p}),
             .output_changed => |p| try std.fmt.allocPrint(self.a, "output changed: {s} (run refuses without --rerun-rule or --rerun)", .{p}),
@@ -210,6 +217,13 @@ pub fn writeStale(w: *std.Io.Writer, ctx: *const Context, list: []const Stale) !
         else
             try w.print("note: {d} rules of step {s} are reused, but undeclared paths their commands name changed since they ran, such as {s}; add them to input, or run each again with --rerun-rule (kanit explain {s} lists them)\n", .{ v.rules, step, v.first.path, word });
     }
+}
+
+pub fn writePrograms(w: *std.Io.Writer, u: programs.Unnamed) !void {
+    try w.writeAll("note: PATH finds other programs than when the reused rules ran: ");
+    try programs.writeMoved(w, u.first);
+    if (u.count > 1) try w.print(", and {d} more", .{u.count - 1});
+    try w.print("; no command or script of theirs names {s}, so none runs again\n", .{if (u.count > 1) "one" else "it"});
 }
 
 const Prior = struct {
@@ -414,9 +428,16 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []co
         for (parts) |p| try w.print("  {s:<10} {s}\n", .{ p[0], if (std.mem.eql(u8, p[1], p[2])) "same" else "changed" });
         if (!std.mem.eql(u8, e.env, k.env)) if (ctx.st.data.envs.map.get(e.env)) |was| {
             for (try state.envChanges(ctx.a, was, ctx.env_text)) |c| {
+                const path = std.mem.eql(u8, c.name, "PATH");
+                if (path and !try ctx.env.counts(ctx.st, r)) continue;
                 try w.print("    {s}: ", .{c.name});
                 try state.describeEnvChange(w, c);
                 try w.writeAll("\n");
+                if (path) if (try ctx.env.moved(ctx.st, r)) |m| {
+                    try w.writeAll("    ");
+                    try programs.writeMoved(w, m);
+                    try w.writeAll("\n");
+                };
             }
         };
         if (!std.mem.eql(u8, e.request, k.request)) try w.print("    was: {s}\n    now: {s}\n", .{ e.request, k.request });

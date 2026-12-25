@@ -23,6 +23,7 @@ const records = @import("records.zig");
 const process = @import("process.zig");
 const lint = @import("lint.zig");
 const named = @import("named.zig");
+const programs = @import("programs.zig");
 const cgroup = @import("cgroup.zig");
 const naming = @import("names.zig");
 const fields = @import("fields.zig");
@@ -357,6 +358,7 @@ const Engine = struct {
     launch_id: []const u8,
     engine_id: []const u8,
     env_text: []const u8,
+    env: *programs.Environment,
     envp: process.Vec,
     bash: [:0]const u8,
     devnull: sys.Fd,
@@ -680,7 +682,7 @@ const Engine = struct {
         }
         const e = self.st.data.rules.map.get(r.name) orelse return true;
         var missing: ?[]const u8 = null;
-        const key = (state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, self.env_text, self.engine_id, self.extras[i], &missing) catch |err| return if (err == error.Unreadable) true else err) orelse return true;
+        const key = (state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, try self.env.of(self.st, r), self.engine_id, self.extras[i], &missing) catch |err| return if (err == error.Unreadable) true else err) orelse return true;
         return try state.reuseCheck(self.gpa, self.ids, &e, &key) != .reuse or try self.neededAgain(i);
     }
 
@@ -689,7 +691,8 @@ const Engine = struct {
         const r = self.rule(i);
         var missing: ?[]const u8 = null;
         var unreadable = false;
-        const key = state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, self.env_text, self.engine_id, self.extras[i], &missing) catch |err| switch (err) {
+        const env_text = try self.env.of(self.st, r);
+        const key = state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, env_text, self.engine_id, self.extras[i], &missing) catch |err| switch (err) {
             error.Unreadable => blk: {
                 unreadable = true;
                 break :blk null;
@@ -728,6 +731,7 @@ const Engine = struct {
                 return;
             }
         };
+        if (!std.mem.eql(u8, env_text, self.env_text)) t.key = try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, self.env_text, self.engine_id, self.extras[i], &missing);
         self.setStatus(i, .ready);
         self.listReady(i);
         self.ready_counter += 1;
@@ -3186,6 +3190,12 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     const changed_since = try decide.stale(decisions, mask);
     try plan.writeStale(&notes.writer, &decide, changed_since);
     for (changed_since) |s| events.emit("undeclared_changed", .{ .rule = wf.rules[s.rule].name, .path = s.path });
+    const reused = try a.alloc(bool, wf.rules.len);
+    for (reused, decisions, mask) |*x, d, m| x.* = m and !d.run;
+    if (try decide.env.unnamed(&st, wf.rules, reused)) |u| {
+        try plan.writePrograms(&notes.writer, u);
+        events.emit("programs_moved", .{ .count = u.count, .name = u.first.name, .was = u.first.was, .now = u.first.now });
+    }
     var note_lines = std.mem.tokenizeScalar(u8, notes.written(), '\n');
     while (note_lines.next()) |line| std.debug.print("kanit: {s}\n", .{line});
     const holders = try a.alloc(Holder, wf.shared.len);
@@ -3289,6 +3299,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .launch_id = launch.id,
         .engine_id = state.engine_key_text,
         .env_text = env_text,
+        .env = &decide.env,
         .envp = host_envp,
         .podman = podman,
         .containers_cg = containers_cg,

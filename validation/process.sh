@@ -234,6 +234,37 @@ sed -i 's/wc -c/wc -l/' wf.toml
 "$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> /dev/null
 check "a rule that reads a folder sees it as it is after a rebuilt rule has written in it" '[ "$(status_of s.json completed)" = 4 ] && [ "$(cat pack.txt stats.txt | xargs)" = "reads 1" ]'
 
+new path-programs
+mkdir front side && printf '#!/bin/sh\nexec /usr/bin/cut "$@"\n' > front/cut && printf '#!/bin/sh\n' > side/paste && chmod +x front/cut side/paste
+echo abc > in.txt
+{ header path-programs
+  rule first '["in.txt"]' '["first.txt"]' '"cut -c1 in.txt > first.txt"'
+  rule count '["in.txt"]' '["count.txt"]' '"wc -l < in.txt > count.txt"'
+  rule join '["first.txt", "count.txt"]' '["join.txt"]' '"cat first.txt count.txt > join.txt"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q > /dev/null 2>&1
+PATH="$PWD/none:$PATH:$PATH" "$kanit" run wf.toml "${iso[@]}" -q --json > s1.json 2> err1.txt
+PATH="$PWD/side:$PATH" "$kanit" run wf.toml "${iso[@]}" -q --json > s2.json 2> err2.txt
+check "another text of PATH that finds the same programs runs nothing again, and one that no command names is noted" '[ "$(status_of s1.json reused)" = 3 ] && [ ! -s err1.txt ] && [ "$(status_of s2.json reused)" = 3 ] && grep -qF "paste is $PWD/side/paste, was " err2.txt && jq -e "select(.event == \"programs_moved\") | .name == \"paste\"" "$(last_launch)/events.jsonl" > /dev/null'
+PATH="$PWD/front:$PATH" "$kanit" plan wf.toml --rules > plan.txt 2> note.txt
+PATH="$PWD/front:$PATH" "$kanit" explain wf.toml first > explain.txt
+PATH="$PWD/front:$PATH" "$kanit" run wf.toml "${iso[@]}" -q --json > s3.json 2> /dev/null
+PATH="$PWD/front:$PATH" "$kanit" run wf.toml "${iso[@]}" -q --json > s4.json 2> /dev/null
+"$kanit" plan wf.toml --rules > back.txt
+check "a program found in another folder runs the rules that name it, and plan and explain name the program" '[ ! -s note.txt ] && grep -qE "^first +run +PATH finds another cut$" plan.txt && grep -qE "^count +reuse " plan.txt && grep -qF "cut is $PWD/front/cut, was " explain.txt && [ "$(status_of s3.json completed)" = 2 ] && [ "$(status_of s4.json reused)" = 3 ] && grep -qE "^first +run +PATH finds another cut$" back.txt'
+mkdir scripts && cd scripts && mkdir tools && echo 'cut -c1 "$1"' > tools/first.sh && printf '#!/usr/bin/env bash\nwc -l "$1"\n' > tools/count && chmod +x tools/count && cp ../in.txt .
+{ header path-scripts
+  rule first '["in.txt"]' '["first.txt"]' '"bash tools/first.sh in.txt > first.txt"'
+  rule count '["in.txt"]' '["count.txt"]' '"tools/count in.txt > count.txt"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q > /dev/null 2>&1
+PATH="$PWD/../front:$PATH" "$kanit" plan wf.toml --rules > plan.txt 2> note.txt
+PATH="$PWD/../front:$PATH" "$kanit" explain wf.toml first > explain.txt
+check "a program that only a script of the command names runs its rule, and plan and explain name the script" '[ ! -s note.txt ] && grep -qE "^first +run +PATH finds another cut, named in tools/first.sh$" plan.txt && grep -qE "^count +reuse " plan.txt && grep -qE "cut is .*/front/cut, was .*, named in tools/first.sh$" explain.txt'
+cd .. && mkdir next && cp wf.toml in.txt next/ && cd next
+PATH="$PWD/../side:$PATH" "$kanit" run wf.toml --from .. "${iso[@]}" -q --json > s.json 2> /dev/null
+check "--from takes results made under another PATH that finds the same programs for them" '[ "$(jq -c "[.taken, .counts.completed]" s.json)" = "[1,2]" ]'
+
 new from
 mkdir v1 v2 && cd v1 && mkdir tools && echo "S1 S2" > sheet.csv && echo 'sort "$1"' > tools/norm.sh
 { header from
@@ -384,6 +415,13 @@ echo "kanit-check release" > os-release
 { header container-mounts; crule m '[]' '["m.txt"]' '"cat /etc/os-release > m.txt"' "" 'mounts = { "os-release" = "/etc/os-release" }'; } > wf.toml
 "$kanit" run wf.toml "${iso[@]}" -q --json > s1.json
 check "a mount places a host file over a path in the image" '[ "$(cat m.txt)" = "kanit-check release" ]'
+
+new container-path
+{ header container-path; crule inside '[]' '["a.txt"]' '"echo $PATH > a.txt"'; } > wf.toml
+"$kanit" run wf.toml -q > /dev/null 2>&1
+mkdir front && printf '#!/bin/sh\n' > front/echo && chmod +x front/echo
+PATH="$PWD/front:$PATH" "$kanit" run wf.toml -q --json > s.json 2> err.txt
+check "a container rule gets the PATH of its image, and another one outside runs it not again" '[ "$(status_of s.json reused)" = 1 ] && [ ! -s err.txt ] && ! grep -q "$PWD" a.txt'
 
 new container-failures
 { header container-failures

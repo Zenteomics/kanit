@@ -15,7 +15,7 @@ const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
 const env = "PATH=/bin\nLANG unset\n";
-const other_env = "PATH=/usr/bin\nLANG unset\n";
+const other_env = "PATH=/bin\nLANG=C\n";
 const finished = "2026-01-01T00:00:10.000Z";
 
 const flow = helpers.head ++
@@ -201,7 +201,7 @@ test "[unit] - [take]: a rule whose command, environment or input differs runs, 
     try p.write("here", "sheet.csv", "sheet.csv");
     try p.expect(&.{}, taken, taken, taken);
     try p.recordAs(other_env);
-    try p.expect(&.{}, "run: environment changed: PATH", "run: producer align runs", "run: producer align runs");
+    try p.expect(&.{}, "run: environment changed: LANG", "run: producer align runs", "run: producer align runs");
 }
 
 test "[unit] - [take]: a result that was changed or is gone there is not taken" {

@@ -29,6 +29,7 @@ pub const views = @import("views.zig");
 pub const schema = @import("schema.zig");
 pub const lint = @import("lint.zig");
 pub const named = @import("named.zig");
+pub const programs = @import("programs.zig");
 pub const prepare = @import("prepare.zig");
 pub const schedule = @import("schedule.zig");
 pub const names = @import("names.zig");

@@ -9,6 +9,7 @@ kanit compares recorded rule keys and output identities to decide what to reuse.
 - `producer NAME runs`: a rule it depends on runs first, so its inputs are about to change. With `; reused if its outputs repeat`, the producer sets `cutoff = true`, and this rule may still be reused once the producer has run ([Cutoff](#cutoff)).
 - `inputs changed`, `command changed`, `resource request changed`, `declared outputs, log or benchmark changed`, `a producing rule changed`, `engine key changed`: the first part of the [rule key](#the-rule-key) that differs from the record.
 - `environment changed: NAME, ...`: the keyed environment variables whose values differ.
+- `PATH finds another NAME`, `PATH no longer finds NAME`, `PATH now finds NAME`: a program that the command names is not where it was, with `named in SCRIPT` when only a script of the command names it ([PATH](#path)).
 - `input missing: PATH`: an external input does not exist. `run` refuses to start until it does.
 - `output missing: PATH`: a recorded output was deleted.
 - `output changed: PATH (run refuses without --rerun-rule or --rerun)`: a recorded output was changed outside kanit ([Changed outputs](#changed-outputs)).
@@ -19,7 +20,7 @@ kanit compares recorded rule keys and output identities to decide what to reuse.
 When a rule completes, kanit records its key, made of seven parts:
 
 1. **Command**: the `shell` text, with the rule's `workdir` and `links`, and for container rules the image ID, mounts and joined service.
-2. **Environment**: the values of `PATH`, `LANG`, `LC_ALL` and `TZ`, and of every name given with `--pass-env`.
+2. **Environment**: the values of `LANG`, `LC_ALL` and `TZ`, and of every name given with `--pass-env`, and the programs that [`PATH`](#path) finds.
 3. **Request**: threads, memory, resource groups and shared inputs, as written.
 4. **Writes**: the declared outputs, log and benchmark paths, as written.
 5. **Inputs**: the identity of every input file, or its content digest where one is stored, under its path relative to the working directory when inside it ([Moving a project](#moving-a-project)).
@@ -43,11 +44,29 @@ rule gc_s1: runs (environment changed: LANG)
     LANG: was 'en_US.UTF-8', now 'C.UTF-8'
 ```
 
-For a colon-separated list such as `PATH` it names the entries added or removed, `PATH: added /opt/samtools-1.21/bin`, or says `same entries in another order`.
+For a list between colons, it names the entries added or removed, or says `same entries in another order`.
 
 No other variable is part of the key. Host rules also receive `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and `TERM`, but a change to one of them reruns nothing; name a variable with `--pass-env` to pass it and key it. Everything else stays out of rules ([Running workflows](Running-Workflows.md#what-a-command-sees)).
 
 The engine key is 4. Rebuilding kanit reruns nothing: the executable's own digest is recorded in each launch, not in rule keys. Upgrading reruns rules only when the new version changes the engine key or what it records about inputs, and its changelog says so first, among the changes that need action.
+
+### PATH
+
+`PATH` counts for the programs it finds, so its text may change as long as a rule still gets the same ones:
+
+- A repeated entry, a folder that does not exist, or another order changes nothing by itself.
+- When a program is found in another folder, is gone or is new, the rules whose command names it run, and so do the rules whose command names a script that does. `plan` says `PATH finds another samtools`, and `explain` shows both places:
+
+  ```text
+      PATH: added /opt/samtools-1.21/bin
+      samtools is /opt/samtools-1.21/bin/samtools, was /usr/local/bin/samtools
+  ```
+
+- A script is a file that starts with `#!` or ends in `.sh`, `.bash`, `.py`, `.R`, `.r`, `.pl`, `.awk`, `.rb`, `.jl` or `.lua`. The command names it by a path, or as a program such as `zcat`, which calls `gzip`.
+- When no command or script of the reused rules names it, `plan` and `run` only note it. Look at that note when a script calls other scripts, because kanit does not read those.
+- A container rule gets the `PATH` of its image, so yours does not count for it unless you hand it over with `--pass-env PATH`.
+
+A program is the same only in the same folder: the `python3` of a virtual environment is a link to the system's, but finds other packages. A program that is updated in its place is not noticed; declare it as an input if its version matters. An entry that is empty or relative, or a folder that cannot be listed, leaves kanit unable to compare. Then any other difference in `PATH` runs every host rule again.
 
 ## File identity
 
@@ -188,7 +207,7 @@ What moves, and what does not:
 
 Limits:
 
-- `PATH` is part of the key, so nothing is taken when the other folder ran from a shell with another `PATH`.
+- The other folder's shell may have had another [`PATH`](#path). Its results are taken as long as it finds the same programs for their rules.
 - A folder that was copied to another place has new file identities, so nothing is taken from it. Renaming it changes nothing.
 - A result that holds the path of its own folder, such as a list of files, still names the other folder.
 

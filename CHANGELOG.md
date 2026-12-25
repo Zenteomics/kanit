@@ -6,6 +6,14 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- **PATH** (`plan`, `run`, `explain`): it counts for the programs it finds, not for its text.
+  - A repeated entry, a missing folder or a folder in front with programs that no rule uses runs nothing again. `plan` and `run` note such programs.
+  - When a program that a command or its script names is found elsewhere, the rule runs, and the reason names the program.
+  - Container rules no longer run again because of it, since they get the `PATH` of their image.
+  - `--from` also takes results from a folder that ran under another `PATH`.
+
 ## [0.9.2] - 2026-12-24
 
 A new run folder can start from the results of an earlier one, so a new version of a pipeline runs only what changed. kanit also tells you when a result rests on a file that no rule declares, and launches with removed intermediates no longer fail on the first try. Workflows and records of 0.9.0 and 0.9.1 work as they are, and no rule runs again because of the update.

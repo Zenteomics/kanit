@@ -216,6 +216,7 @@ Rule events:
 - `output_failed`: `rule`, `path`, `moved_to`, `bytes`, for what an attempt that did not complete left at an output path, moved into its `failed/`.
 - `output_changed`, `output_identity_refreshed`: `rule`, `path`.
 - `undeclared_changed`: `rule`, `path`: a rule expected to be reused, and a file its command names that changed since it ran and that the rule does not declare.
+- `programs_moved`: `count`, `name`, `was`, `now`: `PATH` finds `count` programs in other folders than when the reused rules ran, and none of their commands or scripts names one. `name` is the first of them, with the folder it was found in and the one it is found in now, `null` when it is gone.
 
 Shared input events:
 

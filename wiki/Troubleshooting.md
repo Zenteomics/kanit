@@ -135,7 +135,7 @@ When rules wait long but do start, `kanit report --bottlenecks` shows what they 
 
 `plan` gives the reason, and `explain` the detail.
 
-- `environment changed: PATH`: Your `PATH`, `LANG`, `LC_ALL`, `TZ` or a name given with `--pass-env` differs from the launch that recorded the rule, for example after activating another environment. `explain` shows the entries added or removed. Run kanit from a shell with the same environment, or rerun on purpose.
+- `environment changed: NAME` or `PATH finds another NAME`: The shell differs from the one of the launch that recorded the rule, for example after activating another environment. `explain` shows what differs. Run kanit from a shell with the same environment, or let the rules run.
 
 - `inputs changed` when the bytes are the same: A file was touched, copied or rewritten with the same content, which changes its identity. Use `cutoff = true` on the rule that produces it, or an [input manifest](Reuse-and-Resume.md#input-manifests) for external files.
 
