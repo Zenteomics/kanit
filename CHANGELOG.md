@@ -6,29 +6,35 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-24
+
+A new run folder can start from the results of an earlier one, so a new version of a pipeline runs only what changed. kanit also tells you when a result rests on a file that no rule declares, and launches with removed intermediates no longer fail on the first try. Workflows and records of 0.9.0 and 0.9.1 work as they are, and no rule runs again because of the update.
+
 ### Added
 
-- **Results from another run folder** (`run --from DIR`, `plan --from DIR`): a new run folder takes the results an earlier one already has and runs only the rest.
-  - A result is taken when it would be reused there with this workflow. `plan` shows each rule as `take`, `run` or `reuse`, with the reason.
-  - Files are shared on Btrfs and XFS and copied elsewhere. Undeclared files beside them, such as an index, come along, and the other folder is only read.
-  - Behind a `cutoff` rule that runs again, a result comes along and is reused if that rule writes the same bytes.
-- **Undeclared files** (`validate`, `plan`, `run`, `explain`): kanit notes files that a command names and its rule does not declare, such as a script. A change to one reruns nothing.
-  - `validate` names them, and another rule's output that a command reads without waiting for that rule.
-  - `plan` and `run` name each rule that is reused although such a file changed since it ran, also for results of earlier versions.
+- **Results from another run folder** (`run --from DIR`, `plan --from DIR`): kanit takes each result that the folder DIR would reuse for this workflow, and runs the rest. The guide shows [an example and the limits](https://github.com/zenteomics/kanit/wiki/Reuse-and-Resume#results-from-another-run-folder).
+  - `plan` marks each rule as `take`, `run` or `reuse`, and gives the reason.
+  - The other folder is only read. Once the results are taken, you can delete it.
+  - Taken files need no extra space on Btrfs and XFS. On other file systems they are copies.
+  - Files that a command wrote without declaring them, such as an index beside an alignment, come along.
+  - A result after a `cutoff` rule is reused when that rule runs again and writes the same bytes.
+- **Notes about undeclared files** (`validate`, `plan`, `run`, `explain`): kanit names files that a command uses and its rule does not declare, such as a script. Changing such a file does not run the rule again.
+  - `validate` lists them. It also names the output of another rule that a command reads without waiting for that rule.
+  - `plan` and `run` warn when a rule is reused although such a file changed since it ran. This works for results of earlier versions too.
 
 ### Changed
 
-- **Status** (`status`): it opens with the workflow's name and the launch ID.
-- **Plan** (`plan`, `explain`): a rule whose last attempt failed says so, with the reason, where it said `no completed record`.
+- **Status** (`status`): the first line shows the name of the workflow and the launch ID.
+- **Reasons** (`plan`, `explain`): a rule that failed in the last launch says so, and why, instead of `no completed record`.
 
 ### Fixed
 
-- **Failed reruns** (`run`): after a failed rerun put an output back, removing its rule from the workflow no longer makes every launch fail with `its inputs changed while the launch ran`.
-- **Killed launches** (`run --no-isolation`): a command, or the helper that holds a shared input, no longer stays behind when kanit is killed in the instant it starts one.
-- **Removed intermediates**:
-  - `run` rebuilds one when a rule that reads it runs, also behind a `cutoff` rule whose outputs repeat. The launch failed there, and only the next one worked.
-  - A rule that reads a folder no longer fails with `its inputs changed while the launch ran` after a rebuilt rule has written in that folder.
-  - `plan` names one as a missing input when the rule that wrote it has left the workflow, as `run` does.
+- **Intermediates** (`clean --intermediates`, `run`, `plan`):
+  - `run` makes a removed file again whenever a rule that reads it runs. After a `cutoff` rule that wrote the same bytes, the launch failed, and only the next one worked.
+  - A rule that reads a folder no longer fails because another rule wrote a removed file again in that folder.
+  - `plan` reports a removed file as a missing input when the rule that wrote it has left the workflow. Before, it announced a launch that `run` refused.
+- **Failed reruns** (`run`): you can remove a rule from the workflow after its rerun failed. Before, every later launch failed with `its inputs changed while the launch ran`.
+- **Killed launches** (`run --no-isolation`): when kanit is killed just as it starts a command, that command ends too.
 
 ## [0.9.1] - 2026-12-18
 
@@ -469,6 +475,7 @@ The first release: an engine for prepared graphs of file-producing rules on one 
   - Every attempt keeps its logs, request, result and cgroup counters.
   - `report` prints one row per attempt, and `report --bottlenecks` the critical path, waits and request sizing.
 
+[0.9.2]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.8.0
