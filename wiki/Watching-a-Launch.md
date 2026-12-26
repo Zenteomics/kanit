@@ -146,7 +146,7 @@ Each column counts the launch's rules with that status; `CANCELLED` also counts 
 
 ## logs
 
-`kanit logs RULE` prints the standard output and error of the rule's newest attempt: in the newest launch that ran the rule, or else the attempt recorded for it. RULE is the rule's name or its step and sample. Each stream opens with a line that names it, the rule, the attempt, how the attempt ended and the stream's size:
+`kanit logs RULE` prints the standard output and error of the rule's newest attempt: in the newest launch that ran the rule, or else the attempt recorded for it. RULE is the rule's name, its step and sample, or a file it writes, as in `kanit logs results/S2.bam`. Each stream opens with a line that names it, the rule, the attempt, how the attempt ended and the stream's size:
 
 ```sh
 kanit logs align/S2

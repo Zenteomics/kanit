@@ -81,6 +81,10 @@ kanit: workflow.toml: 4 problems
 
 - `rule NAME uses the shared service 'S'; only container rules can join a service`: Services share memory through a container's IPC namespace, so the rule needs a `container`.
 
+- `unknown rule 'NAME'`, from `explain` or `logs`: No rule has that name, that step and sample, or an output, log or benchmark at that path. `kanit plan --rules` lists the rules.
+
+- `no rule writes PATH; it is an input of NAME` and `no rule declares PATH; NAME writes other files in that folder`, from `explain` or `logs`: The file is not declared as any rule's own. Ask about the rule that is named, or declare the file as its output.
+
 ## Refused launches
 
 A refused launch stops before any rule runs. It still leaves a launch directory and a summary with status `refused` and the reason, which `kanit status` shows.

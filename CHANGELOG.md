@@ -8,10 +8,12 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- **Rules by file** (`explain PATH`, `logs PATH`): a file that a rule writes stands for that rule. For a file that no rule writes, the answer says whether a rule reads it or which rule writes beside it.
 - **Registry digests** (`report --methods`): each image is named with its digest in the registry, so that a reader can pull the same one.
 
 ### Changed
 
+- **Unknown rules** (`explain`, `logs`, `--rerun-rule`): the hint also compares the step and sample, so `trim_S30` suggests `trim/S30`.
 - **PATH** (`plan`, `run`, `explain`): it counts for the programs it finds, not for its text.
   - A repeated entry, a missing folder or a folder in front with programs that no rule uses runs nothing again. `plan` and `run` note such programs.
   - When a program that a command or its script names is found elsewhere, the rule runs, and the reason names the program.

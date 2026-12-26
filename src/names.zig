@@ -169,15 +169,19 @@ pub fn width(c: u21) usize {
 }
 
 pub fn ofLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) ?Names {
+    var wf = workflowOf(gpa, a, launch_dir) orelse return null;
+    defer wf.deinit();
+    return Names.init(a, wf.rules) catch null;
+}
+
+pub fn workflowOf(gpa: Allocator, a: Allocator, launch_dir: []const u8) ?workflow.Workflow {
     const info = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null) catch return null;
     defer gpa.free(info);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, info, .{ .allocate = .alloc_always }) catch return null;
     const workdir = fields.str(v, "workdir") orelse return null;
     var problem: workflow.Problem = .{};
     defer if (problem.message.len > 0) gpa.free(problem.message);
-    var wf = workflow.loadRecorded(gpa, std.fs.path.join(a, &.{ launch_dir, "workflow" }) catch return null, workdir, &problem) catch return null;
-    defer wf.deinit();
-    return Names.init(a, wf.rules) catch null;
+    return workflow.loadRecorded(gpa, std.fs.path.join(a, &.{ launch_dir, "workflow" }) catch return null, workdir, &problem) catch null;
 }
 
 pub fn resolve(gpa: Allocator, a: Allocator, launch_dir: ?[]const u8, token: []const u8) ?[]const u8 {

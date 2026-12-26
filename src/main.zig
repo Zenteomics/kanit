@@ -396,15 +396,13 @@ fn cmdExplain(c: Ctx, args: []const [:0]const u8) !Exit {
     ctx.rerun = pa.rerun;
     ctx.rerun_rules = pa.reruns.items;
     if (try c.parser().knownRules(&l.wf, pa.reruns.items)) |e| return e;
+    const here = try sys.cwd(c.a);
+    const asked = (try kanit.find.rule(c.a, &l.wf, here, pa.rule)) orelse return fail("{s}", .{try kanit.find.unknown(c.a, &l.wf, here, pa.rule)});
     if (!((try checkPlanManifest(c, &st, &ids, pa.manifest)) orelse return .usage)) std.debug.print("kanit: run would refuse this launch: inputs do not match the input manifest\n", .{});
     var buf: [16384]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
-    const found = plan.explain(&w.interface, &ctx, l.mask, pa.rule) catch |err| return unreadable(err, &ids);
+    plan.explain(&w.interface, &ctx, l.mask, asked) catch |err| return unreadable(err, &ids);
     try w.interface.flush();
-    if (!found) {
-        if (try cli.closestRule(c.a, &l.wf, pa.rule)) |hint| return fail("unknown rule '{s}'; did you mean '{s}'?", .{ pa.rule, hint });
-        return fail("unknown rule '{s}'", .{pa.rule});
-    }
     return .ok;
 }
 
@@ -631,10 +629,19 @@ fn cmdLogs(c: Ctx, args: []const [:0]const u8) !Exit {
         if (!any) return failed("no rule failed in launch {s}; kanit logs RULE prints any rule's output", .{std.fs.path.basename(launch_dir)});
         return .ok;
     }
-    const rule = kanit.names.resolve(c.gpa, c.a, named, la.rule) orelse {
-        if (named == null) return failed("no launch recorded in {s}; kanit run starts one", .{rec});
-        return failed("no rule {s} in the workflow of launch {s}", .{ la.rule, std.fs.path.basename(named.?) });
-    };
+    const launch_dir = named orelse return failed("no launch recorded in {s}; kanit run starts one", .{rec});
+    var h = heading;
+    var rule = la.rule;
+    if (kanit.names.workflowOf(c.gpa, c.a, launch_dir)) |read| {
+        var wf = read;
+        defer wf.deinit();
+        const here = try sys.cwd(c.a);
+        if (try kanit.find.rule(c.a, &wf, here, la.rule)) |i| {
+            rule = try c.a.dupe(u8, wf.rules[i].name);
+            h.word = (try kanit.names.Names.init(c.a, wf.rules)).word[i];
+        } else if (std.mem.indexOfScalar(u8, la.rule, '/') != null or try kanit.logs.find(c.gpa, c.a, root, la.rule, opts) == null)
+            return failed("{s} (in launch {s})", .{ try kanit.find.unknown(c.a, &wf, here, la.rule), std.fs.path.basename(launch_dir) });
+    } else if (std.mem.indexOfScalar(u8, la.rule, '/') != null) return failed("the workflow of launch {s} cannot be read, so {s} names no rule; give the rule's name", .{ std.fs.path.basename(launch_dir), la.rule });
     const fresh = if (opts.follow and opts.launch == null and opts.attempt == null) try kanit.logs.awaitAttempt(c.gpa, c.a, root, rule) else null;
     const dir = fresh orelse (try kanit.logs.find(c.gpa, c.a, root, rule, opts)) orelse {
         if (opts.attempt) |n| return failed("no attempt {d} of rule {s} recorded in {s}", .{ n, rule, rec });
@@ -643,10 +650,6 @@ fn cmdLogs(c: Ctx, args: []const [:0]const u8) !Exit {
     };
     var buf: [65536]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
-    var h = heading;
-    if (named) |launch_dir| if (kanit.names.ofLaunch(c.gpa, c.a, launch_dir)) |n| if (n.find(rule)) |k| {
-        h.word = n.word[k];
-    };
     try kanit.logs.show(c.gpa, c.a, &w.interface, dir, opts, h);
     try w.interface.flush();
     return .ok;

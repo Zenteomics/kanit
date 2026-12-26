@@ -728,7 +728,7 @@ fn explainText(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph
     const mask = try a.alloc(bool, wf.rules.len);
     @memset(mask, true);
     var w: std.Io.Writer.Allocating = .init(a);
-    if (!try plan.explain(&w.writer, &ctx, mask, name)) return error.TestUnexpectedResult;
+    try plan.explain(&w.writer, &ctx, mask, wf.ruleIndex(name).?);
     return w.written();
 }
 

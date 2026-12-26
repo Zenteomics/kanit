@@ -397,8 +397,7 @@ pub fn printJson(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
     try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .run = total.run, .take = total.take, .reuse = total.reuse, .from = ctx.from, .rules = list.items, .undeclared_changed = undeclared }, .{})});
 }
 
-pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []const u8) !bool {
-    const i = ctx.wf.findRule(token) orelse return false;
+pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !void {
     const ds = try ctx.decideAll(mask);
     const d = ds[i];
     const r = &ctx.wf.rules[i];
@@ -409,7 +408,7 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []co
         try w.print("{s} (rule {s}): {s} ({s})\n", .{ ctx.names.word[i], name, if (d.run) "runs" else "is reused", d.reason });
     const e = ctx.st.data.rules.map.get(name) orelse {
         for (try named.find(ctx.gpa, ctx.a, ctx.wf, ctx.g, i)) |p| if (p.exists) try w.print("  undeclared: {s}\n", .{p.path});
-        return true;
+        return;
     };
     const here = sys.cwd(ctx.a) catch "";
     const attempt = if (here.len > 1 and e.attempt.len > here.len + 1 and std.mem.startsWith(u8, e.attempt, here) and e.attempt[here.len] == '/') e.attempt[here.len + 1 ..] else e.attempt;
@@ -465,7 +464,6 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, token: []co
     for (try named.sinceRun(&ctx.folders, ctx.a, ctx.wf, ctx.g, i, e.attempt, e.finished)) |p|
         try w.print("  undeclared: {s}{s}\n", .{ p.path, if (p.changed) ", changed since it ran" else "" });
     for (ctx.g.parents[i]) |p| if (ds[p].run) try w.print("  producer runs: {s} ({s})\n", .{ ctx.wf.rules[p].name, ds[p].reason });
-    return true;
 }
 
 const Finding = struct { rule: usize, kind: []const u8, path: ?[]const u8 = null };

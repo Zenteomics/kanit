@@ -2,7 +2,7 @@ kanit compares recorded rule keys and output identities to decide what to reuse.
 
 ## Plan, explain, run
 
-`kanit plan` prints the decision for every selected rule; `kanit explain` shows one rule's key part by part; `kanit run` acts on the same decisions. A rule is reused only for one reason, `unchanged`. It runs for any of these:
+`kanit plan` prints the decision for every selected rule; `kanit explain` shows one rule's key part by part, and takes a file the rule writes as well as its name; `kanit run` acts on the same decisions. A rule is reused only for one reason, `unchanged`. It runs for any of these:
 
 - `no completed record`: the rule has no retained successful record, for example because it never completed or the dispatch journal marks it unfinished after a crash. A failed rerun can retain an earlier successful record and restore its outputs.
 - `last attempt failed: REASON`: the same, and the rule failed in the newest launch that ran anything.

@@ -13,7 +13,7 @@ kanit <command> [options]
 
 WORKFLOW defaults to `workflow.toml` in the current directory, the file `kanit init` writes. The working directory is the directory of the workflow file, or `-d DIR`. Commands that only read records (`watch`, `status`, `logs`, `report`, `control`, `clean`) take the workflow path only to find that directory, and work without it from inside the working directory. `--target` applies to the commands that read the workflow.
 
-RULE, wherever a command or option takes one, is a rule's name or its step and sample as `STEP/SAMPLE`, such as `align/S2` for the rule `S2__align`. A rule has a sample when `kanit prepare` wrote it for a sample-sheet row, when its name has the form `SAMPLE__STEP`, or when it sets `sample`; a step and sample that two rules share names neither of them, so use their names. `graph --why` takes two of them: `--why trim/S1:count/S1`.
+RULE, wherever a command or option takes one, is a rule's name or its step and sample as `STEP/SAMPLE`, such as `align/S2` for the rule `S2__align`. A rule has a sample when `kanit prepare` wrote it for a sample-sheet row, when its name has the form `SAMPLE__STEP`, or when it sets `sample`; a step and sample that two rules share names neither of them, so use their names. `explain` and `logs` also take the path of a file the rule writes: an output, its log, its benchmark or a diagnostic. It is read from the current directory first, then as the workflow spells it. A rule of the same name comes first, so write `./NAME` for the file. `graph --why` takes two of them: `--why trim/S1:count/S1`.
 
 An option's value is the next word, or follows `=` in the same word, as in `--launch=ID`; an empty word is never taken as a value, nor is a word that starts with `-`, except `-` alone and a word that starts with `-` and a digit, such as `-1`. After `--`, every word is the workflow or an argument, even one that starts with `-`. `-d` must name a directory, and WORKFLOW a file. `--launch ID` takes a launch ID, as `status --history` lists them, never a path.
 
@@ -81,7 +81,7 @@ On standard error, `plan` notes each rule that is reused although a file its com
 ## explain
 
 ```text
-kanit explain [WORKFLOW] RULE [options]
+kanit explain [WORKFLOW] RULE|PATH [options]
 ```
 
 Shows one rule's decision. For a rule that has a record and whose producers do not run, it also shows each part of its key against the record: `command`, `environment`, `request`, `writes`, `inputs`, `producers` and `engine key`, each `same` or `changed`, then what changed: the environment variables, the request, the inputs with their old and new identities, or the producers that run. It also lists the existing files that the command names and the rule does not declare, with those that changed since the rule ran. It takes the options of `plan` that change a decision: `--rerun`, `--rerun-rule`, `--input-manifest`, `--pass-env` and `--threads`.
@@ -183,7 +183,7 @@ Prints the summary of the newest launch, or `--launch ID`, while it runs or afte
 ## logs
 
 ```text
-kanit logs [WORKFLOW] [RULE] [options]
+kanit logs [WORKFLOW] [RULE|PATH] [options]
 ```
 
 Prints the standard output and error of the rule's newest attempt, then, without `--stdout` or `--stderr`, the [diagnostics](Writing-Workflows.md#diagnostics) it kept if it failed. Without RULE it prints every failed attempt of the newest launch, or of `--launch ID`. Each stream opens with one line naming it, the rule, the attempt, how it ended and the stream's size, such as `stderr  align/S2  attempt 1  failed, exit 2  1.2 KiB`, or `(empty)`; one stream of one rule prints without it; `--follow` prints the streams as they grow until the attempt ends, or its launch stops running, then the diagnostics. With `--follow` and neither `--launch` nor `--attempt`, a rule that the running launch has yet to start is waited for, and its new attempt is followed; one that the launch reuses or blocks shows its newest recorded attempt.

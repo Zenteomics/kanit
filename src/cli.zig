@@ -8,6 +8,7 @@ const std = @import("std");
 const workflow = @import("workflow.zig");
 const views = @import("views.zig");
 const logs = @import("logs.zig");
+const find = @import("find.zig");
 const clean = @import("clean.zig");
 const run = @import("run.zig");
 const term = @import("term.zig");
@@ -156,17 +157,20 @@ pub const commands = [_]Command{
     },
     .{
         .name = "explain",
-        .args = "[WORKFLOW] RULE [options]",
+        .args = "[WORKFLOW] RULE|PATH [options]",
         .summary = "show why one rule would run, part by part",
         .group = .write,
         .about =
         \\Shows the decision for RULE. For a rule with a record whose producers do not
         \\run, it also compares each part of its key with the record (command,
         \\environment, request, writes, inputs, producers, engine key) and says what
-        \\changed.
+        \\changed. PATH is a file that a rule writes, and stands for that rule.
         ,
         .options = &rerun_opts,
-        .examples = "kanit explain workflow.toml align/S1",
+        .examples =
+        \\kanit explain workflow.toml align/S1
+        \\kanit explain results/S1.bam
+        ,
     },
     .{
         .name = "graph",
@@ -312,15 +316,16 @@ pub const commands = [_]Command{
     },
     .{
         .name = "logs",
-        .args = "[WORKFLOW] [RULE] [options]",
+        .args = "[WORKFLOW] [RULE|PATH] [options]",
         .summary = "print the output of a rule's newest attempt",
         .group = .watch,
         .common = .workdir,
         .about =
         \\Prints the standard output and error of RULE's newest attempt: in the newest
         \\launch that ran it, else the attempt recorded for it. Without RULE it prints
-        \\the failed attempts of the newest launch. Each stream opens with a line that
-        \\names the rule, the attempt, how it ended and the stream's size.
+        \\the failed attempts of the newest launch. PATH is a file that a rule writes,
+        \\and stands for that rule. Each stream opens with a line that names the rule,
+        \\the attempt, how it ended and the stream's size.
         ,
         .options = &.{
             .{ .flag = "--stdout", .desc = "standard output only" },
@@ -335,6 +340,7 @@ pub const commands = [_]Command{
         \\kanit logs align/S1 -n 20
         \\kanit logs align_s1 --stderr --follow
         \\kanit logs trim_s4 --attempt 1
+        \\kanit logs results/S1.bam
         ,
     },
     .{
@@ -643,7 +649,7 @@ pub const Parser = struct {
     }
 
     pub fn unknownRule(p: Parser, wf: *const workflow.Workflow, prefix: []const u8, name: []const u8) !Exit {
-        if (try closestRule(p.a, wf, name)) |hint| return p.fail("{s}{s}: no such rule; did you mean '{s}'?", .{ prefix, name, hint });
+        if (try find.closest(p.a, wf, name)) |hint| return p.fail("{s}{s}: no such rule; did you mean '{s}'?", .{ prefix, name, hint });
         return p.fail("{s}{s}: no such rule", .{ prefix, name });
     }
 
@@ -660,12 +666,6 @@ fn threadCount(text: []const u8) ?u32 {
     for (text) |ch| if (!std.ascii.isDigit(ch)) return null;
     const n = std.fmt.parseInt(u32, text, 10) catch return null;
     return if (n >= 1) n else null;
-}
-
-pub fn closestRule(a: Allocator, wf: *const workflow.Workflow, name: []const u8) !?[]const u8 {
-    var names: std.ArrayList([]const u8) = .empty;
-    for (wf.rules) |r| try names.append(a, r.name);
-    return workflow.closest(names.items, name);
 }
 
 fn envName(name: []const u8) bool {

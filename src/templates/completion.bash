@@ -78,10 +78,8 @@ _kanit() {
         COMPREPLY=()
     elif { [ "$cmd" = explain ] || [ "$cmd" = logs ]; } && [ ${#words[@]} = 0 ]; then
         COMPREPLY=($(compgen -W "$(kanit __rules ${wf:+"$wf"} 2> /dev/null)" -- "$cur"))
-        if [ -z "$wf" ]; then
-            compopt -o filenames 2> /dev/null
-            mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -X "!*.toml" -- "$cur")
-        fi
+        compopt -o filenames 2> /dev/null
+        mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -- "$cur")
     elif [ "$cmd" = explain ] || [ "$cmd" = logs ]; then
         COMPREPLY=()
     else

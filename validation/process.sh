@@ -1530,6 +1530,11 @@ new logs-command
 } > wf.toml
 "$kanit" run wf.toml "${iso[@]}" -q -k > /dev/null 2>&1
 "$kanit" logs -d . speak/S1 --stdout > pair.txt
+"$kanit" logs p.txt --stdout > path.txt
+"$kanit" explain wf.toml p.txt > path-explain.txt
+"$kanit" logs speak_S1 2> typo.txt
+"$kanit" explain wf.toml nothing.txt 2>> typo.txt
+check "logs and explain take a file for the rule that writes it, and a near miss names the rule probably meant" 'cmp -s path.txt pair.txt && [ -s path.txt ] && grep -q "^speak/S1 (rule S1__speak): is reused" path-explain.txt && grep -q "unknown rule .speak_S1.; did you mean .speak/S1.?" typo.txt && grep -q "unknown rule .nothing.txt." typo.txt'
 "$kanit" logs -d . talk > both.txt
 "$kanit" logs -d . -n 1 > failed.txt
 "$kanit" logs wf.toml talk --stderr > err.txt
