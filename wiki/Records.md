@@ -95,6 +95,7 @@ Written when the launch ends, and printed by `kanit run` as one line. From the d
   "engine_key": 4,
   "launch": "20261107T060905.136-0b96682a",
   "status": "completed",
+  "exit_status": 0,
   "counts": {
     "completed": 25,
     "reused": 0,
@@ -123,6 +124,7 @@ Written when the launch ends, and printed by `kanit run` as one line. From the d
 ```
 
 - `status` is `completed`, `failed`, `stopped` (rules were stopped with `kanit control stop` and none failed), `interrupted` or `refused`.
+- `exit_status` is the status `kanit run` ended with ([exit statuses](Command-Reference.md#exit-statuses)). It is `null` while a launch runs and for one that is unfinished.
 - `error` holds the reason a launch was refused or stopped, or `null`.
 - `engine_cost` is the CPU time and peak memory of the engine itself.
 - A refused launch counts every selected rule as `not_started`.

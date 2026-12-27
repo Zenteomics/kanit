@@ -1521,6 +1521,45 @@ wait $runner
 check "status --json describes a running launch, and control refuses a rule it does not run" 'jq -e ".v == 1 and .status == \"running\" and .counts.running == 1 and (.counts | has(\"not_started\")) and .finished == null and .failures == [] and .changed_outputs == [] and .engine_key == 4 and (.engine | startswith(\"kanit \"))" running.json > /dev/null && [ $ctl_rc = 1 ] && grep -q "rule nosuch is not part of the running launch" ctl.txt'
 check "watch --once shows the running rule with its memory and last output, in the run log's columns" 'grep -qE "^  RUN +w " view.txt && grep -q working view.txt && grep -qE "[0-9] [KMG]iB / +64 MiB" view.txt && grep -qE "^  STATUS  STEP" view.txt'
 
+new wait
+{ header wait
+  rule w '[]' '["w.txt"]' '"echo working >&2; until [ -e go ]; do sleep 0.05; done; touch w.txt; exit $(cat go)"'
+  rule after '["w.txt"]' '["after.txt"]' '"touch after.txt"'
+} > wf.toml
+"$kanit" wait -d . 2> none.txt
+echo "none $?" > codes.txt
+n=0
+for how in ok fail interrupt stop kill; do
+  rm -f go
+  n=$((n + 1))
+  "$kanit" run wf.toml --no-isolation --rerun -q > "run-$how.txt" 2> /dev/null &
+  runner=$!
+  wait_until 100 '[ "$(ls .kanit/launches 2> /dev/null | wc -l)" = $n ] && grep -qs working "$(last_launch)/attempts/w/001/stderr.log"'
+  "$kanit" wait -d . --timeout 0 > /dev/null 2> "look-$how.txt"
+  look=$?
+  "$kanit" wait -d . > "wait-$how.txt" 2> "wait-$how.err" &
+  waiter=$!
+  case $how in
+    ok) echo 0 > go ;;
+    fail) echo 3 > go ;;
+    interrupt) kill -TERM $runner ;;
+    stop) "$kanit" control -d . stop w > /dev/null ;;
+    kill) kill -KILL $runner ;;
+  esac
+  wait $runner 2> /dev/null
+  rc=$?
+  wait $waiter
+  echo "$how $look $rc $?" >> codes.txt
+done
+"$kanit" run wf.toml --no-isolation --max-memory 1M -q > /dev/null 2>&1
+rc=$?
+"$kanit" wait -d . > /dev/null
+echo "refused $rc $?" >> codes.txt
+"$kanit" wait -d . --launch "$(ls .kanit/launches | head -1)" --json > first.json
+echo "first $?" >> codes.txt
+check "wait exits as the run did, with 124 when its time runs out and 1 for a killed engine" '[ "$(tr "\n" "," < codes.txt)" = "none 1,ok 124 0 0,fail 124 1 1,interrupt 124 130 130,stop 124 1 1,kill 124 137 1,refused 2 2,first 0," ] && grep -q "no launch recorded in" none.txt && grep -q "is still running$" look-ok.txt && jq -e ".status == \"completed\" and .exit_status == 0" first.json > /dev/null'
+check "wait says nothing until the launch ends, then prints the lines run printed" '[ ! -s wait-fail.err ] && [ "$(tail -n +2 wait-fail.txt)" = "$(cat run-fail.txt)" ] && [ "$(tail -n +2 wait-ok.txt)" = "$(cat run-ok.txt)" ] && grep -qE "^ +unfinished " wait-kill.txt'
+
 new logs-command
 { header logs
   rule talk '[]' '["t.txt"]' '"echo to-out; echo to-err >&2; touch t.txt"'

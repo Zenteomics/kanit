@@ -34,6 +34,7 @@ pub const prepare = @import("prepare.zig");
 pub const schedule = @import("schedule.zig");
 pub const names = @import("names.zig");
 pub const find = @import("find.zig");
+pub const wait = @import("wait.zig");
 pub const clock = @import("clock.zig");
 pub const log = @import("log.zig");
 pub const summary = @import("summary.zig");

@@ -180,6 +180,23 @@ Prints the summary of the newest launch, or `--launch ID`, while it runs or afte
 
 `--history` takes no `--launch`. With `--json` it prints an array of `{"launch", "status", "elapsed_s", "completed", "reused", "failed", "blocked", "cancelled", "error"}`.
 
+## wait
+
+```text
+kanit wait [WORKFLOW] [--timeout DURATION] [--launch ID] [--json] [--no-color]
+```
+
+Waits until the newest launch, or `--launch ID`, has ended, and says nothing until then ([wait](Watching-a-Launch.md#wait)). It then prints the launch's summary, as `status` does, and exits with the status its `kanit run` ended with. A launch that ended before is answered at once. One whose engine ended without recording its end, as when it was killed, exits 1.
+
+| Option       | Argument | Default | Meaning                                      |
+| ------------ | -------- | ------- | -------------------------------------------- |
+| `--timeout`  | DURATION | none    | wait at most this long; `0` only looks       |
+| `--launch`   | ID       | newest  | the launch to wait for                       |
+| `--json`     |          | off     | print `summary.json` instead of the text     |
+| `--no-color` |          | off     | no colors on a terminal                      |
+
+When the time of `--timeout` is over, `wait` says so on standard error and exits 124. The launch goes on.
+
 ## logs
 
 ```text
@@ -275,4 +292,7 @@ Run 'kanit help run' for its options.
 - `0`: success. For `run`, no rule failed, was blocked or was left unstarted; a rule stopped with `kanit control stop` that nothing depends on counts as `cancelled` and still allows 0.
 - `1`: `run` had a failed or blocked rule, or with `--check-reads` found an undeclared read, or was refused by changed outputs, an input manifest mismatch or another running launch; `verify` found a difference; `validate --inputs` found a missing input, `plan` a launch `run` would refuse, `plan --budget` a rule that does not fit, or `prepare --check` a change; a file could not be written; or there is nothing recorded to show or act on: no launch for `watch`, `status`, `report` or `control`, no attempt for `logs`, a launch that has ended or a rule it does not run for `control`, a launch holding the lock for `verify` or `clean`.
 - `2`: an invalid command line or workflow: an unknown command or option, a missing or invalid value, options that exclude each other, an argument the command does not take, a rule or target that does not exist, or a launch refused before it started: by the workflow or its budget, a missing input or image, an input manifest that cannot be read, or isolation that cannot be set up.
+- `124`: the time of `wait --timeout` was over before the launch ended.
 - `130`: `run` was interrupted, or cancelled with `kanit control cancel`.
+
+`wait` exits with the status of the launch it waited for.

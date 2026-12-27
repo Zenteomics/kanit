@@ -1,4 +1,4 @@
-While a launch runs, and after it ends, three commands show it: `watch` for the live view, `status` for its summary, and `logs` for a rule's output. They read the records in `.kanit/` from a separate process. Reading and drawing still use CPU, memory and I/O shared with the launch.
+While a launch runs, and after it ends, four commands follow it: `watch` for the live view, `status` for its summary, `wait` for its end, and `logs` for a rule's output. They read the records in `.kanit/` from a separate process. Reading and drawing still use CPU, memory and I/O shared with the launch.
 
 ## The live view
 
@@ -143,6 +143,20 @@ LAUNCH                         STATUS         ELAPSED  COMPLETED  REUSED  FAILED
 ```
 
 Each column counts the launch's rules with that status; `CANCELLED` also counts the rules it never started. `--json` prints the same rows as a JSON array. A launch that ended with an error shows it at the end of its line. The newest launch shows `running` while a run holds the working directory's lock; a launch whose engine ended without recording its end, as when killed, shows `unfinished`.
+
+## wait
+
+`kanit wait` is for scripts, and for anyone who wants the outcome rather than the view. It says nothing while the newest launch runs, then prints its summary and exits with the status its `kanit run` ended with:
+
+```sh
+nohup kanit run > run.log 2>&1 &
+# later, from another shell
+kanit wait && kanit report --methods -o methods.txt
+```
+
+- A launch that ended before is answered at once. When the wait is over, the next `kanit run` can start.
+- `--timeout 30m` waits at most that long and then exits 124; `--timeout 0` only looks. The launch goes on either way.
+- In the script that starts the launch, use the shell's own `wait $!` instead. A launch needs a moment to appear, so `kanit wait` right after `kanit run &` may still answer for the one before.
 
 ## logs
 

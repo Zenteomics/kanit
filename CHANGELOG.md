@@ -8,8 +8,10 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- **Waiting for a launch** (`wait`): says nothing while the newest launch runs, then prints its summary and exits with the status its `run` ended with. `--timeout` limits the wait, and exits with 124 when it is over.
 - **Rules by file** (`explain PATH`, `logs PATH`): a file that a rule writes stands for that rule. For a file that no rule writes, the answer says whether a rule reads it or which rule writes beside it.
 - **Registry digests** (`report --methods`): each image is named with its digest in the registry, so that a reader can pull the same one.
+- **Exit status** (`summary.json`, `run --json`): `exit_status` is the status `run` ended with.
 
 ### Changed
 

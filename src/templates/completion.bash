@@ -5,7 +5,7 @@ _kanit() {
     cur=${COMP_WORDS[COMP_CWORD]}
     prev=${COMP_WORDS[COMP_CWORD-1]}
     cmd=${COMP_WORDS[1]}
-    local commands="init prepare schema validate plan explain graph run control watch status logs report verify clean completion help version"
+    local commands="init prepare schema validate plan explain graph run control watch status wait logs report verify clean completion help version"
     if [ "$COMP_CWORD" = 1 ]; then
         COMPREPLY=($(compgen -W "$commands" -- "$cur"))
         return
@@ -60,6 +60,7 @@ _kanit() {
         verify) opts="$opts -t --target --content --json" ;;
         watch) opts="$opts --once --interval --launch --no-color" ;;
         status) opts="$opts --history --json --launch --no-color" ;;
+        wait) opts="$opts --timeout --launch --json --no-color" ;;
         report) opts="$opts --launch --format --json --bottlenecks --suggest --compare --methods -o --output" ;;
         logs) opts="$opts --launch --attempt --stdout --stderr -n --lines -f --follow" ;;
         clean) opts="$opts --keep --previous --intermediates --step --dry-run" ;;

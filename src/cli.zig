@@ -315,6 +315,30 @@ pub const commands = [_]Command{
         ,
     },
     .{
+        .name = "wait",
+        .args = "[WORKFLOW] [options]",
+        .summary = "wait until the launch ends, and exit as its run did",
+        .group = .watch,
+        .common = .workdir,
+        .about =
+        \\Says nothing while the newest launch of the working directory runs. Once it
+        \\has ended, prints its summary and exits with the status its kanit run ended
+        \\with: 0, 1, 2 or 130. A launch that ended before is answered at once, and one
+        \\whose engine died exits 1. With --timeout it stops waiting after DURATION
+        \\and exits 124; the launch goes on.
+        ,
+        .options = &.{
+            .{ .flag = "--timeout DURATION", .desc = "wait at most this long, such as 30m; 0 only looks" },
+            .{ .flag = "--launch ID", .desc = "a launch other than the newest" },
+            .{ .flag = "--json", .desc = "print summary.json instead of the text" },
+            .{ .flag = "--no-color", .desc = "no colors on a terminal (as does NO_COLOR)" },
+        },
+        .examples =
+        \\kanit wait && kanit report --methods -o methods.txt
+        \\kanit wait --timeout 30m
+        ,
+    },
+    .{
         .name = "logs",
         .args = "[WORKFLOW] [RULE|PATH] [options]",
         .summary = "print the output of a rule's newest attempt",
@@ -1062,6 +1086,33 @@ pub const Watch = struct {
             return 2;
         }
         return 0;
+    }
+};
+
+pub const Wait = struct {
+    common: Common = .{},
+    launch: ?[]const u8 = null,
+    timeout_s: ?u64 = null,
+    timeout: []const u8 = "",
+    json: bool = false,
+    color: bool = true,
+
+    pub fn parse(self: *Wait, p: Parser, args: Args) !?Exit {
+        if (try p.words(args, &self.common, self)) |e| return e;
+        return p.extraArgs(&self.common);
+    }
+
+    fn option(self: *Wait, p: Parser, arg: []const u8, value: ?[]const u8) !usize {
+        const eq = std.mem.eql;
+        if (eq(u8, arg, "--launch")) return launchValue(p, arg, value, &self.launch);
+        if (eq(u8, arg, "--timeout")) {
+            const v = value orelse return p.missing(arg);
+            self.timeout_s = if (zeroDuration(v)) 0 else workflow.parseDuration(v) orelse return p.invalid(arg, v, "use a duration such as 90s, 30m or 2h, or 0");
+            self.timeout = v;
+            return 2;
+        }
+        if (eq(u8, arg, "--json")) self.json = true else if (eq(u8, arg, "--no-color")) self.color = false else return 0;
+        return 1;
     }
 };
 

@@ -56,6 +56,9 @@ const Line = struct {
         } else if (eq(u8, name, "watch") or eq(u8, name, "status")) blk: {
             var v: cli.Watch = .{ .summary = eq(u8, name, "status") };
             break :blk try v.parse(p, rest);
+        } else if (eq(u8, name, "wait")) blk: {
+            var v: cli.Wait = .{};
+            break :blk try v.parse(p, rest);
         } else if (eq(u8, name, "report")) blk: {
             var v: cli.Report = .{};
             break :blk try v.parse(p, rest);
@@ -233,6 +236,9 @@ test "[failure] - [command line]: each command takes the words its usage names a
     try expectRefused(&.{"explain"}, "kanit: explain needs a rule name\n");
     try expectRefused(&.{ "explain", "wf.toml", "a", "b" }, "kanit: explain takes one rule name\n");
     try expectRefused(&.{ "logs", "--follow" }, "kanit: --follow needs a rule name\n");
+    try expectRefused(&.{ "wait", "a.toml", "b" }, "kanit: unexpected argument 'b'; run 'kanit help wait' for the usage\n");
+    try expectRefused(&.{ "wait", "--timeout", "soon" }, "kanit: --timeout: invalid value 'soon' (use a duration such as 90s, 30m or 2h, or 0)\n");
+    try expectAccepted(&.{ "wait", "a.toml", "--timeout=0", "--launch", "L1", "--json" });
     try expectRefused(&.{ "logs", "--attempt", "2" }, "kanit: --attempt needs a rule name\n");
     try expectRefused(&.{ "logs", "wf.toml", "a", "b" }, "kanit: logs takes one rule name\n");
     try expectRefused(&.{ "control", "stop" }, "kanit: control needs: stop RULE, retry RULE, or cancel\n");

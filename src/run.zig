@@ -2867,6 +2867,7 @@ const Summary = struct {
     engine_key: u32 = state.engine_key,
     launch: []const u8,
     status: []const u8,
+    exit_status: u8,
     counts: struct { completed: usize = 0, reused: usize = 0, failed: usize = 0, blocked: usize = 0, cancelled: usize = 0, not_started: usize = 0, running: usize = 0, waiting: usize = 0, pending: usize = 0 },
     selected: usize,
     elapsed_s: f64,
@@ -2926,6 +2927,7 @@ const Refusal = struct {
             .engine = self.engine,
             .launch = self.launch,
             .status = "refused",
+            .exit_status = @intFromEnum(outcome),
             .counts = .{ .not_started = self.selected },
             .selected = self.selected,
             .elapsed_s = @as(f64, @floatFromInt(sys.monoNs() - self.t0)) / 1e9,
@@ -3579,6 +3581,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             .interrupted => "interrupted",
             else => "failed",
         },
+        .exit_status = @intFromEnum(outcome),
         .counts = .{
             .completed = counts[@intFromEnum(Status.completed)],
             .reused = counts[@intFromEnum(Status.reused)],

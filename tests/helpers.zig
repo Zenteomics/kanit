@@ -98,6 +98,19 @@ pub fn expectInvalid(text: []const u8, needle: []const u8) !void {
 
 pub const head = "[workflow]\nname = \"t\"\nversion = \"1\"\n\n";
 
+pub const refused = "{\"status\":\"refused\",\"counts\":{\"not_started\":2}}";
+
+pub fn launches(s: *Scratch, summaries: []const ?[]const u8) ![]const u8 {
+    const rec = try s.dir(".kanit");
+    _ = try s.dir(".kanit/launches");
+    for (summaries, 1..) |summary, n| {
+        var buf: [64]u8 = undefined;
+        _ = try s.dir(try std.fmt.bufPrint(&buf, ".kanit/launches/L{d}", .{n}));
+        if (summary) |t| _ = try s.file(try std.fmt.bufPrint(&buf, ".kanit/launches/L{d}/summary.json", .{n}), t);
+    }
+    return rec;
+}
+
 // --- Recorded results ---
 
 const Keys = struct {

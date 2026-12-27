@@ -84,6 +84,7 @@ leaks run -q --rerun --max-threads 2 --max-memory 1G
 leaks status
 leaks status --history
 leaks watch --once
+leaks wait
 leaks report
 leaks report --format json
 leaks report --format html -o page.html
@@ -165,7 +166,7 @@ commands_for() {
     */events.jsonl) echo "status|report --bottlenecks|report --format html|watch --once" ;;
     */record.json) echo "report|report --suggest|report --format html|run workflow.toml -d $next --from . --no-isolation -q" ;;
     */launch.json) echo "status|report --format html|report --methods" ;;
-    */summary.json) echo "status|status --history|report" ;;
+    */summary.json) echo "status|status --history|wait --timeout 0|report" ;;
     */versions.json) echo "report --methods|report --methods --format json" ;;
     manifest.json) echo "plan --input-manifest manifest.json" ;;
   esac

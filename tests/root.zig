@@ -42,6 +42,7 @@ test {
     testing.refAllDecls(kanit.schedule);
     testing.refAllDecls(kanit.names);
     testing.refAllDecls(kanit.find);
+    testing.refAllDecls(kanit.wait);
     testing.refAllDecls(kanit.clock);
     testing.refAllDecls(kanit.log);
     testing.refAllDecls(kanit.summary);
@@ -57,6 +58,7 @@ test {
     _ = @import("test_schedule.zig");
     _ = @import("test_names.zig");
     _ = @import("test_find.zig");
+    _ = @import("test_wait.zig");
     _ = @import("test_log.zig");
     _ = @import("test_flat.zig");
 }

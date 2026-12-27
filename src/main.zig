@@ -104,7 +104,7 @@ fn dispatch(ctx: Ctx, cmd: []const u8, rest: []const [:0]const u8) !Exit {
     return if ((eq(u8, cmd, "version") or eq(u8, cmd, "--version")) and rest.len > 0) fail("version takes no arguments; run kanit version", .{}) else if (eq(u8, cmd, "version") or eq(u8, cmd, "--version")) blk: {
         try out(ctx.io, "kanit {s}\n", .{kanit.version});
         break :blk .ok;
-    } else if (eq(u8, cmd, "help") or eq(u8, cmd, "--help") or eq(u8, cmd, "-h")) try cmdHelp(ctx, rest) else if (eq(u8, cmd, "validate")) try cmdValidate(ctx, rest) else if (eq(u8, cmd, "graph")) try cmdGraph(ctx, rest) else if (eq(u8, cmd, "plan") or eq(u8, cmd, "dry-run")) try cmdPlan(ctx, rest) else if (eq(u8, cmd, "explain")) try cmdExplain(ctx, rest) else if (eq(u8, cmd, "verify")) try cmdVerify(ctx, rest) else if (eq(u8, cmd, "run")) try cmdRun(ctx, rest) else if (eq(u8, cmd, "watch")) try cmdWatch(ctx, rest, false) else if (eq(u8, cmd, "status")) try cmdWatch(ctx, rest, true) else if (eq(u8, cmd, "report")) try cmdReport(ctx, rest) else if (eq(u8, cmd, "clean")) try cmdClean(ctx, rest) else if (eq(u8, cmd, "logs")) try cmdLogs(ctx, rest) else if (eq(u8, cmd, "init")) try cmdInit(ctx, rest) else if (eq(u8, cmd, "schema")) try cmdSchema(ctx, rest) else if (eq(u8, cmd, "prepare")) try cmdPrepare(ctx, rest) else if (eq(u8, cmd, "control")) try cmdControl(ctx, rest) else if (eq(u8, cmd, "completion")) try cmdCompletion(ctx, rest) else if (eq(u8, cmd, "__rules")) try cmdRules(ctx, rest) else if (eq(u8, cmd, "__hold")) hold(ctx.a, rest) else if (eq(u8, cmd, "__netns")) netns(rest) else if (eq(u8, cmd, "__guard")) guard(ctx.a) else ctx.parser().unknownCommand();
+    } else if (eq(u8, cmd, "help") or eq(u8, cmd, "--help") or eq(u8, cmd, "-h")) try cmdHelp(ctx, rest) else if (eq(u8, cmd, "validate")) try cmdValidate(ctx, rest) else if (eq(u8, cmd, "graph")) try cmdGraph(ctx, rest) else if (eq(u8, cmd, "plan") or eq(u8, cmd, "dry-run")) try cmdPlan(ctx, rest) else if (eq(u8, cmd, "explain")) try cmdExplain(ctx, rest) else if (eq(u8, cmd, "verify")) try cmdVerify(ctx, rest) else if (eq(u8, cmd, "run")) try cmdRun(ctx, rest) else if (eq(u8, cmd, "watch")) try cmdWatch(ctx, rest, false) else if (eq(u8, cmd, "status")) try cmdWatch(ctx, rest, true) else if (eq(u8, cmd, "wait")) try cmdWait(ctx, rest) else if (eq(u8, cmd, "report")) try cmdReport(ctx, rest) else if (eq(u8, cmd, "clean")) try cmdClean(ctx, rest) else if (eq(u8, cmd, "logs")) try cmdLogs(ctx, rest) else if (eq(u8, cmd, "init")) try cmdInit(ctx, rest) else if (eq(u8, cmd, "schema")) try cmdSchema(ctx, rest) else if (eq(u8, cmd, "prepare")) try cmdPrepare(ctx, rest) else if (eq(u8, cmd, "control")) try cmdControl(ctx, rest) else if (eq(u8, cmd, "completion")) try cmdCompletion(ctx, rest) else if (eq(u8, cmd, "__rules")) try cmdRules(ctx, rest) else if (eq(u8, cmd, "__hold")) hold(ctx.a, rest) else if (eq(u8, cmd, "__netns")) netns(rest) else if (eq(u8, cmd, "__guard")) guard(ctx.a) else ctx.parser().unknownCommand();
 }
 
 fn out(io: std.Io, comptime fmt: []const u8, args: anytype) !void {
@@ -743,6 +743,26 @@ fn cmdWatch(c: Ctx, args: []const [:0]const u8, summary: bool) !Exit {
     const style: kanit.log.Style = .{ .color = color, .marks = kanit.log.marksFor(c.env), .cols = if (term.isTerminal(1)) term.size(1).cols else 0 };
     const ok = if (summary) try monitor.status(c.gpa, c.io, dir, !json, style) else try monitor.watch(c.gpa, c.io, dir, once, interval, style);
     return if (ok) .ok else .failed;
+}
+
+fn cmdWait(c: Ctx, args: []const [:0]const u8) !Exit {
+    var wa: cli.Wait = .{};
+    if (try wa.parse(c.parser(), args)) |e| return e;
+    const root = (try rootOf(c, &wa.common)) orelse return .usage;
+    const rec = try kanit.records.recordsDir(c.a, root);
+    const named = if (wa.launch == null) null else (try monitor.findLaunch(c.gpa, c.a, root, wa.launch)) orelse return .failed;
+    const dir = switch (try kanit.wait.launch(c.gpa, c.a, rec, named, wa.timeout_s)) {
+        .none => return failed("no launch recorded in {s}; kanit run starts one", .{rec}),
+        .running => |dir| {
+            const after = if (wa.timeout_s.? == 0) "" else try std.fmt.allocPrint(c.a, " after {s}{s}", .{ wa.timeout, if (std.ascii.isDigit(wa.timeout[wa.timeout.len - 1])) " s" else "" });
+            if (dir) |d| std.debug.print("kanit: launch {s} is still running{s}\n", .{ std.fs.path.basename(d), after }) else std.debug.print("kanit: a kanit command is still at work in {s}{s}, and its launch has not started\n", .{ root, after });
+            return @enumFromInt(kanit.wait.out_of_time);
+        },
+        .ended => |dir| dir,
+    };
+    const style: kanit.log.Style = .{ .color = wa.color and term.colorOn(1, c.env), .marks = kanit.log.marksFor(c.env), .cols = if (term.isTerminal(1)) term.size(1).cols else 0 };
+    if (!try monitor.status(c.gpa, c.io, dir, !wa.json, style)) return .failed;
+    return @enumFromInt((try kanit.wait.exitStatus(c.gpa, dir)) orelse @intFromEnum(Exit.failed));
 }
 
 fn resolveLaunch(c: Ctx, rec: []const u8, name: []const u8) !?[]const u8 {

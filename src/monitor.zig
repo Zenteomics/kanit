@@ -228,6 +228,7 @@ fn runningJson(gpa: Allocator, dir: []const u8, status_text: []const u8) !bool {
         .engine_key = tr.engine_key,
         .launch = std.fs.path.basename(dir),
         .status = status_text,
+        .exit_status = @as(?u8, null),
         .counts = .{
             .completed = tr.count(.completed),
             .reused = tr.count(.reused),
