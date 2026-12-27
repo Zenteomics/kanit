@@ -174,6 +174,31 @@ pub fn latestLaunch(gpa: Allocator, a: Allocator, records: []const u8) !?[]const
     return try std.fs.path.join(a, &.{ records, "launches", names[names.len - 1] });
 }
 
+pub const Ran = struct { dir: []const u8, refused: ?[]const u8 = null };
+
+pub fn lastThatRan(gpa: Allocator, a: Allocator, records: []const u8) !?Ran {
+    const names = try launchNames(gpa, a, records);
+    var i = names.len;
+    while (i > 0) {
+        i -= 1;
+        const dir = try std.fs.path.join(a, &.{ records, "launches", names[i] });
+        if (try wasRefused(gpa, dir)) continue;
+        return .{ .dir = dir, .refused = if (i + 1 < names.len) try std.fs.path.join(a, &.{ records, "launches", names[names.len - 1] }) else null };
+    }
+    return if (names.len > 0) .{ .dir = try std.fs.path.join(a, &.{ records, "launches", names[names.len - 1] }) } else null;
+}
+
+fn wasRefused(gpa: Allocator, dir: []const u8) !bool {
+    const Status = struct { status: []const u8 = "" };
+    const path = try std.fs.path.join(gpa, &.{ dir, "summary.json" });
+    defer gpa.free(path);
+    const text = sys.readFile(gpa, path) catch |err| return if (err == error.OutOfMemory) err else false;
+    defer gpa.free(text);
+    const v = std.json.parseFromSlice(Status, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| return if (err == error.OutOfMemory) err else false;
+    defer v.deinit();
+    return std.mem.eql(u8, v.value.status, "refused");
+}
+
 pub fn attemptNames(gpa: Allocator, a: Allocator, rule_dir: []const u8) !?[]const []const u8 {
     const names = try a.dupe([]const u8, (try sys.dirNames(gpa, a, rule_dir)) orelse return null);
     std.mem.sort([]const u8, names, {}, struct {

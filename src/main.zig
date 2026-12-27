@@ -605,7 +605,7 @@ fn cmdLogs(c: Ctx, args: []const [:0]const u8) !Exit {
     const root = (try rootOf(c, &la.common)) orelse return .usage;
     const rec = try kanit.records.recordsDir(c.a, root);
     if (opts.launch) |id| if (!sys.exists(c.gpa, try std.fs.path.join(c.a, &.{ rec, "launches", id }))) return failed("no launch {s} recorded in {s}", .{ id, rec });
-    const named = if (opts.launch) |id| try std.fs.path.join(c.a, &.{ rec, "launches", id }) else try kanit.records.latestLaunch(c.gpa, c.a, rec);
+    const named = if (opts.launch) |id| try std.fs.path.join(c.a, &.{ rec, "launches", id }) else if (try kanit.records.lastThatRan(c.gpa, c.a, rec)) |ran| ran.dir else null;
     const heading: kanit.logs.Heading = .{ .word = la.rule, .color = term.colorOn(1, c.env) };
     if (la.rule.len == 0) {
         const launch_dir = named orelse return failed("no launch recorded in {s}; kanit run starts one", .{rec});
@@ -739,8 +739,16 @@ fn cmdWatch(c: Ctx, args: []const [:0]const u8, summary: bool) !Exit {
         try w.interface.flush();
         return .ok;
     }
-    const dir = (try monitor.findLaunch(c.gpa, c.a, root, launch)) orelse return .failed;
+    const newest = (try monitor.findLaunch(c.gpa, c.a, root, launch)) orelse return .failed;
     const style: kanit.log.Style = .{ .color = color, .marks = kanit.log.marksFor(c.env), .cols = if (term.isTerminal(1)) term.size(1).cols else 0 };
+    var dir = newest;
+    if (launch == null and !json) if (try kanit.records.lastThatRan(c.gpa, c.a, try kanit.records.recordsDir(c.a, root))) |ran| if (ran.refused) |refused| {
+        dir = ran.dir;
+        if (summary) {
+            _ = try monitor.status(c.gpa, c.io, refused, true, style);
+            try out(c.io, "\n", .{});
+        } else std.debug.print("kanit: launch {s} was refused; this is {s}, the last one that ran\n", .{ std.fs.path.basename(refused), std.fs.path.basename(dir) });
+    };
     const ok = if (summary) try monitor.status(c.gpa, c.io, dir, !json, style) else try monitor.watch(c.gpa, c.io, dir, once, interval, style);
     return if (ok) .ok else .failed;
 }

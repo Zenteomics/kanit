@@ -180,6 +180,8 @@ Prints the summary of the newest launch, or `--launch ID`, while it runs or afte
 
 `--history` takes no `--launch`. With `--json` it prints an array of `{"launch", "status", "elapsed_s", "completed", "reused", "failed", "blocked", "cancelled", "error"}`.
 
+When the newest launch was refused, `status` prints its summary and then that of the last launch that ran. `--json` prints the newest one only.
+
 ## wait
 
 ```text

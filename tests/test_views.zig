@@ -905,3 +905,30 @@ test "[unit] - [watch]: i shows the selected rule's request and its live memory"
     const memory = lineWith(out.written(), "  memory  ") orelse return error.TestUnexpectedResult;
     try testing.expect(std.mem.indexOf(u8, memory, "202 MiB now") != null);
 }
+
+test "[unit] - [records]: the last launch that ran is found behind those that were refused after it" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const refused = helpers.refused;
+    const Case = struct { summaries: []const ?[]const u8, ran: ?[]const u8, refused: ?[]const u8 = null };
+    for ([_]Case{
+        .{ .summaries = &.{}, .ran = null },
+        .{ .summaries = &.{refused}, .ran = "L1" },
+        .{ .summaries = &.{ refused, refused }, .ran = "L2" },
+        .{ .summaries = &.{ "{\"status\":\"failed\"}", refused, refused }, .ran = "L1", .refused = "L3" },
+        .{ .summaries = &.{ null, refused }, .ran = "L1", .refused = "L2" },
+        .{ .summaries = &.{ refused, null }, .ran = "L2" },
+        .{ .summaries = &.{ refused, "not JSON" }, .ran = "L2" },
+    }) |case| {
+        var s = try Scratch.init();
+        defer s.deinit();
+        const ran = try kanit.records.lastThatRan(testing.allocator, a, try helpers.launches(&s, case.summaries));
+        try testing.expectEqual(case.ran == null, ran == null);
+        if (case.ran) |id| try testing.expectEqualStrings(id, std.fs.path.basename(ran.?.dir));
+        if (ran) |r| {
+            try testing.expectEqual(case.refused == null, r.refused == null);
+            if (case.refused) |id| try testing.expectEqualStrings(id, std.fs.path.basename(r.refused.?));
+        }
+    }
+}

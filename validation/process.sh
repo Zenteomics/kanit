@@ -1559,6 +1559,10 @@ echo "refused $rc $?" >> codes.txt
 echo "first $?" >> codes.txt
 check "wait exits as the run did, with 124 when its time runs out and 1 for a killed engine" '[ "$(tr "\n" "," < codes.txt)" = "none 1,ok 124 0 0,fail 124 1 1,interrupt 124 130 130,stop 124 1 1,kill 124 137 1,refused 2 2,first 0," ] && grep -q "no launch recorded in" none.txt && grep -q "is still running$" look-ok.txt && jq -e ".status == \"completed\" and .exit_status == 0" first.json > /dev/null'
 check "wait says nothing until the launch ends, then prints the lines run printed" '[ ! -s wait-fail.err ] && [ "$(tail -n +2 wait-fail.txt)" = "$(cat run-fail.txt)" ] && [ "$(tail -n +2 wait-ok.txt)" = "$(cat run-ok.txt)" ] && grep -qE "^ +unfinished " wait-kill.txt'
+"$kanit" status -d . > status.txt
+"$kanit" status -d . --json > status.json
+"$kanit" watch -d . --once > view.txt 2> view.err
+check "after a refused launch, status shows it and the last one that ran, watch shows that one, and --json keeps to the newest" '[ "$(grep -cE "^ +launch +wait " status.txt)" = 2 ] && grep -qE "^ +refused +rule w needs " status.txt && grep -qE "^ +unfinished " status.txt && jq -e ".status == \"refused\" and .exit_status == 2" status.json > /dev/null && grep -q "was refused; this is .*, the last one that ran" view.err && grep -q unfinished view.txt'
 
 new logs-command
 { header logs

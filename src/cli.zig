@@ -300,6 +300,8 @@ pub const commands = [_]Command{
         \\--history lists the recent launches with their rules COMPLETED, REUSED,
         \\FAILED, BLOCKED and CANCELLED (stopped or never started).
         \\
+        \\When the newest launch was refused, the last one that ran follows it.
+        \\
         \\status exits 0 for any outcome it shows, and 1 when it has none to show: no
         \\launch, a summary that cannot be read, or a launch whose engine died.
         ,

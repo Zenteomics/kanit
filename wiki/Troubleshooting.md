@@ -87,7 +87,7 @@ kanit: workflow.toml: 4 problems
 
 ## Refused launches
 
-A refused launch stops before any rule runs. It still leaves a launch directory and a summary with status `refused` and the reason, which `kanit status` shows.
+A refused launch stops before any rule runs. It still leaves a launch directory and a summary with status `refused` and the reason, which `kanit status` shows above the last launch that ran.
 
 - `rule NAME requests N threads; the run allows M` and `rule NAME needs N MiB; the run allows M MiB`, which says `with its shared inputs` or `with its Podman client` where they count: One rule's request alone is larger than the budget, so it could never start. Raise `--max-threads` or `--max-memory`, or lower the request; `kanit plan --budget` finds every such rule before a launch.
 

@@ -15,6 +15,7 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ### Changed
 
+- **Refused launches** (`status`, `watch`, `logs`): when the newest launch was refused, `status` shows it and then the last one that ran, and `watch` and `logs` go to that one. `status --json` still prints the newest.
 - **Unknown rules** (`explain`, `logs`, `--rerun-rule`): the hint also compares the step and sample, so `trim_S30` suggests `trim/S30`.
 - **PATH** (`plan`, `run`, `explain`): it counts for the programs it finds, not for its text.
   - A repeated entry, a missing folder or a folder in front with programs that no rule uses runs nothing again. `plan` and `run` note such programs.

@@ -133,6 +133,8 @@ The summary is the same text off a terminal, without colors. With `--json`, `sta
 {"v":1,"engine":"kanit 0.9.2 sha256:...",...,"status":"running","counts":{"completed":10,...},...}
 ```
 
+After a launch that was refused, such as one with a missing input, `status` prints why, and below it the summary of the last launch that ran. `--json` keeps to the newest launch.
+
 `kanit status --history [N]` prints one line for each of the last N launches (default 10), newest first:
 
 ```text
