@@ -1,6 +1,6 @@
 .{
     .name = .kanit,
-    .version = "0.9.2",
+    .version = "0.9.3",
     .fingerprint = 0xa44a2c6e51175d9,
     .minimum_zig_version = "0.16.0",
     .dependencies = .{

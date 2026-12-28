@@ -6,22 +6,28 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-27
+
+A change of `PATH` no longer runs everything again: only the rules whose programs moved run. Scripts can wait for a launch and learn how it ended, and a file is enough to find the rule that wrote it. Workflows and records of 0.9.0 to 0.9.2 work as they are, and no rule runs again because of the update.
+
 ### Added
 
-- **Waiting for a launch** (`wait`): says nothing while the newest launch runs, then prints its summary and exits with the status its `run` ended with. `--timeout` limits the wait, and exits with 124 when it is over.
-- **Rules by file** (`explain PATH`, `logs PATH`): a file that a rule writes stands for that rule. For a file that no rule writes, the answer says whether a rule reads it or which rule writes beside it.
-- **Registry digests** (`report --methods`): each image is named with its digest in the registry, so that a reader can pull the same one.
-- **Exit status** (`summary.json`, `run --json`): `exit_status` is the status `run` ended with.
+- **Waiting for a launch** (`wait`): the new command says nothing until the newest launch has ended. Then it prints the summary and exits with the status the run ended with.
+  - With `--timeout`, it stops waiting after the given time and exits with status 124. The launch goes on.
+  - The guide says [when to use the shell's own `wait` instead](https://github.com/zenteomics/kanit/wiki/Watching-a-Launch#wait).
+- **Rules by file** (`explain`, `logs`): both commands take a file that a rule writes in place of the rule's name. For a file that no rule writes, the message names a rule that reads it or one that writes beside it.
+- **Registry digests** (`report --methods`): each image is listed with its digests in the registry, so readers can pull the same image.
+- **Exit status** (`summary.json`, `run --json`): the new field `exit_status` holds the status the run ended with.
 
 ### Changed
 
-- **Refused launches** (`status`, `watch`, `logs`): when the newest launch was refused, `status` shows it and then the last one that ran, and `watch` and `logs` go to that one. `status --json` still prints the newest.
-- **Unknown rules** (`explain`, `logs`, `--rerun-rule`): the hint also compares the step and sample, so `trim_S30` suggests `trim/S30`.
-- **PATH** (`plan`, `run`, `explain`): it counts for the programs it finds, not for its text.
-  - A repeated entry, a missing folder or a folder in front with programs that no rule uses runs nothing again. `plan` and `run` note such programs.
-  - When a program that a command or its script names is found elsewhere, the rule runs, and the reason names the program.
-  - Container rules no longer run again because of it, since they get the `PATH` of their image.
+- **PATH** (`plan`, `run`, `explain`): a rule runs again only when `PATH` finds another program that its command names. Before, any change of the text ran every rule again.
+  - The scripts that a command names count too, but not the scripts that those call in turn.
+  - `plan` and `run` note a program that moved when no reused rule names it.
+  - Container rules ignore your `PATH`, because they use the one of their image.
   - `--from` also takes results from a folder that ran under another `PATH`.
+- **Refused launches** (`status`, `watch`, `logs`): a refused launch no longer hides the work before it. `status` shows it first and then the last launch that ran, and `watch` and `logs` go to that one. `status --json` still prints the newest launch.
+- **Hints** (`explain`, `logs`, `--rerun-rule`): a mistyped rule is also compared with the steps and samples, so `trim_S30` suggests `trim/S30`.
 
 ## [0.9.2] - 2026-12-24
 
@@ -492,6 +498,7 @@ The first release: an engine for prepared graphs of file-producing rules on one 
   - Every attempt keeps its logs, request, result and cgroup counters.
   - `report` prints one row per attempt, and `report --bottlenecks` the critical path, waits and request sizing.
 
+[0.9.3]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.0
