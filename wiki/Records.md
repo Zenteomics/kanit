@@ -213,7 +213,7 @@ Rule events:
 - `task_blocked`, `task_reused`, `task_cancelling`: `rule`. `task_reused` has `taken` `true` when the result came from another run folder in this launch.
 - `task_timeout`: `rule`, `attempt`.
 - `output_preserved`: `rule`, `path`, `moved_to`, `bytes`.
-- `output_restored`: `rule`, `path`, `moved_from`, `bytes`, for an earlier output put back after an attempt that did not complete.
+- `output_restored`: `rule`, `path`, `moved_from`, `bytes`, for an earlier output put back after an attempt that did not complete, or that only checked an up-to-date rule's reads.
 - `undeclared_read`: `rule`, `path`, in a run with `--check-reads`: a file under the working directory the rule read without declaring it.
 - `output_failed`: `rule`, `path`, `moved_to`, `bytes`, for what an attempt that did not complete left at an output path, moved into its `failed/`.
 - `output_changed`, `output_identity_refreshed`: `rule`, `path`.

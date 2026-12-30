@@ -223,7 +223,7 @@ pub const commands = [_]Command{
             .{ .flag = "--from DIR", .desc = "take the results the run folder DIR already has" },
             .{ .flag = "--rerun", .desc = "run every selected rule, even when reusable" },
             .{ .flag = "--rerun-rule RULE", .desc = "run RULE even when reusable (repeatable)" },
-            .{ .flag = "--check-reads", .desc = "rerun one rule at a time, reporting undeclared reads" },
+            .{ .flag = "--check-reads", .desc = "rerun all, or --rerun-rule; report undeclared reads" },
             .{ .flag = "--input-manifest FILE", .desc = "check external inputs against digests first" },
             .{ .flag = "--pass-env NAME", .desc = "pass and key a variable; recorded, so not for secrets" },
             .{ .flag = "--threads STEP=N", .desc = "N threads for STEP's rules, this launch (repeatable)" },
@@ -413,8 +413,6 @@ pub const commands = [_]Command{
         \\stored digests, and stores a digest for every output that has none. It
         \\exits 1 on a difference, or when a selected rule has no record to check.
         ,
-        .options = &.{ .{ .flag = "--content", .desc = "also compare and store content digests" }, .{ .flag = "--json", .desc = "every finding and the counts as JSON" } },
-        .examples = "kanit verify workflow.toml --content",
     },
     .{
         .name = "clean",
@@ -955,7 +953,7 @@ pub const Run = struct {
         self.opts.pass_env = self.pass.items;
         self.opts.thread_overrides = self.threads.items;
         if (self.opts.rerun and self.opts.from != null) return p.fail(rerun_from, .{});
-        if (self.opts.check_reads and self.opts.from != null) return p.fail("--check-reads runs every rule, so --from has nothing to take; give one of them", .{});
+        if (self.opts.check_reads and self.opts.from != null and self.reruns.items.len == 0) return p.fail("--check-reads runs every rule, so --from has nothing to take; name the rules to check with --rerun-rule", .{});
         if (self.opts.slice != null and !self.opts.isolation)
             return p.fail("--slice places the run's scope, which --no-isolation does not make; give one of them", .{});
         return null;

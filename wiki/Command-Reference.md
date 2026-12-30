@@ -146,7 +146,7 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 - The [input manifest](Reuse-and-Resume.md#input-manifests) is a JSON object of absolute paths to `"sha256:<hex>"` digests, or to a digest with a stamp.
 - `--slice` places the run's scope, so it needs isolation: `run` refuses it with `--no-isolation`.
 - Without `--min-free-disk`, the floor is the smaller of 10 GiB and 5% of the working directory's file system ([Resources and scheduling](Resources-and-Scheduling.md)).
-- `--check-reads` runs the selected rules again, as `--rerun` does, one at a time ([Checking declared inputs](Running-Workflows.md#checking-declared-inputs)).
+- `--check-reads` runs the selected rules again, as `--rerun` does, or only those named with `--rerun-rule`, one at a time ([Checking declared inputs](Running-Workflows.md#checking-declared-inputs)).
 
 ## watch
 

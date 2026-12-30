@@ -10,6 +10,13 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 - **Paths without quotes** (`validate`, `prepare`, `run`): kanit names a declared path that stands in a command without quotes although it holds a space or a sign of the shell, such as `my reads/S1.fq`.
 
+### Changed
+
+- **Checking reads** (`--check-reads`):
+  - With `--rerun-rule`, only the named rules run, so checking one step of a large workflow takes as long as that step.
+  - A rule whose results were up to date gets its earlier outputs back, so nothing after it runs again.
+  - A temporary file that the command wrote itself no longer counts as an undeclared read.
+
 ### Fixed
 
 - **Notes about undeclared files** (`plan`, `run`): a file that kanit put back after a failed rerun no longer counts as changed.

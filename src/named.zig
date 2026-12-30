@@ -102,6 +102,11 @@ pub fn sinceRun(folders: *Folders, a: Allocator, wf: *const workflow.Workflow, g
     return out.items;
 }
 
+pub fn touched(folders: *Folders, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, i: usize, attempt: []const u8, finished: []const u8) !bool {
+    for (try sinceRun(folders, a, wf, g, i, attempt, finished)) |p| if (p.changed) return true;
+    return false;
+}
+
 const Recorded = struct {
     undeclared: []const Seen = &.{},
 

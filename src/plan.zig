@@ -19,6 +19,7 @@ const Allocator = std.mem.Allocator;
 pub const Decision = struct {
     run: bool,
     take: bool = false,
+    check: bool = false,
     reason: []const u8,
     key: ?state.Key = null,
 };
@@ -35,6 +36,7 @@ pub const Context = struct {
     engine_id: []const u8,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
+    checks: bool = false,
     held: []const bool = &.{},
     cut: ?state.Cutoff = null,
     environ: *const std.process.Environ.Map,
@@ -153,6 +155,11 @@ pub const Context = struct {
         return false;
     }
 
+    fn current(self: *Context, i: usize, e: *const state.Entry, k: *const state.Key) !bool {
+        if (self.rebuild.contains(i) or try state.reuseCheck(self.gpa, self.ids, e, k) != .reuse) return false;
+        return !try named.touched(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished);
+    }
+
     fn decide(self: *Context, i: usize, prior: []const Decision) !Decision {
         const r = &self.wf.rules[i];
         for (r.input_abs, r.input) |in, written| {
@@ -160,7 +167,7 @@ pub const Context = struct {
             const gone = self.st.data.removed.map.contains(in) and !sys.exists(self.gpa, in);
             if (gone or (try self.ids.get(in)) == null) return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{written}) };
         }
-        for (self.g.parents[i]) |p| if (prior[p].run) {
+        for (self.g.parents[i]) |p| if (prior[p].run and !prior[p].check) {
             const pr = &self.wf.rules[p];
             const reason = if (pr.cutoff)
                 try std.fmt.allocPrint(self.a, "producer {s} runs" ++ if_repeated, .{self.names.word[p]})
@@ -172,7 +179,7 @@ pub const Context = struct {
         var missing: ?[]const u8 = null;
         const k = (try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, &self.cut.?, Prior{ .ds = prior }, try self.env.of(self.st, r), self.engine_id, self.extras[i], &missing)) orelse
             return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{missing.?}) };
-        if (self.asked(i)) return .{ .run = true, .reason = "rerun requested", .key = k };
+        if (self.asked(i)) return .{ .run = true, .check = self.checks and try self.current(i, &e, &k), .reason = "rerun requested", .key = k };
         if (self.rebuild.get(i)) |path| return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "removed output needed: {s}", .{workflow.keyPath(self.wf.root, path)}), .key = k };
         const reason = switch (try state.reuseCheck(self.gpa, self.ids, &e, &k)) {
             .reuse => return .{ .run = false, .reason = "unchanged", .key = k },

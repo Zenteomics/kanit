@@ -146,6 +146,7 @@ const Task = struct {
     lost_service: ?[]const u8 = null,
     spawned: bool = false,
     unchanged: []bool = &.{},
+    check: bool = false,
     undeclared: []const named.Seen = &.{},
     reason: []const u8 = "",
     diagnostics: []const []const u8 = &.{},
@@ -713,8 +714,10 @@ const Engine = struct {
         }
         t.key = key.?;
         const rebuilds = self.rebuild.len > 0 and self.rebuild[i];
-        if (!self.opts.forced(r.name) and !rebuilds) if (self.st.data.rules.map.get(r.name)) |e| {
-            if (try state.reuseCheck(self.gpa, self.ids, &e, &key.?) == .reuse and !try self.neededAgain(i)) {
+        if (!rebuilds and (self.opts.check_reads or !self.opts.forced(r.name))) if (self.st.data.rules.map.get(r.name)) |e| {
+            if (try state.reuseCheck(self.gpa, self.ids, &e, &key.?) == .reuse and !try self.neededAgain(i)) if (self.opts.forced(r.name)) {
+                t.check = !try named.touched(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished);
+            } else {
                 if (!self.st.data.envs.map.contains(e.env)) {
                     const sa = self.st.allocator();
                     try self.st.data.envs.map.put(sa, try sa.dupe(u8, e.env), try sa.dupe(u8, self.env_text));
@@ -729,9 +732,9 @@ const Engine = struct {
                     self.events.emit("task_reused", .{ .rule = r.name, .taken = true });
                 } else self.events.emit("task_reused", .{ .rule = r.name });
                 return;
-            }
+            };
         };
-        if (!std.mem.eql(u8, env_text, self.env_text)) t.key = try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, self.env_text, self.engine_id, self.extras[i], &missing);
+        if (!t.check and !std.mem.eql(u8, env_text, self.env_text)) t.key = try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, self.env_text, self.engine_id, self.extras[i], &missing);
         self.setStatus(i, .ready);
         self.listReady(i);
         self.ready_counter += 1;
@@ -917,6 +920,7 @@ const Engine = struct {
         self.starts += 1;
         if (self.reads != null) {
             try self.checkReads();
+            self.reads.?.forgetMade(self.gpa);
             self.reading = i;
         }
         self.prepareAndSpawn(i) catch |err| {
@@ -1081,7 +1085,7 @@ const Engine = struct {
 
     fn failToStart(self: *Engine, i: usize, reason: []const u8) void {
         self.reading = null;
-        self.restorePrevious(i) catch {};
+        self.restorePrevious(i, false) catch {};
         const t = &self.tasks[i];
         if (schedule.retried(t.attempts, t.max_attempts, false, self.stopping, false, schedule.covers(self.rule(i).retry_on orelse self.opts.retry_on, null))) {
             const r = self.rule(i);
@@ -1126,10 +1130,10 @@ const Engine = struct {
         }) catch {};
     }
 
-    fn restorePrevious(self: *Engine, i: usize) !void {
+    fn restorePrevious(self: *Engine, i: usize, checked: bool) !void {
         const r = self.rule(i);
         var first: ?anyerror = null;
-        for (r.output_abs, r.output, 0..) |o, written, k| self.restoreOutput(i, k, o, written) catch |err| {
+        for (r.output_abs, r.output, 0..) |o, written, k| self.restoreOutput(i, k, o, written, checked) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             if (first == null) first = err;
         };
@@ -1138,16 +1142,20 @@ const Engine = struct {
         self.say(.warning, i, .{});
     }
 
-    fn restoreOutput(self: *Engine, i: usize, k: usize, o: []const u8, written: []const u8) !void {
+    fn restoreOutput(self: *Engine, i: usize, k: usize, o: []const u8, written: []const u8, checked: bool) !void {
         const t = &self.tasks[i];
         const r = self.rule(i);
         const name = try std.fmt.allocPrint(self.a, "{d}-{s}", .{ k, std.fs.path.basename(o) });
         const prev = try std.fs.path.join(self.a, &.{ t.dir, "previous", name });
         const kept = try sys.lstat(self.gpa, prev);
-        if (kept != null or t.spawned) if (try sys.lstat(self.gpa, o)) |left| {
+        if (kept != null or t.spawned) if (try sys.lstat(self.gpa, o)) |left| left: {
             const failed_dir = try std.fs.path.join(self.a, &.{ t.dir, "failed" });
-            sys.mkdir(self.gpa, failed_dir) catch |err| if (err != error.PathAlreadyExists) return err;
             const dest = try std.fs.path.join(self.a, &.{ failed_dir, name });
+            if (checked) {
+                try sys.unlink(self.gpa, o);
+                break :left;
+            }
+            sys.mkdir(self.gpa, failed_dir) catch |err| if (err != error.PathAlreadyExists) return err;
             try sys.rename(self.gpa, o, dest);
             self.ids.forget(o);
             self.events.emit("output_failed", .{ .rule = r.name, .path = written, .moved_to = dest, .bytes = left.size });
@@ -1703,14 +1711,15 @@ const Engine = struct {
         if (t.container_name) |name| if (!ok)
             self.helper(container.removeAsync(self.a, self.podman.?, name, &self.envp, self.devnull));
 
+        const checked = ok and t.check;
         var outputs: std.ArrayList(state.Output) = .empty;
-        if (ok) for (r.output_abs) |o| {
+        if (ok and !checked) for (r.output_abs) |o| {
             const sa = self.st.allocator();
             const id = (try self.ids.get(o)) orelse "";
             const digest: ?[]const u8 = if (r.cutoff) try sa.dupe(u8, &try sys.sha256File(self.gpa, o)) else null;
             try outputs.append(sa, .{ .path = try sa.dupe(u8, o), .id = try sa.dupe(u8, id), .sha256 = digest });
         };
-        if (ok and r.cutoff) try self.cut.record(self.a, i, outputs.items);
+        if (ok and !checked and r.cutoff) try self.cut.record(self.a, i, outputs.items);
 
         const status: []const u8 = if (ok) "completed" else if (t.cancelled) "cancelled" else "failed";
         const finished_text = try records.timeText(self.a, now_real);
@@ -1719,7 +1728,7 @@ const Engine = struct {
             .rule = r.name,
             .attempt = t.attempts,
             .status = status,
-            .reason = reason,
+            .reason = if (checked) "its reads were checked, and its earlier outputs put back" else reason,
             .exit_code = code,
             .signal = sig,
             .started = try records.timeText(self.a, t.started_real),
@@ -1747,12 +1756,22 @@ const Engine = struct {
 
         if (ok) {
             self.setStatus(i, .completed);
+            if (checked) try self.restorePrevious(i, true);
             for (self.holders) |*h| if (std.mem.indexOfScalar(usize, h.writers, i) != null) {
                 h.measured = false;
             };
             self.settled(i);
             self.releaseShared(i);
             released = true;
+            if (checked) {
+                self.dirty = true;
+                try self.pending_done.append(self.gpa, r.name);
+                self.finished += 1;
+                self.events.emit("task_finished", .{ .rule = r.name, .attempt = t.attempts, .status = "completed", .wall_s = wall_s, .cpu_s = taskCpu(counters, reaped), .maxrss_kib = reaped.usage.maxrss, .memory_peak = if (counters) |c| c.memory_peak else null });
+                self.log.text().writeAll("checked; its earlier outputs are back") catch {};
+                self.say(.completed, i, self.figures(i, wall_s, counters, reaped));
+                return;
+            }
             const k = t.key.?;
             const sa = self.st.allocator();
             try self.st.data.rules.map.put(sa, try sa.dupe(u8, r.name), .{
@@ -1796,7 +1815,7 @@ const Engine = struct {
         }
         t.reason = reason;
         self.events.emit("task_finished", .{ .rule = r.name, .attempt = t.attempts, .status = status, .reason = reason, .exit_code = code, .signal = sig, .wall_s = wall_s });
-        try self.restorePrevious(i);
+        try self.restorePrevious(i, false);
         var covered = schedule.covers(r.retry_on orelse self.opts.retry_on, kind);
         var grown: ?u64 = null;
         if (covered and if (kind) |k| k == .memory else false) {
@@ -3140,6 +3159,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     var decide: plan.Context = try .init(gpa, a, wf, g, &st, &ids, env_text, environ);
     decide.rerun = opts.rerun;
     decide.rerun_rules = opts.rerun_rules;
+    decide.checks = opts.check_reads;
     decide.extras = extras;
     var came: []const bool = &.{};
     if (opts.from) |from| {

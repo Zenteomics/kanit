@@ -2,7 +2,8 @@
 //! directory without declaring them. An inotify watch on every directory
 //! outside the records reports each file closed without being written, and a
 //! directory made during the run is watched from then on. A check run starts
-//! one rule at a time, so every read belongs to the rule running. A file is
+//! one rule at a time, so every read belongs to the rule running, and so does
+//! every file made meanwhile: a command may read back what it wrote. A file is
 //! declared when it is, or lies under, one of the rule's inputs, outputs, log,
 //! benchmark, diagnostics, workdir or attempt directory.
 const std = @import("std");
@@ -16,6 +17,7 @@ const mask = linux.IN.CLOSE_NOWRITE | linux.IN.CREATE | linux.IN.ONLYDIR | linux
 pub const Watch = struct {
     fd: sys.Fd,
     dirs: std.AutoHashMapUnmanaged(i32, [:0]const u8) = .empty,
+    made: std.StringHashMapUnmanaged(void) = .empty,
     unwatched: u32 = 0,
     overflowed: bool = false,
 
@@ -31,7 +33,15 @@ pub const Watch = struct {
         var it = self.dirs.valueIterator();
         while (it.next()) |d| gpa.free(d.*);
         self.dirs.deinit(gpa);
+        self.forgetMade(gpa);
+        self.made.deinit(gpa);
         sys.close(self.fd);
+    }
+
+    pub fn forgetMade(self: *Watch, gpa: Allocator) void {
+        var it = self.made.keyIterator();
+        while (it.next()) |p| gpa.free(p.*);
+        self.made.clearRetainingCapacity();
     }
 
     fn addTree(self: *Watch, gpa: Allocator, dir: []const u8) !void {
@@ -86,7 +96,14 @@ pub const Watch = struct {
                     if (ev.mask & linux.IN.CREATE != 0 and !records(name)) try self.addTree(gpa, path);
                     continue;
                 }
-                if (ev.mask & linux.IN.CLOSE_NOWRITE != 0) try read.append(scratch, path);
+                if (ev.mask & linux.IN.CREATE != 0) {
+                    const gop = try self.made.getOrPut(gpa, path);
+                    if (!gop.found_existing) gop.key_ptr.* = gpa.dupe(u8, path) catch |err| {
+                        self.made.removeByPtr(gop.key_ptr);
+                        return err;
+                    };
+                }
+                if (ev.mask & linux.IN.CLOSE_NOWRITE != 0 and !self.made.contains(path)) try read.append(scratch, path);
             }
         }
     }

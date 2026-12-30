@@ -215,7 +215,8 @@ test "[failure] - [command line]: options that cannot go together are refused be
     try expectAccepted(&.{ "report", "--suggest", "--format", "json" });
     try expectRefused(&.{ "run", "--from", "v1", "--rerun" }, "kanit: --rerun runs every rule, so --from has nothing to take; give one of them\n");
     try expectRefused(&.{ "plan", "--rerun", "--from=v1" }, "kanit: --rerun runs every rule, so --from has nothing to take; give one of them\n");
-    try expectRefused(&.{ "run", "--check-reads", "--from", "v1" }, "kanit: --check-reads runs every rule, so --from has nothing to take; give one of them\n");
+    try expectRefused(&.{ "run", "--check-reads", "--from", "v1" }, "kanit: --check-reads runs every rule, so --from has nothing to take; name the rules to check with --rerun-rule\n");
+    try expectAccepted(&.{ "run", "--check-reads", "--from", "v1", "--rerun-rule", "a" });
 }
 
 test "[unit] - [command line]: the HTML report goes to a file or a pipe, not to a terminal" {

@@ -182,7 +182,15 @@ A failed attempt never becomes a completed record. If the rule had an earlier su
 
 ## Checking declared inputs
 
-`kanit run --check-reads` reruns the selected rules one at a time and watches the working directory with inotify, outside the records. Each file a rule reads there without declaring it, as an input, output, log, benchmark, diagnostics, its workdir or its attempt directory, becomes a `WARN` row of the run log and an `undeclared_read` event, and the run exits 1. Reads a container rule makes through its mounts are seen too. A rule that reads a file without declaring it can start before the rule that writes the file has ended, and its key misses the file; run a check on a small sample when you change a pipeline's wiring. Reads outside the working directory are not checked. A directory kanit cannot watch, for want of permission or of inotify watches (`fs.inotify.max_user_watches`), is counted in a `WARN` row at the end, since reads there go unseen; so is an overflow of the kernel's event queue.
+`kanit run --check-reads` reruns the selected rules one at a time and watches the working directory with inotify, outside the records. Each file a rule reads there without declaring it, as an input, output, log, benchmark, diagnostics, its workdir or its attempt directory, becomes a `WARN` row of the run log and an `undeclared_read` event, and the run exits 1. Reads a container rule makes through its mounts are seen too. A rule that reads a file without declaring it can start before the rule that writes the file has ended, and its key misses the file; run a check on a small sample when you change a pipeline's wiring. Files that the command makes itself while it runs do not count. Reads outside the working directory are not checked. A directory kanit cannot watch, for want of permission or of inotify watches (`fs.inotify.max_user_watches`), is counted in a `WARN` row at the end, since reads there go unseen; so is an overflow of the kernel's event queue.
+
+To check one step of a large workflow, name its rules; every other rule is reused:
+
+```sh
+kanit run --check-reads --rerun-rule report
+```
+
+A rule whose results were up to date gets its earlier outputs back after the check, so nothing after it runs again. A rule that had to run anyway, such as a new one, keeps what it wrote.
 
 ## Interrupts
 

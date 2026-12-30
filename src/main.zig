@@ -867,7 +867,7 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) !Exit {
     var opts = ra.opts;
     if (opts.check_reads) {
         opts.jobs = 1;
-        opts.rerun = true;
+        opts.rerun = opts.rerun or opts.rerun_rules.len == 0;
     }
     opts.ceiling = if (try insideOwnScope(c)) if (c.env.get("KANIT_LIMITS")) |text| kanit.cgroup.parseCeiling(text) else kanit.cgroup.callerCeiling(c.gpa) else kanit.cgroup.callerCeiling(c.gpa);
     if (opts.max_threads) |n| if (opts.ceiling.threads) |cap| if (n > cap) return fail("--max-threads {d} is more than the {d} {s} the cgroup kanit starts in allows", .{ n, cap, kanit.units.plural(cap, "thread", "threads") });

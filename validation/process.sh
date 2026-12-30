@@ -1347,6 +1347,23 @@ echo hello > data.txt
 "$kanit" run wf.toml "${iso[@]}" --check-reads -q --json > s.json 2> err.txt
 rc=$?
 check "a check run reruns one rule at a time and fails, naming each file a rule reads without declaring it" '[ $rc = 1 ] && [ "$(status_of s.json completed)" = 2 ] && jq -r .error s.json | grep -q "found 1 undeclared read" && jq -e "select(.event == \"undeclared_read\") | .rule == \"report\" and .path == \"qc/stats.txt\"" "$(last_launch)/events.jsonl" > /dev/null'
+mkdir one && cd one && echo hello > data.txt
+{ header check-one
+  rule qc '[]' '["qc/stats.txt"]' '"mkdir -p qc && date +%N > qc/stats.txt"'
+  rule report '["data.txt"]' '["report.txt"]' '"cat data.txt qc/stats.txt > report.txt; date +%N > part; cat part >> report.txt; rm part"'
+  rule after '["report.txt"]' '["after.txt"]' '"cat report.txt > after.txt"'
+} > one.toml
+"$kanit" run one.toml "${iso[@]}" -q -t qc > /dev/null 2>&1
+"$kanit" run one.toml "${iso[@]}" -q > /dev/null 2>&1
+sum=$(cat report.txt after.txt qc/stats.txt | sha256sum)
+"$kanit" run one.toml "${iso[@]}" --check-reads --rerun-rule report -q --json > one.json 2> one.err
+orc=$?
+"$kanit" plan one.toml > one-plan.txt 2> one-note.txt
+check "a check of one rule runs only that rule, names what it reads but not its own temporary file, and leaves every result as it was" '[ $orc = 1 ] && [ "$(jq -c "[.counts.completed, .counts.reused, .previous_bytes]" one.json)" = "[1,2,0]" ] && [ "$(grep -c "without declaring it" one.err)" = 1 ] && grep -q "reads qc/stats.txt without declaring it" one.err && [ "$(cat report.txt after.txt qc/stats.txt | sha256sum)" = "$sum" ] && grep -q "^0 to run, 3 to reuse" one-plan.txt && [ ! -s one-note.txt ]'
+sed -i 's/cat data.txt qc/cat data.txt data.txt qc/' one.toml
+"$kanit" run one.toml "${iso[@]}" --check-reads --rerun-rule report -q --json > one2.json 2> /dev/null
+check "a check of a rule whose command changed keeps its new result, and the rules after it run" '[ "$(jq -c "[.counts.completed, .counts.reused]" one2.json)" = "[2,1]" ] && [ "$(grep -c hello report.txt)" = 2 ]'
+cd ..
 echo ref > ref.txt
 printf '[workflow]\nname = "check-reads"\nversion = "1"\n\n[shared.ref]\npath = "ref.txt"\n\n[[rules]]\nname = "a"\noutput = ["a.txt"]\nshell = "echo a > a.txt"\n[rules.resources]\nmemory = "64M"\n\n[[rules]]\nname = "b"\ninput = ["a.txt"]\noutput = ["b.txt"]\nshell = "cat a.txt ref.txt > b.txt"\n[rules.resources]\nmemory = "64M"\nshared = ["ref"]\n\n[[rules]]\nname = "c"\ninput = ["b.txt"]\noutput = ["c.txt"]\nshell = "cat b.txt > c.txt; sleep 0.5"\n[rules.resources]\nmemory = "64M"\n' > between.toml
 "$kanit" run between.toml "${iso[@]}" --check-reads -q --json > s2.json 2> err2.txt
