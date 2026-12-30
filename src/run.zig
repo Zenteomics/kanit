@@ -3189,6 +3189,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     }
     var notes: std.Io.Writer.Allocating = .init(a);
     try lint.earlierNames(a, &notes.writer, wf, runs);
+    try lint.unquoted(a, &notes.writer, wf, runs);
     const changed_since = try decide.stale(decisions, mask);
     try plan.writeStale(&notes.writer, &decide, changed_since);
     for (changed_since) |s| events.emit("undeclared_changed", .{ .rule = wf.rules[s.rule].name, .path = s.path });

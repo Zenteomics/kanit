@@ -1,13 +1,15 @@
 //! What `validate` notes beyond what makes a workflow invalid: declarations
 //! nothing uses, labels that leave a rule out of the per-sample views,
 //! commands that read variables under names kanit does not set, commands that
-//! name files their rules do not declare, and, with `--inputs`, inputs that
+//! name files their rules do not declare, declared paths that stand in a
+//! command without the quotes they need, and, with `--inputs`, inputs that
 //! exist nowhere and that no rule writes.
 const std = @import("std");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
 const named = @import("named.zig");
+const quotes = @import("quotes.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -82,6 +84,30 @@ pub fn undeclared(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const wo
         try opening(w, step, v);
         try w.print(" {s}, which rule {s} writes, without declaring it, so {s} can start before {s} ends; add it to input\n", .{ v.path, v.writer, v.rule, v.writer });
     }
+}
+
+pub fn unquoted(a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, mask: []const bool) !void {
+    var found: Groups = .{ .a = a };
+    for (wf.rules, 0..) |r, i| {
+        if (!mask[i]) continue;
+        for ([_][]const []const u8{ r.input, r.output }, [_][]const []const u8{ r.input_abs, r.output_abs }) |written, absolute|
+            for (written, absolute) |p, whole| try lookFor(a, &found, wf, i, p, whole);
+        for ([_]?[]const u8{ r.log, r.benchmark }, [_]?[]const u8{ r.log_abs, r.benchmark_abs }) |written, absolute|
+            if (written) |p| try lookFor(a, &found, wf, i, p, absolute.?);
+    }
+    for (found.map.keys(), found.map.values(), 0..) |step, v, k| {
+        if (k == steps_max) return w.print("note: {d} more {s} paths without quotes too\n", .{ found.map.count() - k, if (found.map.count() - k == 1) "step names" else "steps name" });
+        try opening(w, step, v);
+        if (v.paths.count() == 1)
+            try w.print(" {s} without quotes, and the shell does not read that as one word; quote it, in a template with {{name:q}}\n", .{v.path})
+        else
+            try w.print(" {d} paths without quotes, such as {s}, and the shell does not read that as one word; quote them, in a template with {{name:q}}\n", .{ v.paths.count(), v.path });
+    }
+}
+
+fn lookFor(a: Allocator, found: *Groups, wf: *const workflow.Workflow, i: usize, written: []const u8, absolute: []const u8) !void {
+    if (!quotes.needed(written) and !quotes.needed(absolute)) return;
+    for ([_][]const u8{ written, absolute }) |p| if (quotes.needed(p) and try quotes.bare(a, wf.rules[i].shell, p)) return found.add(wf, i, absolute, null);
 }
 
 fn opening(w: *std.Io.Writer, step: []const u8, v: Group) !void {

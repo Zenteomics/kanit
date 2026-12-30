@@ -6,6 +6,10 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Paths without quotes** (`validate`, `prepare`, `run`): kanit names a declared path that stands in a command without quotes although it holds a space or a sign of the shell, such as `my reads/S1.fq`.
+
 ## [0.9.3] - 2026-12-27
 
 A change of `PATH` no longer runs everything again: only the rules whose programs moved run. Scripts can wait for a launch and learn how it ended, and a file is enough to find the rule that wrote it. Workflows and records of 0.9.0 to 0.9.2 work as they are, and no rule runs again because of the update.

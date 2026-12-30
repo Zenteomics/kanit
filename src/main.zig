@@ -246,6 +246,7 @@ fn cmdValidate(c: Ctx, args: []const [:0]const u8) !Exit {
     try w.print(", {d} shared)\n", .{l.wf.shared.len});
     try kanit.lint.notes(c.a, w, &l.wf, l.mask);
     try kanit.lint.undeclared(c.gpa, c.a, w, &l.wf, &l.g, l.mask);
+    try kanit.lint.unquoted(c.a, w, &l.wf, l.mask);
     var missing: usize = 0;
     if (v.inputs) missing = try kanit.lint.missingInputs(c.gpa, w, &l.wf, &l.g, l.mask);
     try sys.writeAll(1, text.written());
@@ -525,6 +526,12 @@ fn cmdPrepare(c: Ctx, args: []const [:0]const u8) !Exit {
         else => return err,
     };
     defer g.deinit();
+    const every = try c.a.alloc(bool, wf.rules.len);
+    @memset(every, true);
+    var notes: std.Io.Writer.Allocating = .init(c.a);
+    try kanit.lint.unquoted(c.a, &notes.writer, &wf, every);
+    var note_lines = std.mem.tokenizeScalar(u8, notes.written(), '\n');
+    while (note_lines.next()) |line| std.debug.print("kanit: {s}\n", .{line});
     var steps: std.StringHashMapUnmanaged(void) = .empty;
     for (wf.rules) |r| try steps.put(c.a, r.labels.step, {});
     if (check) {
