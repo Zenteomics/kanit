@@ -175,7 +175,7 @@ test "[unit] - [named]: a change is known from the identity in the attempt's rec
     defer c.deinit();
     const a = c.arena.allocator();
     const gpa = testing.allocator;
-    var folders: named.Folders = .init(gpa);
+    var folders: named.Folders = .init(gpa, null);
     defer folders.deinit();
     const seen = try named.see(&folders, a, &c.wf, &c.g, 0);
     try testing.expectEqual(@as(usize, 3), seen.len);
@@ -201,15 +201,47 @@ test "[unit] - [named]: a change is known from the identity in the attempt's rec
     const listed_before = try named.untouched(&folders, a, c.wf.root, seen[0..2]);
     try testing.expectEqual(@as(usize, 1), listed_before.len);
     try testing.expectEqualStrings("db", listed_before[0].path);
-    var fresh: named.Folders = .init(gpa);
+    var fresh: named.Folders = .init(gpa, null);
     defer fresh.deinit();
     try testing.expectEqual(@as(usize, 0), (try named.untouched(&fresh, a, c.wf.root, seen[0..2])).len);
 }
 
 fn expectChanged(c: *Case, attempt: []const u8, finished: []const u8, want: []const bool) !void {
-    var folders: named.Folders = .init(testing.allocator);
+    var folders: named.Folders = .init(testing.allocator, null);
     defer folders.deinit();
     const got = try named.sinceRun(&folders, c.arena.allocator(), &c.wf, &c.g, 0, attempt, finished);
     try testing.expectEqual(want.len, got.len);
     for (want, got) |x, g| try testing.expectEqual(x, g.changed);
+}
+
+test "[regression] - [named]: a file that was put back after a failed rerun does not count as changed" {
+    var s = try Scratch.init();
+    for ([_][]const u8{ "old", "new" }) |d| _ = try s.dir(d);
+    _ = try s.file("do.sh", "x");
+    var c = try Case.init(s, comptime rule("r", "output = [\"o/r\"]\n", "bash ./do.sh > o/r"));
+    defer c.deinit();
+    const a = c.arena.allocator();
+    const gpa = testing.allocator;
+    const script = try std.fs.path.join(a, &.{ c.wf.root, "do.sh" });
+    var plain: named.Folders = .init(gpa, null);
+    defer plain.deinit();
+    const seen = try named.see(&plain, a, &c.wf, &c.g, 0);
+    _ = try c.s.file("new/record.json", try std.fmt.allocPrint(a, "{f}", .{std.json.fmt(.{ .rule = "r", .undeclared = seen }, .{})}));
+    _ = try c.s.file("old/record.json", "{\"rule\":\"r\"}");
+    try sys.unlink(gpa, script);
+    try sys.writeFile(gpa, script, "x");
+
+    var data: kanit.state.Data = .{ .restored = .{} };
+    var ids = kanit.state.Identities.init(gpa);
+    defer ids.deinit();
+    ids.restored = &data.restored;
+    var folders: named.Folders = .init(gpa, &ids);
+    defer folders.deinit();
+    for ([_]bool{ true, false }) |changed| {
+        for ([_][]const u8{ "new", "old" }) |attempt| {
+            const got = try named.sinceRun(&folders, a, &c.wf, &c.g, 0, try std.fs.path.join(a, &.{ c.wf.root, attempt }), "2020-01-01T00:00:00.000Z");
+            try testing.expectEqual(changed, got[0].changed);
+        }
+        try data.restored.?.map.put(a, script, .{ .id = (try named.identity(&plain, a, script)).?, .was = seen[0].id });
+    }
 }

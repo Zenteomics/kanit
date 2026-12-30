@@ -14,6 +14,7 @@ const std = @import("std");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
+const state = @import("state.zig");
 const tracker = @import("tracker.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
@@ -95,7 +96,7 @@ pub fn sinceRun(folders: *Folders, a: Allocator, wf: *const workflow.Workflow, g
         const changed = if (was) |id|
             !eql(u8, id, (identity(folders, a, p.path) catch continue) orelse "")
         else
-            changedAfter(folders, p.path, (tracker.parseTime(finished) orelse continue) + std.time.ns_per_ms) catch continue;
+            !folders.standsIn(p.path) and changedAfter(folders, p.path, (tracker.parseTime(finished) orelse continue) + std.time.ns_per_ms) catch continue;
         try out.append(a, .{ .path = p.path, .changed = changed });
     }
     return out.items;
@@ -134,12 +135,24 @@ pub fn untouched(folders: *Folders, a: Allocator, root: []const u8, before: []co
 
 pub const Folders = struct {
     gpa: Allocator,
+    ids: ?*const state.Identities = null,
     map: std.StringHashMapUnmanaged(Folder) = .empty,
 
     const Folder = struct { own: sys.Identity, entries: u128 = 0, count: usize = 0, latest_ns: i128 = 0 };
 
-    pub fn init(gpa: Allocator) Folders {
-        return .{ .gpa = gpa };
+    pub fn init(gpa: Allocator, ids: ?*const state.Identities) Folders {
+        return .{ .gpa = gpa, .ids = ids };
+    }
+
+    fn standsIn(self: *Folders, path: []const u8) bool {
+        const ids = self.ids orelse return false;
+        var buf: [160]u8 = undefined;
+        var fixed: std.heap.FixedBufferAllocator = .init(&buf);
+        return ids.restoredAs(path, (present(self, fixed.allocator(), path) catch return false) orelse return false) != null;
+    }
+
+    fn known(self: *const Folders, path: []const u8, text: []const u8) []const u8 {
+        return if (self.ids) |ids| ids.recorded(path, text) else text;
     }
 
     pub fn deinit(self: *Folders) void {
@@ -177,15 +190,16 @@ pub const Folders = struct {
             var h: [2]std.hash.Wyhash = .{ .init(1), .init(2) };
             for (&h) |*x| {
                 x.update(e.name);
-                if (id) |known| if (known.isDir()) x.update("/") else {
+                if (id) |found| if (found.isDir()) x.update("/") else {
                     var buf: [160]u8 = undefined;
-                    x.update(std.fmt.bufPrint(&buf, "\t{f}", .{known}) catch unreachable);
+                    x.update("\t");
+                    x.update(self.known(child.items, std.fmt.bufPrint(&buf, "{f}", .{found}) catch unreachable));
                 };
             }
             f.entries +%= (@as(u128, h[0].final()) << 64) | h[1].final();
             f.count += 1;
-            if (id) |known| if (!known.isDir()) {
-                f.latest_ns = @max(f.latest_ns, known.ctime_ns);
+            if (id) |found| if (!found.isDir()) {
+                f.latest_ns = @max(f.latest_ns, found.ctime_ns);
             };
         }
         return f;
@@ -193,6 +207,10 @@ pub const Folders = struct {
 };
 
 pub fn identity(folders: *Folders, a: Allocator, path: []const u8) !?[]const u8 {
+    return folders.known(path, (try present(folders, a, path)) orelse return null);
+}
+
+pub fn present(folders: *Folders, a: Allocator, path: []const u8) !?[]const u8 {
     const id = (try sys.stat(folders.gpa, path)) orelse return null;
     if (!id.isDir()) return try std.fmt.allocPrint(a, "{f}", .{id});
     const f = try folders.get(path, id);

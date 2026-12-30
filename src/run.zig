@@ -3286,7 +3286,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .tasks = try a.alloc(Task, wf.rules.len),
         .holders = holders,
         .path_env = environ.get("PATH") orelse "/usr/bin:/bin",
-        .folders = .init(gpa),
+        .folders = .init(gpa, &ids),
         .came = came,
         .group_reasons = blk: {
             const reasons = try a.alloc([]const u8, wf.groups.len);

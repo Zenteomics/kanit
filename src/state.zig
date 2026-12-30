@@ -347,10 +347,14 @@ pub const Identities = struct {
         return ids;
     }
 
-    fn recorded(self: *const Identities, path: []const u8, id: []const u8) []const u8 {
-        const map = (self.restored orelse return id).* orelse return id;
-        const r = map.map.get(path) orelse return id;
-        return if (std.mem.eql(u8, r.id, id)) r.was else id;
+    pub fn recorded(self: *const Identities, path: []const u8, id: []const u8) []const u8 {
+        return self.restoredAs(path, id) orelse id;
+    }
+
+    pub fn restoredAs(self: *const Identities, path: []const u8, id: []const u8) ?[]const u8 {
+        const map = (self.restored orelse return null).* orelse return null;
+        const r = map.map.get(path) orelse return null;
+        return if (std.mem.eql(u8, r.id, id)) r.was else null;
     }
 
     pub fn deinit(self: *Identities) void {

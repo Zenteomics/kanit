@@ -52,7 +52,7 @@ pub const Context = struct {
         ids.restored = &st.data.restored;
         return .{
             .environ = environ,
-            .folders = .init(a),
+            .folders = .init(a, ids),
             .gpa = gpa,
             .a = a,
             .wf = wf,
