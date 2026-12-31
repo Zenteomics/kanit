@@ -265,6 +265,37 @@ cd .. && mkdir next && cp wf.toml in.txt next/ && cd next
 PATH="$PWD/../side:$PATH" "$kanit" run wf.toml --from .. "${iso[@]}" -q --json > s.json 2> /dev/null
 check "--from takes results made under another PATH that finds the same programs for them" '[ "$(jq -c "[.taken, .counts.completed]" s.json)" = "[1,2]" ]'
 
+new copied
+mkdir run tar new && cd run && mkdir raw && echo one > raw/1 && echo in > in.txt && echo 'cat "$@"' > join.sh
+{ header copied
+  rule a '["in.txt"]' '["a.txt"]' '"cat in.txt > a.txt"'
+  rule b '["a.txt", "raw"]' '["b.txt"]' '"bash ./join.sh a.txt raw/1 > b.txt"'
+  rule c '["b.txt", "/etc/hostname"]' '["c.txt"]' '"cat b.txt > c.txt"'
+} > wf.toml
+"$kanit" run wf.toml "${iso[@]}" -q > /dev/null 2>&1
+cd .. && cp -a run cp && tar -C run --format=ustar -cf - . | tar -C tar -xf -
+cd cp
+"$kanit" plan wf.toml --rules > plan.txt 2> plan.err
+"$kanit" run wf.toml "${iso[@]}" -q --json > refused.json 2> /dev/null
+chmod -R a-w . 2> /dev/null
+cp wf.toml join.sh ../new/ && cp -p in.txt ../new/ && cp -rp raw ../new/ && chmod -R u+w ../new && cd ../new
+"$kanit" plan wf.toml --rules --from ../cp > plan.txt 2> plan.err
+"$kanit" run wf.toml "${iso[@]}" -q --json --from ../cp --copied > s.json 2> /dev/null
+chmod -R u+w ../cp && cd ../cp
+"$kanit" verify wf.toml --copied > verify.txt
+"$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> err.txt
+check "a copied folder is refused with the way out named, and once taken reuses every result without a note" '[ "$(jq -r .status refused.json)" = refused ] && jq -r .error refused.json | grep -q "look like copies, .* kanit verify --copied lets its results be reused" && grep -q "kanit: note: 4 files look like copies of recorded ones" plan.err && grep -q "^5 files are taken for the recorded ones, by size and modification time; 1 folder too" verify.txt && [ "$(status_of s.json reused)" = 3 ] && [ ! -s err.txt ]'
+check "--from takes the results of a copied folder that cannot be written to only with --copied" 'grep -q "if that folder was copied, --copied lets its results be taken" ../new/plan.err && ! grep -qE "^a +take " ../new/plan.txt && [ "$(jq .taken ../new/s.json)" -ge 1 ] && [ "$(cat ../new/c.txt | xargs)" = "in one" ]'
+cd ../tar
+"$kanit" verify wf.toml --copied --content > verify.txt
+"$kanit" run wf.toml "${iso[@]}" -q --json > s.json
+check "an archive that keeps whole seconds can be taken too" '[ "$(status_of s.json reused)" = 3 ] && grep -q "3 digests stored: all match" verify.txt'
+cd .. && cp -a tar edited && cd edited && touch -r b.txt ref && printf 'IN\none\n' > b.txt && touch -r ref b.txt && echo more >> raw/2
+"$kanit" verify wf.toml --copied > verify.txt
+vrc=$?
+"$kanit" plan wf.toml --rules > plan.txt 2> /dev/null
+check "a copy whose bytes differ from a stored digest is named and its readers run, though size and time agree" '[ $vrc = 1 ] && grep -qE "^changed +b +b.txt$" verify.txt && grep -qE "^a +reuse " plan.txt && grep -qE "^c +run " plan.txt'
+
 new from
 mkdir v1 v2 && cd v1 && mkdir tools && echo "S1 S2" > sheet.csv && echo 'sort "$1"' > tools/norm.sh
 { header from
@@ -1038,9 +1069,9 @@ moved=$([ -e out.txt ] && echo no || echo yes)
 copy=$(cat "$(last_launch)/attempts/r/001/previous/0-out.txt" 2> /dev/null)
 check "clean keeps the only copy of an output a killed launch moved aside" '[ $moved = yes ] && [ "$copy" = A ] && grep -q "hold outputs a killed launch moved aside" ck.txt && grep -q "it holds outputs the next launch puts back" cp.txt'
 sed -i 's|"sleep 30; echo B > out.txt"|"echo partial > out.txt; exit 3"|' wf.toml
-"$kanit" run wf.toml --no-isolation -q --json > s3.json 2> /dev/null
+"$kanit" run wf.toml --no-isolation -q --json > s3.json 2> s3.err
 "$kanit" clean -d . --keep 1 > /dev/null
-check "a killed launch's earlier output comes back before the next launch, and survives clean --keep" '[ "$(cat out.txt)" = A ] && [ "$(jq -c "select(.event == \"output_restored\")" "$(last_launch)/events.jsonl" | wc -l)" = 2 ]'
+check "a killed launch's earlier output comes back before the next launch, is not taken for a copy, and survives clean --keep" '! grep -q "a copy of" s3.err && [ "$(cat out.txt)" = A ] && [ "$(jq -c "select(.event == \"output_restored\")" "$(last_launch)/events.jsonl" | wc -l)" = 2 ]'
 
 new crash-holder
 mkdir ref && head -c $((1024 * 1024)) /dev/urandom > ref/index.bin

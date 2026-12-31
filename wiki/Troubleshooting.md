@@ -97,6 +97,8 @@ A refused launch stops before any rule runs. It still leaves a launch directory 
 
 - `shared input NAME (PATH): FILE is not a regular file, and a shared input maps every file it holds`: A file input holds a FIFO, socket or device, which cannot be mapped and could block the holder. Move it out of the shared directory.
 
+- `N recorded outputs look like copies, with the recorded size and modification time`: The run folder was copied, or moved to another disk. `kanit verify --copied` takes its files for the recorded ones, and the results are reused ([Copied folders](Reuse-and-Resume.md#copied-folders)).
+
 - `output of completed rule NAME changed since it was recorded: PATH`: A recorded output was changed outside kanit, and kanit will not overwrite it silently. Run the rule again with `--rerun-rule NAME`, which keeps the changed bytes in `previous/`, or restore the file ([Changed outputs](Reuse-and-Resume.md#changed-outputs)). The launch exits with status 1.
 
 - `input does not match its manifest digest: PATH` and `input manifest file is missing: PATH`: An input differs from the input manifest. Fix the input or the manifest. The launch exits with status 1.

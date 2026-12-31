@@ -30,6 +30,7 @@ const graph = @import("graph.zig");
 const state = @import("state.zig");
 const records = @import("records.zig");
 const named = @import("named.zig");
+const copies = @import("copies.zig");
 const plan = @import("plan.zig");
 const tracker = @import("tracker.zig");
 const units = @import("units.zig");
@@ -74,7 +75,14 @@ pub const Source = struct {
         const s = try a.create(Source);
         s.* = .{ .gpa = gpa, .root = root, .st = st, .ids = undefined, .wf = wf, .g = g, .lock = lock };
         s.ids = .initFor(gpa, &s.st);
+        s.ids.removed = &s.st.data.removed;
         return s;
+    }
+
+    pub fn copied(self: *Source, a: Allocator, accept: bool, mask: []const bool) !usize {
+        if (!accept) return copies.count(a, &self.st, &self.ids, &self.wf, mask);
+        _ = try copies.take(self.gpa, a, &self.st, &self.ids, &self.wf, &self.g, mask);
+        return 0;
     }
 
     pub fn deinit(self: *Source) void {

@@ -146,7 +146,7 @@ pub const commands = [_]Command{
         \\that does not match --input-manifest.
         \\'dry-run' is another name for it.
         ,
-        .options = &([_]Opt{ .{ .flag = "--from DIR", .desc = "decide as 'run --from DIR' would" }, .{ .flag = "--rules", .desc = "one row per rule instead of one per step" }, .{ .flag = "--summary", .desc = "count the decisions by reason instead" }, .{ .flag = "--json", .desc = "every rule's decision as JSON" }, .{ .flag = "--budget", .desc = "check every request against the budget, as run does" }, .{ .flag = "--max-threads N", .desc = "budget --budget checks (default: the CPUs it may use)" }, .{ .flag = "--max-memory SIZE", .desc = "budget --budget checks (default: 3/4 of RAM or cgroup)" } } ++ rerun_opts),
+        .options = &([_]Opt{ .{ .flag = "--from DIR", .desc = "decide as 'run --from DIR' would" }, .{ .flag = "--copied", .desc = "with --from: DIR was copied, as for 'verify --copied'" }, .{ .flag = "--rules", .desc = "one row per rule instead of one per step" }, .{ .flag = "--summary", .desc = "count the decisions by reason instead" }, .{ .flag = "--json", .desc = "every rule's decision as JSON" }, .{ .flag = "--budget", .desc = "check every request against the budget, as run does" }, .{ .flag = "--max-threads N", .desc = "budget --budget checks (default: the CPUs it may use)" }, .{ .flag = "--max-memory SIZE", .desc = "budget --budget checks (default: 3/4 of RAM or cgroup)" } } ++ rerun_opts),
         .examples =
         \\kanit plan workflow.toml
         \\kanit plan workflow.toml --rules
@@ -221,6 +221,7 @@ pub const commands = [_]Command{
             .{ .flag = "--timeout DURATION", .desc = "time limit of rules that set none, such as 2h" },
             .{ .flag = "--min-free-disk SIZE", .desc = "hold rules below this free space (default: 10G or 5%)" },
             .{ .flag = "--from DIR", .desc = "take the results the run folder DIR already has" },
+            .{ .flag = "--copied", .desc = "with --from: DIR was copied, as for 'verify --copied'" },
             .{ .flag = "--rerun", .desc = "run every selected rule, even when reusable" },
             .{ .flag = "--rerun-rule RULE", .desc = "run RULE even when reusable (repeatable)" },
             .{ .flag = "--check-reads", .desc = "rerun all, or --rerun-rule; report undeclared reads" },
@@ -404,7 +405,7 @@ pub const commands = [_]Command{
     },
     .{
         .name = "verify",
-        .args = "[WORKFLOW] [--content] [--json]",
+        .args = "[WORKFLOW] [--copied] [--content] [--json]",
         .summary = "check that recorded outputs are unchanged",
         .group = .maintain,
         .about =
@@ -412,6 +413,15 @@ pub const commands = [_]Command{
         \\identity kanit recorded. With --content it also compares the bytes with
         \\stored digests, and stores a digest for every output that has none. It
         \\exits 1 on a difference, or when a selected rule has no record to check.
+        \\
+        \\After a run folder was copied or moved to another disk, --copied takes its
+        \\files for the recorded ones where size and modification time agree, or the
+        \\bytes where a digest is stored. Then its results are reused again.
+        ,
+        .options = &.{ .{ .flag = "--copied", .desc = "take a copied folder's files for the recorded ones" }, .{ .flag = "--content", .desc = "also compare and store content digests" }, .{ .flag = "--json", .desc = "every finding and the counts as JSON" } },
+        .examples =
+        \\kanit verify workflow.toml --content
+        \\kanit verify --copied
         ,
     },
     .{
@@ -769,6 +779,7 @@ pub const Validate = struct {
 pub const Verify = struct {
     common: Common = .{},
     content: bool = false,
+    copied: bool = false,
     json: bool = false,
 
     pub fn parse(self: *Verify, p: Parser, args: Args) !?Exit {
@@ -779,6 +790,10 @@ pub const Verify = struct {
     fn option(self: *Verify, _: Parser, arg: []const u8, _: ?[]const u8) !usize {
         if (std.mem.eql(u8, arg, "--json")) {
             self.json = true;
+            return 1;
+        }
+        if (std.mem.eql(u8, arg, "--copied")) {
+            self.copied = true;
             return 1;
         }
         if (!std.mem.eql(u8, arg, "--content")) return 0;
@@ -855,6 +870,7 @@ pub const Plan = struct {
     threads: std.ArrayList([]const u8) = .empty,
     reruns: std.ArrayList([]const u8) = .empty,
     from: ?[]const u8 = null,
+    copied: bool = false,
     rule: []const u8 = "",
 
     pub fn parse(self: *Plan, p: Parser, args: Args) !?Exit {
@@ -873,6 +889,7 @@ pub const Plan = struct {
         if (!self.budget and (self.max_threads != null or self.max_memory != null))
             return p.fail("{s} sets the budget --budget checks; give --budget too", .{if (self.max_threads != null) "--max-threads" else "--max-memory"});
         if (self.rerun and self.from != null) return p.fail(rerun_from, .{});
+        if (self.copied and self.from == null) return p.fail(copied_alone, .{});
         if (self.json and (self.summary or self.budget or self.rules))
             return p.fail("--json prints every rule's decision; leave out {s}", .{if (self.summary) "--summary" else if (self.budget) "--budget" else "--rules"});
         return p.extraArgs(&self.common);
@@ -907,6 +924,10 @@ pub const Plan = struct {
             self.from = value orelse return p.missing(arg);
             return 2;
         }
+        if (eq(u8, arg, "--copied")) {
+            self.copied = true;
+            return 1;
+        }
         if (eq(u8, arg, "--summary")) {
             self.summary = true;
             return 1;
@@ -937,6 +958,7 @@ pub const Plan = struct {
     }
 };
 
+const copied_alone = "--copied goes with --from; kanit verify --copied takes the files of this folder";
 const rerun_from = "--rerun runs every rule, so --from has nothing to take; give one of them";
 
 pub const Run = struct {
@@ -953,6 +975,7 @@ pub const Run = struct {
         self.opts.pass_env = self.pass.items;
         self.opts.thread_overrides = self.threads.items;
         if (self.opts.rerun and self.opts.from != null) return p.fail(rerun_from, .{});
+        if (self.opts.copied and self.opts.from == null) return p.fail(copied_alone, .{});
         if (self.opts.check_reads and self.opts.from != null and self.reruns.items.len == 0) return p.fail("--check-reads runs every rule, so --from has nothing to take; name the rules to check with --rerun-rule", .{});
         if (self.opts.slice != null and !self.opts.isolation)
             return p.fail("--slice places the run's scope, which --no-isolation does not make; give one of them", .{});
@@ -988,6 +1011,10 @@ pub const Run = struct {
         }
         if (eq(u8, arg, "--no-color")) {
             o.color = false;
+            return 1;
+        }
+        if (eq(u8, arg, "--copied")) {
+            o.copied = true;
             return 1;
         }
         if (eq(u8, arg, "--check-reads")) {

@@ -413,7 +413,7 @@ pub const Identities = struct {
         std.mem.sort([]u8, lines.items, {}, lessString);
         var h = std.crypto.hash.sha2.Sha256.init(.{});
         for (lines.items) |l| h.update(l);
-        return try std.fmt.allocPrint(a, "dir:{s}", .{&std.fmt.bytesToHex(h.finalResult(), .lower)});
+        return self.recorded(path, try std.fmt.allocPrint(a, "dir:{s}", .{&std.fmt.bytesToHex(h.finalResult(), .lower)}));
     }
 };
 

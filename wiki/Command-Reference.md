@@ -68,6 +68,7 @@ Prints whether a run would run or reuse each selected rule, and why ([reasons](R
 | `--max-threads`    | N        | with `--budget`: its threads; usable CPUs  |
 | `--max-memory`     | SIZE     | with `--budget`: its memory; 3/4 of memory |
 | `--from`           | DIR      | as `run --from` would                      |
+| `--copied`         |          | as `run --copied` would                    |
 | `--rerun`          |          | as `run --rerun` would                     |
 | `--rerun-rule`     | RULE     | as `run --rerun-rule` would; repeatable    |
 | `--input-manifest` | FILE     | as `run --input-manifest` would            |
@@ -128,6 +129,7 @@ Runs the selected rules that are not reusable. The run log goes to standard erro
 | `--min-free-disk`    | SIZE       | 10G or 5%         | start no rule below this free space, or `0` |
 | `--check-reads`      |            |                   | one rule at a time; report undeclared reads |
 | `--from`             | DIR        |                   | take the results the run folder DIR has    |
+| `--copied`           |            | off               | with `--from`: DIR was copied              |
 | `--rerun`            |            | off               | run every selected rule                    |
 | `--rerun-rule`       | RULE       |                   | run RULE even if reusable; repeatable      |
 | `--input-manifest`   | FILE       |                   | check external inputs against digests      |
@@ -252,10 +254,10 @@ Reports on the newest launch, or on `--launch ID` ([Reports](Reports.md)).
 ## verify
 
 ```text
-kanit verify [WORKFLOW] [--content] [--json]
+kanit verify [WORKFLOW] [--copied] [--content] [--json]
 ```
 
-Checks that every recorded output of the selected rules still has its recorded identity. `--content` also compares each output's bytes with its stored digest, and stores a digest for every output that has none. Prints `missing`, `changed` or `content` lines for differences, each with the rule's step and sample and the output's path, a `removed` line for each output `clean --intermediates` removed, an `unrecorded` line with the step and sample of each selected rule with no record to check, and a final count, such as `12 outputs checked: all match; 1 selected rule has no record to check`. `--json` prints `{"v", "checked", "by_content", "digests_stored", "removed", "unrecorded", "ok", "findings": [{"rule", "step", "sample", "finding", "path"}]}` instead. It exits 1 on a difference, and when a selected rule has no record, since nothing then vouches for its outputs. Without records it creates no `.kanit/`.
+Checks that every recorded output of the selected rules still has its recorded identity. `--copied` first takes the files of a copied run folder for the recorded ones, where size and modification time agree, or the bytes where a digest is known ([Copied folders](Reuse-and-Resume.md#copied-folders)). `--content` also compares each output's bytes with its stored digest, and stores a digest for every output that has none. Prints `missing`, `changed` or `content` lines for differences, each with the rule's step and sample and the output's path, a `removed` line for each output `clean --intermediates` removed, an `unrecorded` line with the step and sample of each selected rule with no record to check, and a final count, such as `12 outputs checked: all match; 1 selected rule has no record to check`. `--json` prints `{"v", "checked", "by_content", "digests_stored", "copies_taken", "removed", "unrecorded", "ok", "findings": [{"rule", "step", "sample", "finding", "path"}]}` instead. It exits 1 on a difference, and when a selected rule has no record, since nothing then vouches for its outputs. Without records it creates no `.kanit/`.
 
 ## clean
 

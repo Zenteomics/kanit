@@ -326,6 +326,12 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
         var why: []const u8 = "";
         const src = take.Source.open(c.gpa, c.a, from, &l.wf, l.wf.path, false, &why) catch |err| return if (err == error.Refused) fail("cannot take results with --from: {s}", .{why}) else err;
         defer src.deinit();
+        const lookalikes = try src.copied(c.a, pa.copied, l.mask);
+        if (lookalikes > 0) {
+            var note: std.Io.Writer.Allocating = .init(c.a);
+            try kanit.copies.writeNote(&note.writer, lookalikes, from);
+            std.debug.print("kanit: {s}", .{note.written()});
+        }
         if (kanit.records.running(c.gpa, try kanit.records.recordsDir(c.a, from))) std.debug.print("kanit: a launch is running in {s}; run --from would refuse until it has ended\n", .{from});
         var choice = take.choose(&ctx, src, l.mask, ds, false) catch |err| return unreadable(err, if (src.ids.problem.len > 0) &src.ids else &ids);
         take.merge(&choice, l.mask, ds);
@@ -335,6 +341,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
         elsewhere = try choice.there.env.unnamed(&src.st, src.wf.rules, choice.take);
     }
     try (if (pa.json) plan.printJson(&w.interface, &ctx, ds, l.mask, changed_since) else if (pa.summary) plan.printSummary(&w.interface, &ctx, ds, l.mask) else if (pa.rules) plan.printRules(&w.interface, &ctx, ds, l.mask) else plan.printPlan(&w.interface, &ctx, ds, l.mask));
+    var copied = try kanit.copies.count(c.a, &st, &ids, &l.wf, l.mask);
     var refused: usize = 0;
     var missing: usize = 0;
     var changed: usize = 0;
@@ -345,6 +352,14 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     if (missing + changed > 0) {
         refused += missing + changed;
         std.debug.print("kanit: run would refuse this launch: {d} {s} with a missing input, {d} with an output changed outside kanit\n", .{ missing, if (missing == 1) "rule" else "rules", changed });
+    }
+    for (ds, l.mask) |d, m| {
+        if (m and d.run) break;
+    } else copied = 0;
+    if (copied > 0) {
+        var text: std.Io.Writer.Allocating = .init(c.a);
+        try kanit.copies.writeNote(&text.writer, copied, null);
+        std.debug.print("kanit: {s}", .{text.written()});
     }
     try noteStale(c, &ctx, changed_since);
     const kept = try c.a.alloc(bool, l.wf.rules.len);
@@ -424,7 +439,7 @@ fn cmdVerify(c: Ctx, args: []const [:0]const u8) !Exit {
     defer ids.deinit();
     var buf: [16384]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
-    const ok = try plan.verify(&w.interface, c.gpa, &st, &ids, &l.wf, l.mask, va.content, va.json);
+    const ok = try plan.verify(&w.interface, c.gpa, &st, &ids, &l.wf, &l.g, l.mask, .{ .content = va.content, .copied = va.copied, .json = va.json });
     try w.interface.flush();
     return if (ok) .ok else .failed;
 }

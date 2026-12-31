@@ -23,6 +23,7 @@ const records = @import("records.zig");
 const process = @import("process.zig");
 const lint = @import("lint.zig");
 const named = @import("named.zig");
+const copies = @import("copies.zig");
 const programs = @import("programs.zig");
 const cgroup = @import("cgroup.zig");
 const naming = @import("names.zig");
@@ -59,6 +60,7 @@ pub const Options = struct {
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
     from: ?[]const u8 = null,
+    copied: bool = false,
 
     input_manifest: ?[]const u8 = null,
     isolation: bool = true,
@@ -2703,12 +2705,13 @@ fn putBack(gpa: Allocator, kept: []const u8, path: []const u8) !void {
     try sys.rename(gpa, kept, path);
 }
 
-fn recoverPrevious(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, rec: []const u8, current: []const u8, events: *records.Events) !void {
+fn recoverPrevious(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, rec: []const u8, current: []const u8, ids: *state.Identities, events: *records.Events) !void {
     var first: ?anyerror = null;
     for (try records.pendingAttempts(gpa, a, rec, current)) |p| {
         const name = p.rule;
         const dir = p.dir;
         const r = &wf.rules[wf.ruleIndex(name) orelse continue];
+        for (r.output_abs) |o| ids.forget(o);
         for (r.output_abs, r.output, 0..) |o, written, n| recoverOutput(gpa, a, dir, name, n, o, written, events) catch |err| {
             if (err == error.OutOfMemory) return err;
             if (first == null) first = err;
@@ -2740,6 +2743,12 @@ fn takeResults(decide: *plan.Context, mask: []const bool, from: []const u8, laun
     } else return &.{};
     const src = try taking.Source.open(gpa, a, from, decide.wf, try std.fs.path.join(a, &.{ launch_dir, "workflow" }), true, why);
     defer src.deinit();
+    const lookalikes = try src.copied(a, opts.copied, mask);
+    if (lookalikes > 0) {
+        var note: std.Io.Writer.Allocating = .init(a);
+        try copies.writeNote(&note.writer, lookalikes, from);
+        std.debug.print("kanit: {s}", .{note.written()});
+    }
     var choice = taking.choose(decide, src, mask, here, true) catch |err| {
         if (err == error.Unreadable and src.ids.problem.len > 0) why.* = try a.dupe(u8, src.ids.problem);
         return err;
@@ -3028,6 +3037,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .keep_going = opts.keep_going,
         .rerun = opts.rerun,
         .from = opts.from,
+        .copied = opts.copied,
         .retry = opts.retry,
         .timeout_s = opts.timeout_s,
         .input_manifest = opts.input_manifest,
@@ -3059,12 +3069,14 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     }
 
     ids.removed = &st.data.removed;
-    recoverPrevious(gpa, a, wf, rec, launch.id, &events) catch |err| switch (err) {
+    const copied = try copies.count(a, &st, &ids, wf, mask);
+    recoverPrevious(gpa, a, wf, rec, launch.id, &ids, &events) catch |err| switch (err) {
         error.OutOfMemory => return err,
         else => std.debug.print("kanit: cannot put back the earlier outputs a killed launch moved aside: {s}\n", .{sys.errorText(err)}),
     };
 
     var changed: usize = 0;
+    var changed_copies: usize = 0;
     var first_changed: []const u8 = "";
     var changed_outputs: std.ArrayList(ChangedOutput) = .empty;
     for (wf.rules, 0..) |r, i| {
@@ -3086,10 +3098,8 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             changed += 1;
             if (first_changed.len == 0) first_changed = o.path;
             try changed_outputs.append(a, .{ .rule = r.name, .path = o.path });
-            {
-                std.debug.print("kanit: output of completed rule {s} changed since it was recorded: {s}\n", .{ r.name, o.path });
-                events.emit("output_changed", .{ .rule = r.name, .path = o.path });
-            }
+            events.emit("output_changed", .{ .rule = r.name, .path = o.path });
+            if (try copies.isCopy(&ids, o.path, o.id)) changed_copies += 1 else std.debug.print("kanit: output of completed rule {s} changed since it was recorded: {s}\n", .{ r.name, o.path });
         }
     }
     if (changed > 0) {
@@ -3110,6 +3120,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             try opts_text.writer.print("{s}--rerun-rule {s}", .{ if (shown == 1) "" else " ", c.rule });
         }
         if (rules_n > shown) try opts_text.writer.print(" (and {d} more {s})", .{ rules_n - shown, units.plural(rules_n - shown, "rule", "rules") });
+        if (changed_copies == changed) return refused.refuse(.failed, try std.fmt.allocPrint(a, "{d} recorded {s}, with the recorded size and modification time; if this folder was copied, kanit verify{s} --copied lets its results be reused, and --rerun runs every rule again", .{ changed, if (changed == 1) "output looks like a copy" else "outputs look like copies", try hints.dirOption(a, here, wf.root) }));
         return refused.refuse(.failed, try std.fmt.allocPrint(a, "{s} changed outside kanit ({s}{s}); to run {s} again, keeping the earlier bytes in previous/, run with {s}, or with --rerun for every rule", .{ which, if (changed == 1) "" else "first ", first_changed, if (changed == 1) "the rule that wrote it" else "the rules that wrote them", opts_text.written() }));
     }
 
@@ -3210,6 +3221,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     var notes: std.Io.Writer.Allocating = .init(a);
     try lint.earlierNames(a, &notes.writer, wf, runs);
     try lint.unquoted(a, &notes.writer, wf, runs);
+    if (copied > 0 and std.mem.indexOfScalar(bool, runs, true) != null) try copies.writeNote(&notes.writer, copied, null);
     const changed_since = try decide.stale(decisions, mask);
     try plan.writeStale(&notes.writer, &decide, changed_since);
     for (changed_since) |s| events.emit("undeclared_changed", .{ .rule = wf.rules[s.rule].name, .path = s.path });

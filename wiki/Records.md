@@ -53,7 +53,7 @@ A launch directory is named by its UTC start time to the millisecond and four ra
 - `manifest`: the digests of input-manifest files, with the identity each was hashed at.
 - `envs`: the keyed environment of each recorded rule, for `explain` to name what changed.
 - `removed`: the outputs `clean --intermediates` removed, with the identity each had. Reuse counts such an output as present, with that identity, until its rule runs again.
-- `restored`: outputs put back after an attempt that failed, with the identity each has since and the one it had. Until the file changes, reuse counts it with the earlier one. It is left out when there are none.
+- `restored`: outputs put back after an attempt that failed or only checked a rule's reads, and files of a copied folder that `verify --copied` took for the recorded ones, with the identity each has since and the one it had. Until the file changes, reuse counts it with the earlier one. It is left out when there are none.
 
 Paths inside the working directory are written relative to it, such as `"out/a.txt"` and `".kanit/launches/..."`, so the records stay valid when the project moves ([Moving a project](Reuse-and-Resume.md#moving-a-project)); paths outside it stay absolute.
 
@@ -77,7 +77,7 @@ Written when the launch starts:
 - `workflow` and `workflow_sha256`, and `workflow_name` and `workflow_version` from its `[workflow]` table;
 - `workdir` and `started`;
 - the budget: `max_threads`, `max_memory_mib` and `jobs`;
-- the options: `isolation`, `keep_going`, `rerun`, `from` (the folder given with `--from`, or `null`), `retry`, `timeout_s`, `input_manifest`, `pass_env`, `thread_overrides` (each `--threads STEP=N` as given) and `slice`;
+- the options: `isolation`, `keep_going`, `rerun`, `from` (the folder given with `--from`, or `null`), `copied` (`--copied` was given with it), `retry`, `timeout_s`, `input_manifest`, `pass_env`, `thread_overrides` (each `--threads STEP=N` as given) and `slice`;
 - `selected`, the number of selected rules.
 
 ### versions.json

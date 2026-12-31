@@ -42,6 +42,7 @@ test {
     testing.refAllDecls(kanit.schedule);
     testing.refAllDecls(kanit.names);
     testing.refAllDecls(kanit.quotes);
+    testing.refAllDecls(kanit.copies);
     testing.refAllDecls(kanit.find);
     testing.refAllDecls(kanit.wait);
     testing.refAllDecls(kanit.clock);
@@ -50,6 +51,7 @@ test {
     _ = @import("test_workflow.zig");
     _ = @import("test_reuse.zig");
     _ = @import("test_take.zig");
+    _ = @import("test_copies.zig");
     _ = @import("test_named.zig");
     _ = @import("test_programs.zig");
     _ = @import("test_quotes.zig");

@@ -13,7 +13,9 @@ const naming = @import("names.zig");
 const named = @import("named.zig");
 const programs = @import("programs.zig");
 const take = @import("take.zig");
+const copies = @import("copies.zig");
 const logging = @import("log.zig");
+const units = @import("units.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Decision = struct {
@@ -475,10 +477,14 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !
 
 const Finding = struct { rule: usize, kind: []const u8, path: ?[]const u8 = null };
 
-pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.Identities, wf: *const workflow.Workflow, mask: []const bool, content: bool, json: bool) !bool {
+pub const Checks = struct { content: bool = false, copied: bool = false, json: bool = false };
+
+pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.Identities, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, checks: Checks) !bool {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
+    const content = checks.content;
+    const copied: copies.Taken = if (checks.copied) try copies.take(gpa, a, st, ids, wf, g, mask) else .{};
     var found: std.ArrayList(Finding) = .empty;
     var ok = true;
     var checked: usize = 0;
@@ -529,18 +535,18 @@ pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.I
         }
         e.outputs = outs;
     }
-    if (stored > 0) try st.save(gpa);
+    if (stored > 0 or copied.entered > 0) try st.save(gpa);
     const n = try naming.Names.init(a, wf.rules);
     const shown = struct {
         fn path(root: []const u8, p: []const u8) []const u8 {
             return if (p.len > root.len + 1 and std.mem.startsWith(u8, p, root) and p[root.len] == '/') p[root.len + 1 ..] else p;
         }
     }.path;
-    if (json) {
+    if (checks.json) {
         const Entry = struct { rule: []const u8, step: []const u8, sample: ?[]const u8, finding: []const u8, path: ?[]const u8 };
         var list: std.ArrayList(Entry) = .empty;
         for (found.items) |f| try list.append(a, .{ .rule = wf.rules[f.rule].name, .step = wf.rules[f.rule].labels.step, .sample = wf.rules[f.rule].labels.sample, .finding = f.kind, .path = if (f.path) |p| shown(wf.root, p) else null });
-        try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .checked = checked, .by_content = content, .digests_stored = stored, .removed = removed, .unrecorded = unrecorded, .ok = ok and unrecorded == 0, .findings = list.items }, .{})});
+        try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .checked = checked, .by_content = content, .digests_stored = stored, .copies_taken = copied.files, .removed = removed, .unrecorded = unrecorded, .ok = ok and unrecorded == 0, .findings = list.items }, .{})});
         return ok and unrecorded == 0;
     }
     const widths = n.widths(mask);
@@ -552,6 +558,25 @@ pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.I
         if (f.path) |p| try row.writer.writeAll(shown(wf.root, p));
         if (std.mem.eql(u8, f.kind, "content")) try row.writer.writeAll(" differs from its stored digest");
         try w.print("{s}\n", .{std.mem.trimEnd(u8, row.written(), " ")});
+    }
+    if (checks.copied) {
+        if (copied.files == 0) try w.writeAll("no single file is a copy of a recorded one") else {
+            try units.count(w, copied.files, "file is", "files are");
+            try w.writeAll(" taken for the recorded ones");
+            if (copied.compared < copied.files) try w.writeAll(", by size and modification time");
+            if (copied.compared > 0) try w.print(", {d} by content", .{copied.compared});
+        }
+        if (copied.folders > 0) {
+            try w.writeAll("; ");
+            try units.count(w, copied.folders, "folder", "folders");
+            try w.writeAll(" too, with nothing newer in them than the results");
+        }
+        if (copied.inputs_changed > 0) {
+            try w.writeAll("; ");
+            try units.count(w, copied.inputs_changed, "input is", "inputs are");
+            try w.writeAll(" not as recorded, and kanit plan says what runs again");
+        }
+        try w.writeAll("\n");
     }
     try w.print("{d} {s} checked{s}", .{ checked, if (checked == 1) "output" else "outputs", if (content) " by content" else "" });
     if (stored > 0) try w.print(", {d} digests stored", .{stored});
@@ -573,7 +598,6 @@ pub const Budget = struct {
 };
 
 pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, runs: []const bool, reused: usize, b: Budget) !usize {
-    const units = @import("units.zig");
     const run = @import("run.zig");
     try w.print("\nbudget: {d} {s}, ", .{ b.threads, if (b.threads == 1) "thread" else "threads" });
     try units.size(w, @floatFromInt(b.memory_mib));

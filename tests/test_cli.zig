@@ -217,6 +217,10 @@ test "[failure] - [command line]: options that cannot go together are refused be
     try expectRefused(&.{ "plan", "--rerun", "--from=v1" }, "kanit: --rerun runs every rule, so --from has nothing to take; give one of them\n");
     try expectRefused(&.{ "run", "--check-reads", "--from", "v1" }, "kanit: --check-reads runs every rule, so --from has nothing to take; name the rules to check with --rerun-rule\n");
     try expectAccepted(&.{ "run", "--check-reads", "--from", "v1", "--rerun-rule", "a" });
+    for ([_][:0]const u8{ "run", "plan" }) |command| {
+        try expectRefused(&.{ command, "--copied" }, "kanit: --copied goes with --from; kanit verify --copied takes the files of this folder\n");
+        try expectAccepted(&.{ command, "--copied", "--from", "v1" });
+    }
 }
 
 test "[unit] - [command line]: the HTML report goes to a file or a pipe, not to a terminal" {

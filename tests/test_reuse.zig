@@ -938,16 +938,16 @@ test "[unit] - [plan]: verify matches recorded outputs and names a selected rule
     defer ids.deinit();
     var out: std.Io.Writer.Allocating = .init(a);
 
-    try testing.expect(try plan.verify(&out.writer, testing.allocator, &st, &ids, &wf, mask, false, false));
+    try testing.expect(try plan.verify(&out.writer, testing.allocator, &st, &ids, &wf, &g, mask, .{}));
     try testing.expectEqualStrings("3 outputs checked: all match\n", out.written());
 
     _ = st.data.rules.map.swapRemove("c");
     out.clearRetainingCapacity();
-    try testing.expect(!try plan.verify(&out.writer, testing.allocator, &st, &ids, &wf, mask, false, false));
+    try testing.expect(!try plan.verify(&out.writer, testing.allocator, &st, &ids, &wf, &g, mask, .{}));
     try testing.expectEqualStrings("unrecorded  c\n2 outputs checked: all match; 1 selected rule has no record to check\n", out.written());
     out.clearRetainingCapacity();
-    try testing.expect(!try plan.verify(&out.writer, testing.allocator, &st, &ids, &wf, mask, false, true));
-    try testing.expectEqualStrings("{\"v\":1,\"checked\":2,\"by_content\":false,\"digests_stored\":0,\"removed\":0,\"unrecorded\":1,\"ok\":false,\"findings\":[{\"rule\":\"c\",\"step\":\"c\",\"sample\":null,\"finding\":\"unrecorded\",\"path\":null}]}\n", out.written());
+    try testing.expect(!try plan.verify(&out.writer, testing.allocator, &st, &ids, &wf, &g, mask, .{ .json = true }));
+    try testing.expectEqualStrings("{\"v\":1,\"checked\":2,\"by_content\":false,\"digests_stored\":0,\"copies_taken\":0,\"removed\":0,\"unrecorded\":1,\"ok\":false,\"findings\":[{\"rule\":\"c\",\"step\":\"c\",\"sample\":null,\"finding\":\"unrecorded\",\"path\":null}]}\n", out.written());
 }
 
 test "[unit] - [plan]: a budget names each rule that does not fit and counts them" {

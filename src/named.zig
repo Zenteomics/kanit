@@ -107,6 +107,19 @@ pub fn touched(folders: *Folders, a: Allocator, wf: *const workflow.Workflow, g:
     return false;
 }
 
+pub const Was = struct { path: []const u8, was: ?[]const u8 };
+
+pub fn recorded(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, i: usize, attempt: []const u8) ![]const Was {
+    const found = try find(gpa, a, wf, g, i);
+    if (found.len == 0) return &.{};
+    const record = try Recorded.load(gpa, a, attempt);
+    var out: std.ArrayList(Was) = .empty;
+    for (found) |p| if (p.exists) try out.append(a, .{ .path = p.path, .was = for (record.undeclared) |s| {
+        if (eql(u8, s.path, workflow.keyPath(wf.root, p.path))) break s.id;
+    } else null });
+    return out.items;
+}
+
 const Recorded = struct {
     undeclared: []const Seen = &.{},
 

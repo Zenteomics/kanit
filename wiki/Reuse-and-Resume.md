@@ -84,9 +84,31 @@ kanit plan ~/projects/rnaseq-2026/workflow.toml
 ```
 
 - An absolute path inside the project changes with it: a rule's `shell` that names one, a `PATH` entry under it, or an input written through a symlinked spelling of the project's directory. Write paths inside the project relative to it.
-- A copy is not a move: `cp`, `rsync` or a move to another file system give every file a new identity, so the rules run again.
+- A copy is not a move: `cp`, `rsync` or a move to another file system give every file a new identity. `kanit verify --copied` makes up for that ([Copied folders](#copied-folders)).
 - A shared service's `command` names absolute paths, since it runs in `/tmp`; after a move it must be rewritten, and the rules that join it run again.
 - Containers that a killed launch left behind carry the old path, so `kanit clean` in the new place does not find them; remove them with `podman rm`.
+
+### Copied folders
+
+After `cp -a`, `rsync -a`, an archive, or a move to another disk, every file has another inode and change time, and kanit would run everything again. Tell it that the folder is a copy:
+
+```sh
+cp -a ~/runs/rnaseq /archive/rnaseq
+kanit verify /archive/rnaseq/workflow.toml --copied
+```
+
+```text
+2547 files are taken for the recorded ones, by size and modification time, 7 by content
+2543 outputs checked: all match
+```
+
+- A file counts as the recorded one when it has its size and modification time. Where kanit knows a digest of it, from `cutoff`, `verify --content` or an input manifest, the bytes decide instead.
+- A folder that a rule reads counts when nothing in it is newer than the rule's results.
+- This goes for every file the records name, also outside the run folder. What does not match is left as it is, and its rules run again.
+- Equal size and time do not prove equal bytes, so kanit never does this by itself. For proof, run `kanit verify --content` before you copy: it stores a digest of every output.
+- A copy that loses the times, as plain `cp -r` makes, is only recognized by digests.
+
+To use a copied folder as the source of [`--from`](#results-from-another-run-folder), add `--copied` there: `kanit run --from /archive/rnaseq --copied`. That only reads the folder, so it can be write-protected.
 
 ## Content digests
 
@@ -208,7 +230,7 @@ What moves, and what does not:
 Limits:
 
 - The other folder's shell may have had another [`PATH`](#path). Its results are taken as long as it finds the same programs for their rules.
-- A folder that was copied to another place has new file identities, so nothing is taken from it. Renaming it changes nothing.
+- A folder that was copied to another place has new file identities, so nothing is taken from it without `--copied` ([Copied folders](#copied-folders)). Renaming it changes nothing.
 - A result that holds the path of its own folder, such as a list of files, still names the other folder.
 
 ## Undeclared files

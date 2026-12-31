@@ -50,14 +50,14 @@ _kanit() {
     esac
     local opts="-h --help -d --workdir"
     case $cmd in
-        run) opts="$opts -t --target -j --jobs --max-threads --max-memory -k --keep-going -r --retry --retry-on --min-free-disk --timeout --from --rerun --rerun-rule --check-reads --input-manifest --pass-env --threads --grace --slice --no-isolation -q --quiet -v --verbose --json --no-color" ;;
-        plan | dry-run) opts="$opts -t --target --rules --summary --json --budget --max-threads --max-memory --from --rerun --rerun-rule --input-manifest --pass-env --threads" ;;
+        run) opts="$opts -t --target -j --jobs --max-threads --max-memory -k --keep-going -r --retry --retry-on --min-free-disk --timeout --from --copied --rerun --rerun-rule --check-reads --input-manifest --pass-env --threads --grace --slice --no-isolation -q --quiet -v --verbose --json --no-color" ;;
+        plan | dry-run) opts="$opts -t --target --rules --summary --json --budget --max-threads --max-memory --from --copied --rerun --rerun-rule --input-manifest --pass-env --threads" ;;
         explain) opts="$opts -t --target --rerun --rerun-rule --input-manifest --pass-env --threads" ;;
         validate) opts="$opts -t --target --inputs" ;;
         graph) opts="$opts -t --target --layer --by --focus --why --users --format" ;;
         prepare) opts="-h --help -o --output --params --check" ;;
         schema | version) opts="-h --help" ;;
-        verify) opts="$opts -t --target --content --json" ;;
+        verify) opts="$opts -t --target --copied --content --json" ;;
         watch) opts="$opts --once --interval --launch --no-color" ;;
         status) opts="$opts --history --json --launch --no-color" ;;
         wait) opts="$opts --timeout --launch --json --no-color" ;;

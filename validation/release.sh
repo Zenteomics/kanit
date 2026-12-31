@@ -94,6 +94,7 @@ leaks report --methods
 leaks report --compare "$(ls .kanit/launches | head -1)"
 leaks logs report
 leaks verify --content
+cp -a . ../leaks-copy && (cd ../leaks-copy && leaks plan && leaks run --no-isolation -q && leaks verify --copied && leaks verify --copied --json && leaks run --no-isolation -q --check-reads --rerun-rule report)
 mkdir next && cp -r data workflow.toml next/ && (cd next && leaks plan --from .. && leaks plan --from .. --json && leaks run --no-isolation -q --from .. && leaks explain report && leaks run --no-isolation -q --from ..)
 leaks clean --keep 1 --dry-run
 leaks clean --previous

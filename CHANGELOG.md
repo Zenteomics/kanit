@@ -8,6 +8,10 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- **Copied run folders** (`verify --copied`, `plan --from DIR --copied`, `run --from DIR --copied`): a folder that was copied or moved to another disk keeps its results.
+  - kanit takes a file for the recorded one when its size and modification time agree. Where it has a digest, it compares the bytes.
+  - With `--from`, the other folder is only read, so an archive can stay read-only.
+  - `plan` and `run` say so when files look like copies. `run` used to name every file as changed and suggest `--rerun`.
 - **Paths without quotes** (`validate`, `prepare`, `run`): kanit names a declared path that stands in a command without quotes although it holds a space or a sign of the shell, such as `my reads/S1.fq`.
 
 ### Changed
