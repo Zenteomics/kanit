@@ -272,14 +272,20 @@ test "[regression] - [report]: a step killed for its memory is sized above the r
         if (std.mem.eql(u8, st.name, "index")) {
             try testing.expect(st.sizing.note == .out_of_memory);
             try testing.expectEqual(@as(f64, 384), st.sizing.memory_mib);
+            try testing.expect(st.sizing.guessed);
         } else {
             try testing.expect(st.sizing.note == .measured);
             try testing.expect(!st.used_is_peak);
             try testing.expectEqual(@as(f64, 100), st.used_mib);
             try testing.expectEqual(@as(f64, 300), st.peak_mib);
             try testing.expectEqual(@as(f64, 128), st.sizing.memory_mib);
+            try testing.expect(!st.sizing.guessed);
         }
     }
+    var out: std.Io.Writer.Allocating = .init(arena.allocator());
+    try kanit.report.writeSuggestions(&out.writer, &l, .table);
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "out_of_memory; the memory is a guess, half again the request it exceeded"));
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "a guess"));
 }
 
 test "[regression] - [report]: memory sizes and bounds follow what was held and reserved, and an unreadable record is counted" {

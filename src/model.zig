@@ -327,6 +327,7 @@ pub const Sizing = struct {
     threads: f64 = 0,
     memory_mib: f64 = 0,
     note: enum { none, measured, idle, out_of_memory } = .none,
+    guessed: bool = false,
     at_thread_limit: bool = false,
 };
 
@@ -1145,7 +1146,9 @@ fn size(s: Step) Sizing {
     }
     if (s.oom_kills > 0) {
         out.note = .out_of_memory;
-        out.memory_mib = @max(out.memory_mib, @ceil(s.oom_request_mib * 1.5 / 64.0) * 64.0);
+        const more = @ceil(s.oom_request_mib * 1.5 / 64.0) * 64.0;
+        out.guessed = more > out.memory_mib;
+        out.memory_mib = @max(out.memory_mib, more);
         if (out.threads == 0) out.threads = @max(s.threads, 1);
     }
     return out;

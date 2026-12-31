@@ -127,10 +127,13 @@ pub fn writeSuggestions(w: *std.Io.Writer, l: *const model.Launch, format: Sugge
         note: []const u8,
         at_thread_limit: bool,
     };
+    var guessed: std.ArrayList(bool) = .empty;
+    defer guessed.deinit(l.gpa);
     var list: std.ArrayList(Suggestion) = .empty;
     defer list.deinit(l.gpa);
     for (l.steps) |s| {
         if (s.sizing.note == .none) continue;
+        try guessed.append(l.gpa, s.sizing.guessed);
         try list.append(l.gpa, .{
             .step = s.name,
             .runs = s.runs,
@@ -151,7 +154,7 @@ pub fn writeSuggestions(w: *std.Io.Writer, l: *const model.Launch, format: Sugge
         var sw: usize = "STEP".len;
         for (list.items) |s| widen(&sw, s.step);
         try w.print("  {f}  RUNS  THREADS  SUGGEST     MEMORY       USED    SUGGEST  NOTE\n", .{units.field("STEP", sw)});
-        for (list.items) |s| {
+        for (list.items, guessed.items) |s, guess| {
             try w.print("  {f} {d:>5} {d:>8.0} {d:>8.0} ", .{ units.field(s.step, sw), s.runs, s.threads, s.suggest_threads });
             try units.right(w, 10, units.size, .{s.memory_mib});
             try w.writeAll(" ");
@@ -159,6 +162,7 @@ pub fn writeSuggestions(w: *std.Io.Writer, l: *const model.Launch, format: Sugge
             try w.writeAll(" ");
             try units.right(w, 10, units.size, .{s.suggest_mib});
             try w.print("  {s}", .{s.note});
+            if (guess) try w.writeAll("; the memory is a guess, half again the request it exceeded");
             if (s.at_thread_limit) try w.writeAll("; kept its threads busy, may use more");
             if (s.runs < 3) try w.print("; from {d} {s}", .{ s.runs, if (s.runs == 1) "run" else "runs" });
             try w.writeAll("\n");
