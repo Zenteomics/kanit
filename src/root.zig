@@ -1,5 +1,5 @@
 //! kanit: a local workflow engine for prepared rule graphs.
-pub const version = "0.9.3";
+pub const version = "0.9.4";
 pub const sys = @import("sys.zig");
 pub const workflow = @import("workflow.zig");
 pub const graph = @import("graph.zig");

@@ -6,13 +6,17 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-31
+
+A run folder that was copied keeps its results, both in its new place and as a source for `--from`. kanit warns about paths that a command has to quote before a rule fails on them, and it can check the reads of one step without running the rest. Workflows and records of 0.9.0 to 0.9.3 work as they are, and no rule runs again because of the update.
+
 ### Added
 
-- **Copied run folders** (`verify --copied`, `plan --from DIR --copied`, `run --from DIR --copied`): a folder that was copied or moved to another disk keeps its results.
-  - kanit takes a file for the recorded one when its size and modification time agree. Where it has a digest, it compares the bytes.
+- **Copied run folders** (`verify --copied`, `plan --from DIR --copied`, `run --from DIR --copied`): kanit takes the files of a folder that was copied or moved to another disk for the recorded ones, so their rules do not run again. The guide shows [how to copy a folder and what is compared](https://github.com/zenteomics/kanit/wiki/Reuse-and-Resume#copied-folders).
+  - A file counts as the recorded one when its size and modification time agree. Where kanit has a digest, it compares the bytes instead.
   - With `--from`, the other folder is only read, so an archive can stay read-only.
-  - `plan` and `run` say so when files look like copies. `run` used to name every file as changed and suggest `--rerun`.
-- **Paths without quotes** (`validate`, `prepare`, `run`): kanit names a declared path that stands in a command without quotes although it holds a space or a sign of the shell, such as `my reads/S1.fq`.
+  - When files look like copies, `plan` and `run` say so and name the command that accepts them.
+- **Paths without quotes** (`validate`, `prepare`, `run`): kanit notes a declared path that the command holds without quotes although the shell would split or expand it, such as `my reads/S1.fq`.
 
 ### Changed
 
@@ -519,6 +523,7 @@ The first release: an engine for prepared graphs of file-producing rules on one 
   - Every attempt keeps its logs, request, result and cgroup counters.
   - `report` prints one row per attempt, and `report --bottlenecks` the critical path, waits and request sizing.
 
+[0.9.4]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.4
 [0.9.3]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.1
