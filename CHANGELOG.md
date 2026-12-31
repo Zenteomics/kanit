@@ -24,6 +24,7 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Shared services** (`[shared.NAME] container`): when a service dies, its stopped container no longer stays behind after the launch.
 - **Notes about undeclared files** (`plan`, `run`): a file that kanit put back after a failed rerun no longer counts as changed.
 
 ## [0.9.3] - 2026-12-27

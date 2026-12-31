@@ -113,6 +113,17 @@ pub fn removeAsync(a: Allocator, podman: []const u8, name: []const u8, envp: *co
     return process.spawn(&spec) catch null;
 }
 
+pub fn removeDead(a: Allocator, podman: []const u8, names: []const []const u8, envp: *const process.Vec, devnull: sys.Fd) void {
+    const argv = std.mem.concat(a, []const u8, &.{ &.{ podman, "rm", "--force", "--ignore", "--depend", "--time", "0" }, names }) catch return;
+    for (0..3) |round| {
+        const pause: linux.timespec = .{ .sec = 0, .nsec = 200 * std.time.ns_per_ms };
+        if (round > 0) _ = linux.nanosleep(&pause, null);
+        var status: u32 = 0;
+        _ = process.capture(a, argv, envp, devnull, &status) catch continue;
+        return;
+    }
+}
+
 pub const Mount = struct { dir: []const u8, write: bool };
 
 pub fn mounts(a: Allocator, root: []const u8, r: *const workflow.Rule, extra_ro: []const []const u8, scratch: ?[]const u8) ![]Mount {

@@ -641,12 +641,14 @@ new service-dies
   service seg '"ipcmk -M 1048576"' 64M
   srule u '[]' '["u.txt"]' '"touch started.txt; sleep 20; touch u.txt"' seg
 } > wf.toml
-timeout 60 "$kanit" run wf.toml "${iso[@]}" --grace 1 -q --json > s.json 2> /dev/null &
+mkdir -p once && printf '#!/bin/sh\ncase "$1 $*" in rm*shared-seg*) [ -e "%s/refused" ] || { touch "%s/refused"; exit 125; } ;; esac\nexec %s "$@"\n' "$PWD" "$PWD" "$(command -v podman)" > once/podman && chmod +x once/podman
+PATH="$PWD/once:$PATH" timeout 60 "$kanit" run wf.toml "${iso[@]}" --grace 1 -q --json > s.json 2> /dev/null &
 launcher=$!
 wait_until 100 '[ -f started.txt ]'
 podman kill "$(podman ps --quiet --filter "label=kanit.workdir=$PWD" --filter name=-shared-seg-)" > /dev/null
 wait $launcher
 rc=$?
+check "the container of a service that died is gone after the launch, also when Podman refuses to remove it at first" '[ -e refused ] && [ "$(leftovers)" = 0 ]'
 check "a service that dies after it was ready fails the rule running against it" '[ $rc = 1 ] && [ "$(status_of s.json failed)" = 1 ] && [ "$(status_of s.json completed)" = 0 ] && [ ! -e u.txt ] && jq -r ".failures[0].reason" s.json | grep -q "^shared service seg failed while the rule used it: " && [ "$(jq -r ".rules | length" .kanit/state.json)" = 0 ]'
 
 new service-timeout

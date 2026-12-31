@@ -390,6 +390,7 @@ const Engine = struct {
     fatal: ?[]const u8 = null,
     dirty: bool = false,
     pending_done: std.ArrayList([]const u8) = .empty,
+    dead_services: std.ArrayList([]const u8) = .empty,
     pending_files: std.ArrayList([]const u8) = .empty,
     pending_envs: std.ArrayList([]const u8) = .empty,
     last_save_ns: i128 = 0,
@@ -1543,7 +1544,10 @@ const Engine = struct {
         }
         const code = reaped.exitCode();
         if (h.container_name) |name| {
-            if (code == null or code.? != 0) self.helper(container.removeAsync(self.a, self.podman.?, name, &self.envp, self.devnull));
+            if (code == null or code.? != 0) {
+                self.helper(container.removeAsync(self.a, self.podman.?, name, &self.envp, self.devnull));
+                try self.dead_services.append(self.a, name);
+            }
             h.container_name = null;
         }
         const peak = if (counters) |c| c.memory_peak else null;
@@ -3540,6 +3544,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     engine.beginEnding();
     engine.awaitVersions(10);
     engine.awaitHelpers(engine.opts.grace_s +| 10);
+    if (engine.dead_services.items.len > 0) container.removeDead(a, engine.podman.?, engine.dead_services.items, &engine.envp, engine.devnull);
     engine.writeVersions() catch |err| std.debug.print("kanit: cannot write versions.json: {s}\n", .{sys.errorText(err)});
 
     var ran = false;
