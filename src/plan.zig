@@ -146,7 +146,7 @@ pub const Context = struct {
         var images: std.StringHashMapUnmanaged([]const u8) = .empty;
         const refs = try container.imageRefs(self.a, self.wf, mask);
         if (refs.len > 0) {
-            const podman = (try container.findPodman(self.gpa, self.a, self.environ.get("PATH") orelse "/usr/bin:/bin")) orelse {
+            const podman = (try container.findPodman(self.gpa, self.a, process.searchPath(self.environ))) orelse {
                 std.debug.print("kanit: podman is not on PATH; container rules cannot be planned exactly\n", .{});
                 return container.ruleExtras(self.a, self.wf, &images);
             };
@@ -498,112 +498,126 @@ const Finding = struct { rule: usize, kind: []const u8, path: ?[]const u8 = null
 
 pub const Checks = struct { content: bool = false, copied: bool = false, json: bool = false };
 
+const OutputChecks = struct {
+    found: std.ArrayList(Finding) = .empty,
+    checked: usize = 0,
+    stored: usize = 0,
+    unrecorded: usize = 0,
+    removed: usize = 0,
+    ok: bool = true,
+
+    fn rule(c: *OutputChecks, gpa: Allocator, a: Allocator, st: *state.State, ids: *state.Identities, r: *const workflow.Rule, i: usize, content: bool) !void {
+        const sa = st.allocator();
+        const e = st.data.rules.map.getPtr(r.name) orelse {
+            c.unrecorded += 1;
+            return c.found.append(a, .{ .rule = i, .kind = "unrecorded" });
+        };
+        const outputs = try sa.dupe(state.Output, e.outputs);
+        for (outputs) |*o| {
+            if (st.data.removed.map.contains(o.path) and !sys.exists(gpa, o.path)) {
+                c.removed += 1;
+                try c.found.append(a, .{ .rule = i, .kind = "removed", .path = o.path });
+                continue;
+            }
+            c.checked += 1;
+            const wrong: ?[]const u8 = switch (try state.checkOutput(gpa, ids, o.*)) {
+                .intact => null,
+                .refreshed => |now| refreshed: {
+                    o.id = try sa.dupe(u8, now);
+                    break :refreshed null;
+                },
+                .missing => "missing",
+                .changed => "changed",
+            };
+            if (wrong orelse (if (content) try c.byContent(gpa, sa, o) else null)) |kind| {
+                c.ok = false;
+                try c.found.append(a, .{ .rule = i, .kind = kind, .path = o.path });
+            }
+        }
+        e.outputs = outputs;
+    }
+
+    fn byContent(c: *OutputChecks, gpa: Allocator, sa: Allocator, o: *state.Output) !?[]const u8 {
+        const digest = try sys.sha256File(gpa, o.path);
+        if (o.sha256) |recorded| return if (std.mem.eql(u8, recorded, &digest)) null else "content";
+        o.sha256 = try sa.dupe(u8, &digest);
+        c.stored += 1;
+        return null;
+    }
+};
+
 pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.Identities, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, checks: Checks) !bool {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const content = checks.content;
     const copied: CopiesTaken = if (checks.copied) try takeCopies(gpa, a, st, ids, wf, g, mask) else .{};
-    var found: std.ArrayList(Finding) = .empty;
-    var ok = true;
-    var checked: usize = 0;
-    var stored: usize = 0;
-    var unrecorded: usize = 0;
-    var removed: usize = 0;
-    const sa = st.allocator();
-    for (wf.rules, 0..) |r, i| {
-        if (!mask[i]) continue;
-        const e = st.data.rules.map.getPtr(r.name) orelse {
-            try found.append(a, .{ .rule = i, .kind = "unrecorded" });
-            unrecorded += 1;
-            continue;
-        };
-        const outs = try sa.dupe(state.Output, e.outputs);
-        for (outs) |*o| {
-            if (st.data.removed.map.contains(o.path) and !sys.exists(gpa, o.path)) {
-                try found.append(a, .{ .rule = i, .kind = "removed", .path = o.path });
-                removed += 1;
-                continue;
-            }
-            checked += 1;
-            switch (try state.checkOutput(gpa, ids, o.*)) {
-                .intact => {},
-                .refreshed => |now| o.id = try sa.dupe(u8, now),
-                .missing => {
-                    try found.append(a, .{ .rule = i, .kind = "missing", .path = o.path });
-                    ok = false;
-                    continue;
-                },
-                .changed => {
-                    try found.append(a, .{ .rule = i, .kind = "changed", .path = o.path });
-                    ok = false;
-                    continue;
-                },
-            }
-            if (!content) continue;
-            const d = try sys.sha256File(gpa, o.path);
-            if (o.sha256) |want| {
-                if (!std.mem.eql(u8, want, &d)) {
-                    try found.append(a, .{ .rule = i, .kind = "content", .path = o.path });
-                    ok = false;
-                }
-            } else {
-                o.sha256 = try sa.dupe(u8, &d);
-                stored += 1;
-            }
-        }
-        e.outputs = outs;
-    }
-    if (stored > 0 or copied.entered > 0) try st.save(gpa);
-    const n = try naming.Names.init(a, wf.rules);
-    const shown = struct {
-        fn path(root: []const u8, p: []const u8) []const u8 {
-            return if (p.len > root.len + 1 and std.mem.startsWith(u8, p, root) and p[root.len] == '/') p[root.len + 1 ..] else p;
-        }
-    }.path;
+    var c: OutputChecks = .{};
+    for (wf.rules, mask, 0..) |*r, selected, i| if (selected) try c.rule(gpa, a, st, ids, r, i, checks.content);
+    if (c.stored > 0 or copied.entered > 0) try st.save(gpa);
+    const ok = c.ok and c.unrecorded == 0;
     if (checks.json) {
         const Entry = struct { rule: []const u8, step: []const u8, sample: ?[]const u8, finding: []const u8, path: ?[]const u8 };
-        var list: std.ArrayList(Entry) = .empty;
-        for (found.items) |f| try list.append(a, .{ .rule = wf.rules[f.rule].name, .step = wf.rules[f.rule].labels.step, .sample = wf.rules[f.rule].labels.sample, .finding = f.kind, .path = if (f.path) |p| shown(wf.root, p) else null });
-        try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .checked = checked, .by_content = content, .digests_stored = stored, .copies_taken = copied.files, .removed = removed, .unrecorded = unrecorded, .ok = ok and unrecorded == 0, .findings = list.items }, .{})});
-        return ok and unrecorded == 0;
+        const findings = try a.alloc(Entry, c.found.items.len);
+        for (c.found.items, findings) |f, *e| {
+            const r = &wf.rules[f.rule];
+            e.* = .{ .rule = r.name, .step = r.labels.step, .sample = r.labels.sample, .finding = f.kind, .path = if (f.path) |p| workflow.keyPath(wf.root, p) else null };
+        }
+        try w.print("{f}\n", .{std.json.fmt(.{
+            .v = records.record_version,
+            .checked = c.checked,
+            .by_content = checks.content,
+            .digests_stored = c.stored,
+            .copies_taken = copied.files,
+            .removed = c.removed,
+            .unrecorded = c.unrecorded,
+            .ok = ok,
+            .findings = findings,
+        }, .{})});
+        return ok;
     }
+    try writeFindings(a, w, wf, mask, c.found.items);
+    if (checks.copied) try writeCopiesTaken(w, copied);
+    try w.print("{d} {s} checked{s}", .{ c.checked, units.plural(c.checked, "output", "outputs"), if (checks.content) " by content" else "" });
+    if (c.stored > 0) try w.print(", {d} digests stored", .{c.stored});
+    try w.print(": {s}", .{if (c.ok) "all match" else "differences found"});
+    if (c.removed > 0) try w.print("; {d} {s} by clean --intermediates", .{ c.removed, units.plural(c.removed, "intermediate removed", "intermediates removed") });
+    if (c.unrecorded > 0) try w.print("; {d} selected {s} no record to check", .{ c.unrecorded, units.plural(c.unrecorded, "rule has", "rules have") });
+    try w.writeAll("\n");
+    return ok;
+}
+
+fn writeFindings(a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, mask: []const bool, found: []const Finding) !void {
+    const n = try naming.Names.init(a, wf.rules);
     const widths = n.widths(mask);
-    for (found.items) |f| {
+    for (found) |f| {
         var row: std.Io.Writer.Allocating = .init(a);
         try logging.pad(&row.writer, f.kind, 12);
         try logging.pad(&row.writer, n.step[f.rule], widths.step + 2);
         if (widths.sample > 0) try logging.pad(&row.writer, n.sample[f.rule], widths.sample + 2);
-        if (f.path) |p| try row.writer.writeAll(shown(wf.root, p));
+        if (f.path) |p| try row.writer.writeAll(workflow.keyPath(wf.root, p));
         if (std.mem.eql(u8, f.kind, "content")) try row.writer.writeAll(" differs from its stored digest");
         try w.print("{s}\n", .{std.mem.trimEnd(u8, row.written(), " ")});
     }
-    if (checks.copied) {
-        if (copied.files == 0) try w.writeAll("no single file is a copy of a recorded one") else {
-            try units.count(w, copied.files, "file is", "files are");
-            try w.writeAll(" taken for the recorded ones");
-            if (copied.compared < copied.files) try w.writeAll(", by size and modification time");
-            if (copied.compared > 0) try w.print(", {d} by content", .{copied.compared});
-        }
-        if (copied.folders > 0) {
-            try w.writeAll("; ");
-            try units.count(w, copied.folders, "folder", "folders");
-            try w.writeAll(" too, with nothing newer in them than the results");
-        }
-        if (copied.inputs_changed > 0) {
-            try w.writeAll("; ");
-            try units.count(w, copied.inputs_changed, "input is", "inputs are");
-            try w.writeAll(" not as recorded, and kanit plan says what runs again");
-        }
-        try w.writeAll("\n");
+}
+
+fn writeCopiesTaken(w: *std.Io.Writer, t: CopiesTaken) !void {
+    if (t.files == 0) try w.writeAll("no single file is a copy of a recorded one") else {
+        try units.count(w, t.files, "file is", "files are");
+        try w.writeAll(" taken for the recorded ones");
+        if (t.compared < t.files) try w.writeAll(", by size and modification time");
+        if (t.compared > 0) try w.print(", {d} by content", .{t.compared});
     }
-    try w.print("{d} {s} checked{s}", .{ checked, if (checked == 1) "output" else "outputs", if (content) " by content" else "" });
-    if (stored > 0) try w.print(", {d} digests stored", .{stored});
-    try w.print(": {s}", .{if (ok) "all match" else "differences found"});
-    if (removed > 0) try w.print("; {d} {s} by clean --intermediates", .{ removed, if (removed == 1) "intermediate removed" else "intermediates removed" });
-    if (unrecorded > 0) try w.print("; {d} selected {s} no record to check", .{ unrecorded, if (unrecorded == 1) "rule has" else "rules have" });
+    if (t.folders > 0) {
+        try w.writeAll("; ");
+        try units.count(w, t.folders, "folder", "folders");
+        try w.writeAll(" too, with nothing newer in them than the results");
+    }
+    if (t.inputs_changed > 0) {
+        try w.writeAll("; ");
+        try units.count(w, t.inputs_changed, "input is", "inputs are");
+        try w.writeAll(" not as recorded, and kanit plan says what runs again");
+    }
     try w.writeAll("\n");
-    return ok and unrecorded == 0;
 }
 
 pub fn loadState(gpa: Allocator, root: []const u8, a: Allocator) !state.State {

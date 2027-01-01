@@ -155,7 +155,7 @@ pub fn newLaunch(gpa: Allocator, a: Allocator, records: []const u8) !struct { id
     return .{ .id = id, .dir = dir };
 }
 
-pub fn linkLatest(a: Allocator, records: []const u8, id: []const u8) !void {
+fn linkLatest(a: Allocator, records: []const u8, id: []const u8) !void {
     const target = try std.fmt.allocPrintSentinel(a, "launches/{s}", .{id}, 0);
     const tmp = try std.fmt.allocPrintSentinel(a, "{s}/latest.{s}", .{ records, id }, 0);
     const final = try std.fmt.allocPrintSentinel(a, "{s}/latest", .{records}, 0);
@@ -317,7 +317,7 @@ pub const Events = struct {
     }
 };
 
-pub fn writeFields(w: *std.Io.Writer, fields: anytype) !void {
+fn writeFields(w: *std.Io.Writer, fields: anytype) !void {
     inline for (@typeInfo(@TypeOf(fields)).@"struct".fields) |f| {
         try w.writeAll(",\"" ++ f.name ++ "\":");
         try w.print("{f}", .{std.json.fmt(@field(fields, f.name), .{})});

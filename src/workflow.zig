@@ -238,6 +238,7 @@ pub const resource_keys = [_][]const u8{ "threads", "memory", "memory_max", "dis
 const Parser = struct {
     gpa: Allocator,
     arena: Allocator,
+    root: []const u8,
     source: []const u8,
     spans: *toml.EntrySpanMap,
     headers: *toml.HeaderSpanMap,
@@ -324,19 +325,19 @@ const Parser = struct {
         };
     }
 
-    fn intermediate(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, name: []const u8, root: []const u8, output: []const []const u8) ![]const []const u8 {
+    fn intermediate(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, name: []const u8, output: []const []const u8) ![]const []const u8 {
         const v = table.get("intermediate") orelse return &.{};
-        const outs = try absAll(self.arena, root, output);
+        const outs = try absAll(self.arena, self.root, output);
         switch (v) {
             .boolean => |b| return if (b) outs else &.{},
             .array => {},
             else => return self.failKey(at, "intermediate", "rule {s}: intermediate must be true, false or a list of its outputs", .{name}),
         }
-        const listed = try absAll(self.arena, root, try self.strings(table, "intermediate", at, name));
+        const listed = try absAll(self.arena, self.root, try self.strings(table, "intermediate", at, name));
         for (listed) |l| {
             for (outs) |o| {
                 if (std.mem.eql(u8, o, l)) break;
-            } else return self.failKey(at, "intermediate", "rule {s}: intermediate '{s}' is not one of its outputs", .{ name, keyPath(root, l) });
+            } else return self.failKey(at, "intermediate", "rule {s}: intermediate '{s}' is not one of its outputs", .{ name, keyPath(self.root, l) });
         }
         return listed;
     }
@@ -367,7 +368,7 @@ const Parser = struct {
         return set;
     }
 
-    fn imageMounts(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, what: []const u8, name: []const u8, root: []const u8) ![]const ImageMount {
+    fn imageMounts(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, what: []const u8, name: []const u8) ![]const ImageMount {
         const mv = table.get("mounts") orelse return &.{};
         const mt = switch (mv) {
             .table => |tb| tb,
@@ -385,8 +386,26 @@ const Parser = struct {
                 return self.failKey(at, "mounts", "{s} {s}: invalid mount source '{s}'", .{ what, name, src });
             if (!std.fs.path.isAbsolute(target) or std.mem.eql(u8, target, "/") or hasParentComponent(target))
                 return self.failKey(at, "mounts", "{s} {s}: mount target '{s}' must be an absolute path in the image other than /", .{ what, name, target });
-            try out.append(self.arena, .{ .source = try self.arena.dupe(u8, src), .source_abs = try sys.absolute(self.arena, root, src), .target = try self.arena.dupe(u8, target) });
+            try out.append(self.arena, .{ .source = try self.arena.dupe(u8, src), .source_abs = try sys.absolute(self.arena, self.root, src), .target = try self.arena.dupe(u8, target) });
         }
+        return out.items;
+    }
+
+    fn topTable(self: *Parser, doc: *const toml.Table, comptime key: []const u8) !?*const toml.Table {
+        return switch (doc.get(key) orelse return null) {
+            .table => |t| t,
+            else => self.problem.set(self.gpa, key ++ " must be a table", .{}),
+        };
+    }
+
+    fn tables(self: *Parser, comptime T: type, doc: *const toml.Table, comptime key: []const u8, comptime read: anytype) ![]const T {
+        const all = (try self.topTable(doc, key)) orelse return &.{};
+        var out: std.ArrayList(T) = .empty;
+        var it = all.iterator();
+        while (it.next()) |e| try out.append(self.arena, read(self, e.key_ptr.*, e.value_ptr.*) catch |err| switch (err) {
+            error.Invalid => continue,
+            else => return err,
+        });
         return out.items;
     }
 
@@ -410,7 +429,7 @@ fn keep(comptime T: type, x: anyerror!T, default: T) !T {
     };
 }
 
-fn contains(list: []const []const u8, key: []const u8) bool {
+pub fn contains(list: []const []const u8, key: []const u8) bool {
     for (list) |k| if (std.mem.eql(u8, k, key)) return true;
     return false;
 }
@@ -568,12 +587,10 @@ fn loadChecked(gpa: Allocator, path: []const u8, root: []const u8, problem: *Pro
     wf.arena = std.heap.ArenaAllocator.init(gpa);
     errdefer wf.arena.deinit();
     const arena = wf.arena.allocator();
-
-    const source = sys.readFile(arena, path) catch |err| switch (err) {
+    wf.source = sys.readFile(arena, path) catch |err| switch (err) {
         error.FileNotFound => return problem.set(gpa, "workflow file not found: {s}", .{path}),
         else => return err,
     };
-    wf.source = source;
     wf.path = try arena.dupe(u8, path);
     wf.root = try arena.dupe(u8, root);
 
@@ -582,7 +599,7 @@ fn loadChecked(gpa: Allocator, path: []const u8, root: []const u8, problem: *Pro
     var spans: toml.ParseSpans = .{ .entries = &entries, .headers = &headers };
     defer spans.deinit(gpa);
     var info: toml.ErrorInfo = .{};
-    const doc = toml.parseSliceWithSpans(gpa, source, &info, if (lines) &spans else null) catch |err| switch (err) {
+    const doc = toml.parseSliceWithSpans(gpa, wf.source, &info, if (lines) &spans else null) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {
             problem.line = @intCast(info.line);
@@ -592,99 +609,74 @@ fn loadChecked(gpa: Allocator, path: []const u8, root: []const u8, problem: *Pro
     };
     defer toml.deinit(doc, gpa);
 
-    var p: Parser = .{ .gpa = gpa, .arena = arena, .source = source, .spans = &entries, .headers = &headers, .problem = problem };
+    var p: Parser = .{ .gpa = gpa, .arena = arena, .root = wf.root, .source = wf.source, .spans = &entries, .headers = &headers, .problem = problem };
     try p.keysNoted(doc, &top_keys, &.{}, "the workflow document");
+    try parseIdentity(&p, doc, &wf);
+    const defaults = try parseDefaults(&p, doc);
+    wf.groups = try p.tables(Group, doc, "resource_groups", parseGroup);
+    wf.shared = try p.tables(Shared, doc, "shared", parseShared);
+    const declared = problem.count == prior;
+    const rules = try parseRules(&p, doc, &wf, defaults);
+    wf.rules = rules;
+    if (declared) try checkRules(gpa, &wf, problem, files);
+    if (problem.count > prior) return error.Invalid;
+    for (rules) |*r| {
+        const index = try arena.alloc(usize, r.shared.len);
+        for (r.shared, index) |name, *k| k.* = wf.sharedIndex(name).?;
+        r.shared_index = index;
+    }
+    return wf;
+}
 
-    const meta = switch (doc.get("workflow") orelse return problem.set(gpa, "missing [workflow] table", .{})) {
-        .table => |t| t,
-        else => return problem.set(gpa, "workflow must be a table", .{}),
-    };
-    const at_wf = [_]toml.PathSegment{.{ .key = "workflow" }};
-    try p.keysNoted(meta, &workflow_keys, &at_wf, "[workflow]");
-    wf.name = (try keep(?[]const u8, p.str(meta, "name", &at_wf, "workflow"), "")) orelse name: {
-        try noted(p.fail(&at_wf, "workflow.name is required", .{}));
+fn parseIdentity(p: *Parser, doc: *const toml.Table, wf: *Workflow) !void {
+    const meta = (try p.topTable(doc, "workflow")) orelse return p.problem.set(p.gpa, "missing [workflow] table", .{});
+    const at = [_]toml.PathSegment{.{ .key = "workflow" }};
+    try p.keysNoted(meta, &workflow_keys, &at, "[workflow]");
+    wf.name = (try keep(?[]const u8, p.str(meta, "name", &at, "workflow"), "")) orelse name: {
+        try noted(p.fail(&at, "workflow.name is required", .{}));
         break :name "";
     };
     if (meta.get("name")) |v| if (v == .string and std.mem.trim(u8, v.string, " \t").len == 0)
-        try noted(p.failKey(&at_wf, "name", "workflow.name must not be empty", .{}));
-    wf.version = (try keep(?[]const u8, p.str(meta, "version", &at_wf, "workflow"), null)) orelse "";
-    if (try p.int(meta, "format_version", &at_wf, "workflow")) |v| {
-        if (v != format_version) return p.failKey(&at_wf, "format_version", "workflow format_version {d} is not supported; this engine reads format {d}", .{ v, format_version });
-    }
+        try noted(p.failKey(&at, "name", "workflow.name must not be empty", .{}));
+    wf.version = (try keep(?[]const u8, p.str(meta, "version", &at, "workflow"), null)) orelse "";
+    const format = (try p.int(meta, "format_version", &at, "workflow")) orelse return;
+    if (format != format_version)
+        return p.failKey(&at, "format_version", "workflow format_version {d} is not supported; this engine reads format {d}", .{ format, format_version });
+}
 
-    var default_threads: ?i64 = null;
-    var default_memory: ?[]const u8 = null;
-    if (doc.get("defaults")) |dv| {
-        const d = switch (dv) {
-            .table => |t| t,
-            else => return problem.set(gpa, "defaults must be a table", .{}),
-        };
-        const at = [_]toml.PathSegment{.{ .key = "defaults" }};
-        try p.keysNoted(d, &default_keys, &at, "[defaults]");
-        default_threads = try keep(?i64, p.int(d, "threads", &at, "defaults"), null);
-        default_memory = try keep(?[]const u8, p.str(d, "memory", &at, "defaults"), null);
-        if (default_threads) |t| if (t < 1 or t > count_max) try noted(p.failKey(&at, "threads", "defaults: threads must be from 1 to {d}", .{count_max}));
-        if (default_memory) |m| if (parseMemoryMib(m) == null) try noted(p.failKey(&at, "memory", "defaults: invalid memory '{s}' (use a size of at least 1M, such as 512M or 60G)", .{m}));
-    }
+const Defaults = struct { threads: ?i64 = null, memory: ?[]const u8 = null };
 
-    var groups: std.ArrayList(Group) = .empty;
-    if (doc.get("resource_groups")) |gv| {
-        const gt = switch (gv) {
-            .table => |t| t,
-            else => return problem.set(gpa, "resource_groups must be a table", .{}),
-        };
-        var it = gt.iterator();
-        while (it.next()) |e| {
-            const g = parseGroup(&p, e.key_ptr.*, e.value_ptr.*) catch |err| switch (err) {
-                error.Invalid => continue,
-                else => return err,
-            };
-            try groups.append(arena, g);
-        }
-    }
-    wf.groups = groups.items;
-
-    var shared: std.ArrayList(Shared) = .empty;
-    if (doc.get("shared")) |sv| {
-        const st = switch (sv) {
-            .table => |t| t,
-            else => return problem.set(gpa, "shared must be a table", .{}),
-        };
-        var it = st.iterator();
-        while (it.next()) |e| {
-            const s = parseShared(&p, root, e.key_ptr.*, e.value_ptr.*) catch |err| switch (err) {
-                error.Invalid => continue,
-                else => return err,
-            };
-            try shared.append(arena, s);
-        }
-    }
-    wf.shared = shared.items;
-    const declared = problem.count == prior;
-
-    const rules_v = doc.get("rules") orelse return problem.set(gpa, "the workflow declares no [[rules]]", .{});
-    const rules_a = switch (rules_v) {
-        .array => |a| a,
-        else => return problem.set(gpa, "rules must be an array of tables", .{}),
+fn parseDefaults(p: *Parser, doc: *const toml.Table) !Defaults {
+    const table = (try p.topTable(doc, "defaults")) orelse return .{};
+    const at = [_]toml.PathSegment{.{ .key = "defaults" }};
+    try p.keysNoted(table, &default_keys, &at, "[defaults]");
+    const defaults: Defaults = .{
+        .threads = try keep(?i64, p.int(table, "threads", &at, "defaults"), null),
+        .memory = try keep(?[]const u8, p.str(table, "memory", &at, "defaults"), null),
     };
-    if (rules_a.items.len == 0) return problem.set(gpa, "the workflow declares no [[rules]]", .{});
+    if (defaults.threads) |t| if (t < 1 or t > count_max)
+        try noted(p.failKey(&at, "threads", "defaults: threads must be from 1 to {d}", .{count_max}));
+    if (defaults.memory) |m| if (parseMemoryMib(m) == null)
+        try noted(p.failKey(&at, "memory", "defaults: invalid memory '{s}' (use a size of at least 1M, such as 512M or 60G)", .{m}));
+    return defaults;
+}
+
+fn parseRules(p: *Parser, doc: *const toml.Table, wf: *const Workflow, defaults: Defaults) ![]Rule {
+    const missing = "the workflow declares no [[rules]]";
+    const list = switch (doc.get("rules") orelse return p.problem.set(p.gpa, missing, .{})) {
+        .array => |a| a.items,
+        else => return p.problem.set(p.gpa, "rules must be an array of tables", .{}),
+    };
+    if (list.len == 0) return p.problem.set(p.gpa, missing, .{});
     var rules: std.ArrayList(Rule) = .empty;
-    for (rules_a.items, 0..) |rv, i| {
-        const r = parseRule(&p, &wf, root, default_threads, default_memory, i, rv) catch |err| switch (err) {
+    for (list, 0..) |v, i| {
+        const r = parseRule(p, wf, defaults, i, v) catch |err| switch (err) {
             error.Invalid => continue,
             else => return err,
         };
-        try rules.append(arena, r);
+        try rules.append(p.arena, r);
     }
-    wf.rules = rules.items;
-    if (declared) try checkRules(gpa, &wf, problem, files);
-    if (problem.count > prior) return error.Invalid;
-    for (rules.items) |*r| {
-        const idx = try arena.alloc(usize, r.shared.len);
-        for (r.shared, idx) |s, *x| x.* = wf.sharedIndex(s).?;
-        r.shared_index = idx;
-    }
-    return wf;
+    return rules.items;
 }
 
 fn parseGroup(p: *Parser, name: []const u8, v: toml.Value) !Group {
@@ -700,7 +692,7 @@ fn parseGroup(p: *Parser, name: []const u8, v: toml.Value) !Group {
     return .{ .name = try p.arena.dupe(u8, name), .max = @intCast(max) };
 }
 
-fn parseShared(p: *Parser, root: []const u8, name: []const u8, v: toml.Value) !Shared {
+fn parseShared(p: *Parser, name: []const u8, v: toml.Value) !Shared {
     const arena = p.arena;
     const at = [_]toml.PathSegment{ .{ .key = "shared" }, .{ .key = name } };
     const s = switch (v) {
@@ -732,12 +724,12 @@ fn parseShared(p: *Parser, root: []const u8, name: []const u8, v: toml.Value) !S
         if (n < 0 or n > count_max) return p.failKey(&at, "retries", "shared.{s}: retries must be from 0 to {d}", .{ name, count_max });
         break :blk @intCast(n);
     } else 0;
-    const svc_mounts = try p.imageMounts(s, &at, "shared", name, root);
+    const svc_mounts = try p.imageMounts(s, &at, "shared", name);
     if (svc_mounts.len > 0 and image == null) return p.failKey(&at, "mounts", "shared.{s}: mounts place host files inside a service's image, which needs a container", .{name});
     return .{
         .name = try arena.dupe(u8, name),
         .path = sp,
-        .path_abs = if (sp) |shared_path| try sys.absolute(arena, root, shared_path) else null,
+        .path_abs = if (sp) |shared_path| try sys.absolute(arena, p.root, shared_path) else null,
         .container = image,
         .command = command,
         .memory_mib = mib,
@@ -747,191 +739,223 @@ fn parseShared(p: *Parser, root: []const u8, name: []const u8, v: toml.Value) !S
     };
 }
 
-fn parseRule(p: *Parser, wf: *const Workflow, root: []const u8, default_threads: ?i64, default_memory: ?[]const u8, i: usize, rv: toml.Value) !Rule {
+const Needs = struct {
+    threads: ?i64,
+    memory: ?[]const u8,
+    memory_max: ?[]const u8,
+    memory_max_at: []const toml.PathSegment,
+    disk: ?[]const u8,
+    disk_at: []const toml.PathSegment,
+    groups: []const GroupUse = &.{},
+    shared: []const []const u8 = &.{},
+};
+
+fn parseNeeds(p: *Parser, r: *const toml.Table, at: []const toml.PathSegment, inner: []const toml.PathSegment, name: []const u8) !Needs {
+    var needs: Needs = .{
+        .threads = try p.int(r, "threads", at, name),
+        .memory = try p.str(r, "memory", at, name),
+        .memory_max = try p.str(r, "memory_max", at, name),
+        .memory_max_at = at,
+        .disk = try p.str(r, "disk", at, name),
+        .disk_at = at,
+    };
+    const res = switch (r.get("resources") orelse return needs) {
+        .table => |t| t,
+        else => return p.fail(inner, "rule {s}: resources must be a table", .{name}),
+    };
+    try p.keysNoted(res, &resource_keys, inner, "rule resources");
+    if (try p.int(res, "threads", inner, name)) |t| needs.threads = t;
+    if (try p.str(res, "memory", inner, name)) |m| needs.memory = m;
+    if (try p.str(res, "memory_max", inner, name)) |m| {
+        needs.memory_max = m;
+        needs.memory_max_at = inner;
+    }
+    if (try p.str(res, "disk", inner, name)) |d| {
+        needs.disk = d;
+        needs.disk_at = inner;
+    }
+    needs.shared = try p.strings(res, "shared", inner, name);
+    for (needs.shared, 0..) |s, k| if (contains(needs.shared[0..k], s))
+        return p.failKey(inner, "shared", "rule {s} lists shared input '{s}' twice", .{ name, s });
+    needs.groups = try parseGroupUses(p, res, inner, name);
+    return needs;
+}
+
+fn parseGroupUses(p: *Parser, res: *const toml.Table, at: []const toml.PathSegment, name: []const u8) ![]const GroupUse {
+    const table = switch (res.get("groups") orelse return &.{}) {
+        .table => |t| t,
+        else => return p.failKey(at, "groups", "rule {s}: groups must be a table of counts", .{name}),
+    };
+    var uses: std.ArrayList(GroupUse) = .empty;
+    var it = table.iterator();
+    while (it.next()) |e| {
+        const group = e.key_ptr.*;
+        const count = switch (e.value_ptr.*) {
+            .integer => |n| n.value,
+            else => return p.failKey(at, "groups", "rule {s}: group counts must be integers", .{name}),
+        };
+        try uses.append(p.arena, .{
+            .name = try p.arena.dupe(u8, group),
+            .count = std.math.cast(u32, count) orelse
+                return p.failKey(at, "groups", "rule {s}: group '{s}' count {d} must be from 1 to the group's max", .{ name, group, count }),
+        });
+    }
+    return uses.items;
+}
+
+fn parseLinks(p: *Parser, r: *const toml.Table, at: []const toml.PathSegment, name: []const u8) ![]const Link {
+    const table = switch (r.get("links") orelse return &.{}) {
+        .table => |t| t,
+        else => return p.failKey(at, "links", "rule {s}: links must be a table of name = input path", .{name}),
+    };
+    if (r.get("workdir") == null)
+        return p.failKey(at, "links", "rule {s}: links are made in the rule's workdir, which it does not set", .{name});
+    var links: std.ArrayList(Link) = .empty;
+    var it = table.iterator();
+    while (it.next()) |e| {
+        const link = e.key_ptr.*;
+        const target = switch (e.value_ptr.*) {
+            .string => |s| s,
+            else => return p.failKey(at, "links", "rule {s}: the target of link '{s}' must be a string", .{ name, link }),
+        };
+        if (link.len == 0 or std.mem.indexOfScalar(u8, link, '/') != null or std.mem.eql(u8, link, ".") or std.mem.eql(u8, link, ".."))
+            return p.failKey(at, "links", "rule {s}: link name '{s}' must be a plain file name", .{ name, link });
+        try links.append(p.arena, .{
+            .name = try p.arena.dupe(u8, link),
+            .target = try p.arena.dupe(u8, target),
+            .target_abs = try sys.absolute(p.arena, p.root, target),
+        });
+    }
+    return links.items;
+}
+
+fn parseLabels(p: *Parser, r: *const toml.Table, at: []const toml.PathSegment, name: []const u8, container: ?[]const u8, version: ?[]const u8) !Labels {
+    var labels = deriveLabels(name, container);
+    inline for (label_keys) |key| if (try p.str(r, key, at, name)) |value| {
+        if (!validLabel(value))
+            return p.failKey(at, key, "rule {s}: {s} must be 1 to 200 characters without control characters", .{ name, key });
+        @field(labels, key) = value;
+        @field(labels.declared, key) = true;
+    };
+    if (labels.tool == null) if (version) |v| {
+        labels.tool = commandTool(v);
+    };
+    return labels;
+}
+
+fn withShared(p: *Parser, wf: *const Workflow, input: []const []const u8, names: []const []const u8) ![]const []const u8 {
+    var all = input;
+    for (names) |name| {
+        const s = &wf.shared[wf.sharedIndex(name) orelse continue];
+        if (s.path) |path| all = try withInput(p.arena, p.root, all, path, s.path_abs.?);
+        for (s.mounts) |m| all = try withInput(p.arena, p.root, all, m.source, m.source_abs);
+    }
+    return all;
+}
+
+fn withMounted(p: *Parser, input: []const []const u8, mounts: []const ImageMount) ![]const []const u8 {
+    if (mounts.len == 0) return input;
+    var all: std.ArrayList([]const u8) = .empty;
+    try all.appendSlice(p.arena, input);
+    for (mounts) |m| if (!contains(all.items, m.source)) try all.append(p.arena, m.source);
+    return all.items;
+}
+
+fn parseCommand(p: *Parser, r: *const toml.Table, at: []const toml.PathSegment, name: []const u8) ![]const u8 {
+    const shell = (try p.str(r, "shell", at, name)) orelse return p.fail(at, "rule {s} needs a shell command", .{name});
+    if (std.mem.trim(u8, shell, " \t\r\n").len == 0)
+        return p.failKey(at, "shell", "rule {s}: shell is empty; give the command that writes its outputs", .{name});
+    if (std.mem.indexOfScalar(u8, shell, 0) != null)
+        return p.failKey(at, "shell", "rule {s}: shell holds a NUL byte", .{name});
+    return shell;
+}
+
+fn parseRule(p: *Parser, wf: *const Workflow, defaults: Defaults, i: usize, v: toml.Value) !Rule {
     const arena = p.arena;
     const at = [_]toml.PathSegment{ .{ .key = "rules" }, .{ .index = i } };
-    const r = switch (rv) {
+    const inner = at ++ [_]toml.PathSegment{.{ .key = "resources" }};
+    const r = switch (v) {
         .table => |t| t,
         else => return p.fail(&at, "rules[{d}] must be a table", .{i}),
     };
     try p.keysNoted(r, &rule_keys, &at, "a rule");
     const name = (try p.str(r, "name", &at, "rule")) orelse return p.fail(&at, "rule {d} has no name", .{i + 1});
-    if (!validName(name)) return p.failKey(&at, "name", "invalid rule name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
-    if (name.len > rule_name_max) return p.failKey(&at, "name", "rule name '{s}' has {d} characters; its attempts are kept in a directory of that name, which can take {d}", .{ name, name.len, rule_name_max });
-    const shell = (try p.str(r, "shell", &at, name)) orelse return p.fail(&at, "rule {s} needs a shell command", .{name});
-    if (std.mem.trim(u8, shell, " \t\r\n").len == 0) return p.failKey(&at, "shell", "rule {s}: shell is empty; give the command that writes its outputs", .{name});
-    if (std.mem.indexOfScalar(u8, shell, 0) != null) return p.failKey(&at, "shell", "rule {s}: shell holds a NUL byte", .{name});
-    var input = try p.strings(r, "input", &at, name);
+    if (!validName(name))
+        return p.failKey(&at, "name", "invalid rule name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
+    if (name.len > rule_name_max)
+        return p.failKey(&at, "name", "rule name '{s}' has {d} characters; its attempts are kept in a directory of that name, which can take {d}", .{ name, name.len, rule_name_max });
+    const shell = try parseCommand(p, r, &at, name);
+    const written_input = try p.strings(r, "input", &at, name);
     const output = try p.strings(r, "output", &at, name);
     const diagnostics = try p.strings(r, "diagnostics", &at, name);
     const version = try p.str(r, "version", &at, name);
-    if (version) |v| if (std.mem.trim(u8, v, " \t\n").len == 0) return p.failKey(&at, "version", "rule {s}: version must be a command, such as \"STAR --version\"", .{name});
-    const mounts = try p.imageMounts(r, &at, "rule", name, root);
-    if (mounts.len > 0) {
-        var extra: std.ArrayList([]const u8) = .empty;
-        try extra.appendSlice(arena, input);
-        for (mounts) |m| {
-            const listed = for (extra.items) |in| {
-                if (std.mem.eql(u8, in, m.source)) break true;
-            } else false;
-            if (!listed) try extra.append(arena, m.source);
-        }
-        input = extra.items;
-    }
+    if (version) |command| if (std.mem.trim(u8, command, " \t\n").len == 0)
+        return p.failKey(&at, "version", "rule {s}: version must be a command, such as \"STAR --version\"", .{name});
+    const mounts = try p.imageMounts(r, &at, "rule", name);
     if (output.len == 0) return p.fail(&at, "rule {s} must declare output files", .{name});
 
-    var threads: ?i64 = try p.int(r, "threads", &at, name);
-    var memory: ?[]const u8 = try p.str(r, "memory", &at, name);
-    var memory_max: ?[]const u8 = try p.str(r, "memory_max", &at, name);
-    var disk: ?[]const u8 = try p.str(r, "disk", &at, name);
-    const res_at = [_]toml.PathSegment{ .{ .key = "rules" }, .{ .index = i }, .{ .key = "resources" } };
-    var memory_max_at: []const toml.PathSegment = &at;
-    var disk_at: []const toml.PathSegment = &at;
-    var group_uses: std.ArrayList(GroupUse) = .empty;
-    var shared_uses: []const []const u8 = &.{};
-    if (r.get("resources")) |resv| {
-        const res = switch (resv) {
-            .table => |t| t,
-            else => return p.fail(&res_at, "rule {s}: resources must be a table", .{name}),
-        };
-        try p.keysNoted(res, &resource_keys, &res_at, "rule resources");
-        if (try p.int(res, "threads", &res_at, name)) |t| threads = t;
-        if (try p.str(res, "memory", &res_at, name)) |m| memory = m;
-        if (try p.str(res, "memory_max", &res_at, name)) |m| {
-            memory_max = m;
-            memory_max_at = &res_at;
-        }
-        if (try p.str(res, "disk", &res_at, name)) |d| {
-            disk = d;
-            disk_at = &res_at;
-        }
-        shared_uses = try p.strings(res, "shared", &res_at, name);
-        for (shared_uses, 0..) |s, k| for (shared_uses[0..k]) |earlier| if (std.mem.eql(u8, s, earlier))
-            return p.failKey(&res_at, "shared", "rule {s} lists shared input '{s}' twice", .{ name, s });
-        if (res.get("groups")) |gv| {
-            const gt = switch (gv) {
-                .table => |t| t,
-                else => return p.failKey(&res_at, "groups", "rule {s}: groups must be a table of counts", .{name}),
-            };
-            var git = gt.iterator();
-            while (git.next()) |ge| {
-                const count = switch (ge.value_ptr.*) {
-                    .integer => |n| n.value,
-                    else => return p.failKey(&res_at, "groups", "rule {s}: group counts must be integers", .{name}),
-                };
-                const units = std.math.cast(u32, count) orelse
-                    return p.failKey(&res_at, "groups", "rule {s}: group '{s}' count {d} must be from 1 to the group's max", .{ name, ge.key_ptr.*, count });
-                try group_uses.append(arena, .{ .name = try arena.dupe(u8, ge.key_ptr.*), .count = units });
-            }
-        }
+    const needs = try parseNeeds(p, r, &at, &inner, name);
+    const input = try withShared(p, wf, try withMounted(p, written_input, mounts), needs.shared);
+    const threads = needs.threads orelse defaults.threads orelse 1;
+    if (threads < 1 or threads > count_max) return p.fail(&at, "rule {s}: threads must be from 1 to {d}", .{ name, count_max });
+    const memory = needs.memory orelse defaults.memory orelse return p.fail(&at, "rule {s} must declare memory", .{name});
+    const memory_mib = parseMemoryMib(memory) orelse return p.fail(&at, "rule {s}: invalid memory '{s}'", .{ name, memory });
+    var memory_max_mib: ?u64 = null;
+    if (needs.memory_max) |text| {
+        memory_max_mib = parseMemoryMib(text) orelse
+            return p.failKey(needs.memory_max_at, "memory_max", "rule {s}: invalid memory_max '{s}'", .{ name, text });
+        if (memory_max_mib.? < memory_mib)
+            return p.failKey(needs.memory_max_at, "memory_max", "rule {s}: memory_max {s} is below its memory {s}", .{ name, text, memory });
     }
-    for (shared_uses) |used| {
-        const sh = for (wf.shared) |s| {
-            if (std.mem.eql(u8, s.name, used)) break s;
-        } else continue;
-        if (sh.path) |sp| input = try withInput(arena, root, input, sp, sh.path_abs.?);
-        for (sh.mounts) |m| input = try withInput(arena, root, input, m.source, m.source_abs);
-    }
-    if (threads == null) threads = default_threads;
-    if (memory == null) memory = default_memory;
-    const t = threads orelse 1;
-    if (t < 1 or t > count_max) return p.fail(&at, "rule {s}: threads must be from 1 to {d}", .{ name, count_max });
-    const mtext = memory orelse return p.fail(&at, "rule {s} must declare memory", .{name});
-    const mib = parseMemoryMib(mtext) orelse return p.fail(&at, "rule {s}: invalid memory '{s}'", .{ name, mtext });
-    const memory_max_mib: ?u64 = if (memory_max) |text| blk: {
-        const v = parseMemoryMib(text) orelse return p.failKey(memory_max_at, "memory_max", "rule {s}: invalid memory_max '{s}'", .{ name, text });
-        if (v < mib) return p.failKey(memory_max_at, "memory_max", "rule {s}: memory_max {s} is below its memory {s}", .{ name, text, mtext });
-        break :blk v;
-    } else null;
-    const disk_mib: u64 = if (disk) |text| parseMemoryMib(text) orelse return p.failKey(disk_at, "disk", "rule {s}: invalid disk '{s}'", .{ name, text }) else 0;
+    const disk_mib = if (needs.disk) |text| parseMemoryMib(text) orelse
+        return p.failKey(needs.disk_at, "disk", "rule {s}: invalid disk '{s}'", .{ name, text }) else 0;
     const priority = (try p.int(r, "priority", &at, name)) orelse 0;
-    const retries: ?u32 = if (try p.int(r, "retries", &at, name)) |n| blk: {
-        if (n < 0 or n > count_max) return p.failKey(&at, "retries", "rule {s}: retries must be from 0 to {d}", .{ name, count_max });
-        break :blk @intCast(n);
-    } else null;
+    const retries = try p.int(r, "retries", &at, name);
+    if (retries) |n| if (n < 0 or n > count_max)
+        return p.failKey(&at, "retries", "rule {s}: retries must be from 0 to {d}", .{ name, count_max });
     const retry_on = try p.retryOn(r, &at, name);
-    const timeout_s: ?u64 = if (try p.str(r, "timeout", &at, name)) |text|
-        parseDuration(text) orelse return p.failKey(&at, "timeout", "rule {s}: invalid timeout '{s}' (use for example \"90s\", \"30m\", \"2h\")", .{ name, text })
-    else
-        null;
+    const timeout_s = if (try p.str(r, "timeout", &at, name)) |text| parseDuration(text) orelse
+        return p.failKey(&at, "timeout", "rule {s}: invalid timeout '{s}' (use for example \"90s\", \"30m\", \"2h\")", .{ name, text }) else null;
     const log = try p.str(r, "log", &at, name);
-    const bench = try p.str(r, "benchmark", &at, name);
+    const benchmark = try p.str(r, "benchmark", &at, name);
     const workdir = try p.str(r, "workdir", &at, name);
-    var links: std.ArrayList(Link) = .empty;
-    if (r.get("links")) |lv| {
-        const lt = switch (lv) {
-            .table => |tb| tb,
-            else => return p.failKey(&at, "links", "rule {s}: links must be a table of name = input path", .{name}),
-        };
-        if (workdir == null) return p.failKey(&at, "links", "rule {s}: links are made in the rule's workdir, which it does not set", .{name});
-        var lit = lt.iterator();
-        while (lit.next()) |le| {
-            const lname = le.key_ptr.*;
-            const target = switch (le.value_ptr.*) {
-                .string => |s| s,
-                else => return p.failKey(&at, "links", "rule {s}: the target of link '{s}' must be a string", .{ name, lname }),
-            };
-            if (lname.len == 0 or std.mem.indexOfScalar(u8, lname, '/') != null or std.mem.eql(u8, lname, ".") or std.mem.eql(u8, lname, ".."))
-                return p.failKey(&at, "links", "rule {s}: link name '{s}' must be a plain file name", .{ name, lname });
-            try links.append(arena, .{ .name = try arena.dupe(u8, lname), .target = try arena.dupe(u8, target), .target_abs = try sys.absolute(arena, root, target) });
-        }
-    }
-
+    const links = try parseLinks(p, r, &at, name);
     const container = try p.str(r, "container", &at, name);
-    var labels = deriveLabels(name, container);
-    for (label_keys) |key| if (try p.str(r, key, &at, name)) |value| {
-        if (!validLabel(value)) return p.failKey(&at, key, "rule {s}: {s} must be 1 to 200 characters without control characters", .{ name, key });
-        if (std.mem.eql(u8, key, "step")) {
-            labels.step = value;
-            labels.declared.step = true;
-        } else if (std.mem.eql(u8, key, "category")) {
-            labels.category = value;
-            labels.declared.category = true;
-        } else if (std.mem.eql(u8, key, "tool")) {
-            labels.tool = value;
-            labels.declared.tool = true;
-        } else {
-            labels.sample = value;
-            labels.declared.sample = true;
-        }
-    };
-    if (labels.tool == null) if (version) |v| {
-        labels.tool = commandTool(v);
-    };
+    const labels = try parseLabels(p, r, &at, name, container, version);
 
     return .{
         .line = p.line(&at),
         .name = name,
         .input = input,
-        .input_abs = try absAll(arena, root, input),
+        .input_abs = try absAll(arena, p.root, input),
         .output = output,
-        .output_abs = try absAll(arena, root, output),
+        .output_abs = try absAll(arena, p.root, output),
         .shell = shell,
-        .threads = @intCast(t),
-        .memory_mib = mib,
-        .memory_text = mtext,
+        .threads = @intCast(threads),
+        .memory_mib = memory_mib,
+        .memory_text = memory,
         .memory_max_mib = memory_max_mib,
         .disk_mib = disk_mib,
         .priority = priority,
         .log = log,
-        .log_abs = if (log) |l| try sys.absolute(arena, root, l) else null,
-        .benchmark = bench,
-        .benchmark_abs = if (bench) |b| try sys.absolute(arena, root, b) else null,
+        .log_abs = if (log) |path| try sys.absolute(arena, p.root, path) else null,
+        .benchmark = benchmark,
+        .benchmark_abs = if (benchmark) |path| try sys.absolute(arena, p.root, path) else null,
         .diagnostics = diagnostics,
-        .diagnostics_abs = try absAll(arena, root, diagnostics),
-        .intermediate_abs = try p.intermediate(r, &at, name, root, output),
+        .diagnostics_abs = try absAll(arena, p.root, diagnostics),
+        .intermediate_abs = try p.intermediate(r, &at, name, output),
         .version = version,
-        .retries = retries,
+        .retries = if (retries) |n| @intCast(n) else null,
         .retry_on = retry_on,
         .timeout_s = timeout_s,
         .cutoff = (try p.boolean(r, "cutoff", &at, name)) orelse false,
         .container = container,
         .mounts = mounts,
         .workdir = workdir,
-        .workdir_abs = if (workdir) |d| try sys.absolute(arena, root, d) else null,
-        .links = links.items,
-        .groups = group_uses.items,
-        .shared = shared_uses,
+        .workdir_abs = if (workdir) |path| try sys.absolute(arena, p.root, path) else null,
+        .links = links,
+        .groups = needs.groups,
+        .shared = needs.shared,
         .labels = labels,
     };
 }
@@ -1086,14 +1110,6 @@ fn destinationOfInput(cache: *PathCache, path: []const u8) !?[]u8 {
     return null;
 }
 
-fn fileAncestor(gpa: Allocator, problem: *Problem, root: []const u8, files: *const std.StringHashMapUnmanaged([]const u8), sides: *const std.StringHashMapUnmanaged([]const u8), rule: []const u8, what: []const u8, written: []const u8, abs: []const u8) !void {
-    var dir = std.fs.path.dirname(abs) orelse return;
-    while (dir.len > root.len and within(root, dir)) : (dir = std.fs.path.dirname(dir) orelse return) {
-        const owner = files.get(dir) orelse sides.get(dir) orelse continue;
-        return problem.add(gpa, "rule {s}: {s}'{s}' needs '{s}' to be a directory, but rule {s} writes that path as a file", .{ rule, what, written, keyPath(root, dir), owner });
-    }
-}
-
 fn dotDotDiffers(gpa: Allocator, cache: *PathCache, root: []const u8, written: []const u8, abs: []const u8) !bool {
     if (!cache.files) return false;
     var it = std.mem.splitScalar(u8, written, '/');
@@ -1117,226 +1133,298 @@ fn dotDotDiffers(gpa: Allocator, cache: *PathCache, root: []const u8, written: [
     return !std.mem.eql(u8, std.mem.trimEnd(u8, target, "/"), std.mem.trimEnd(u8, lexical, "/"));
 }
 
-fn insideInput(gpa: Allocator, problem: *Problem, rule: []const u8, what: []const u8, written: []const u8, abs: []const u8, in_written: []const u8, in: []const u8) !void {
-    if (abs.len > in.len and within(in, abs))
-        try problem.add(gpa, "rule {s}: {s}'{s}' is inside its directory input '{s}'; write it outside that directory", .{ rule, what, written, in_written });
-}
+const PathOwners = std.StringHashMapUnmanaged([]const u8);
 
-fn checkRules(gpa: Allocator, wf: *const Workflow, problem: *Problem, files: bool) !void {
-    const prior = problem.count;
-    var names: std.StringHashMapUnmanaged(void) = .empty;
-    defer names.deinit(gpa);
-    var outputs: std.StringHashMapUnmanaged([]const u8) = .empty;
-    defer outputs.deinit(gpa);
-    var side: std.StringHashMapUnmanaged([]const u8) = .empty;
-    defer side.deinit(gpa);
-    var out_inodes: std.AutoHashMapUnmanaged(Inode, void) = .empty;
-    defer out_inodes.deinit(gpa);
-    var cache: PathCache = .{ .gpa = gpa, .files = files };
-    defer cache.deinit();
+const RuleChecks = struct {
+    gpa: Allocator,
+    wf: *const Workflow,
+    problem: *Problem,
+    cache: PathCache,
+    names: std.StringHashMapUnmanaged(void) = .empty,
+    outputs: PathOwners = .empty,
+    side_files: PathOwners = .empty,
+    output_inodes: std.AutoHashMapUnmanaged(Inode, void) = .empty,
+    side_inodes: std.AutoHashMapUnmanaged(Inode, []const u8) = .empty,
 
-    for (wf.rules) |r| {
-        problem.current_line = r.line;
-        if ((try names.fetchPut(gpa, r.name, {})) != null) {
-            try problem.add(gpa, "duplicate rule name '{s}'", .{r.name});
-            continue;
-        }
+    fn deinit(c: *RuleChecks) void {
+        c.names.deinit(c.gpa);
+        c.outputs.deinit(c.gpa);
+        c.side_files.deinit(c.gpa);
+        c.output_inodes.deinit(c.gpa);
+        c.side_inodes.deinit(c.gpa);
+        c.cache.deinit();
+    }
+
+    fn add(c: *RuleChecks, comptime fmt: []const u8, args: anytype) !void {
+        try c.problem.add(c.gpa, fmt, args);
+    }
+
+    fn rule(c: *RuleChecks, r: *const Rule) !void {
+        if ((try c.names.fetchPut(c.gpa, r.name, {})) != null)
+            return c.add("duplicate rule name '{s}'", .{r.name});
         for (r.input) |in| if (!localPath(in))
-            try problem.add(gpa, "rule {s}: input '{s}' must be an explicit local path", .{ r.name, in });
-        outs: for (r.output, r.output_abs) |out, abs| {
-            checkWritable(gpa, wf, &cache, r.name, out, abs, problem) catch |err| switch (err) {
-                error.Invalid => continue,
-                else => return err,
-            };
-            if (outputs.get(abs)) |other| {
-                if (std.mem.eql(u8, other, r.name))
-                    try problem.add(gpa, "rule {s} lists output '{s}' twice", .{ r.name, out })
-                else
-                    try problem.add(gpa, "rules {s} and {s} both produce '{s}'", .{ other, r.name, out });
-                continue;
-            }
-            try outputs.put(gpa, abs, r.name);
-            const out_id = try cache.stat(abs);
-            if (out_id) |id| {
-                if ((try out_inodes.fetchPut(gpa, .{ .dev = id.dev, .ino = id.ino }, {})) != null) {
-                    try problem.add(gpa, "rule {s}: output '{s}' is a hard link to another declared output", .{ r.name, out });
-                    continue;
-                }
-            }
-            for (r.input_abs) |in| {
-                if (std.mem.eql(u8, in, abs)) {
-                    try problem.add(gpa, "rule {s} cannot overwrite its own input '{s}'", .{ r.name, out });
-                    continue :outs;
-                }
-                const b = out_id orelse continue;
-                const a = (try cache.stat(in)) orelse continue;
-                if (a.dev == b.dev and a.ino == b.ino) {
-                    try problem.add(gpa, "rule {s}: input and output '{s}' are the same file", .{ r.name, out });
-                    continue :outs;
-                }
-            }
+            try c.add("rule {s}: input '{s}' must be an explicit local path", .{ r.name, in });
+        for (r.output, r.output_abs) |written, abs| try c.output(r, written, abs);
+        if (r.log) |written| try c.sideFile(r, written, r.log_abs.?);
+        if (r.benchmark) |written| try c.sideFile(r, written, r.benchmark_abs.?);
+        try c.diagnostics(r);
+        try c.groups(r);
+        try c.services(r);
+        if (r.workdir) |written| try c.workdir(r, written, r.workdir_abs.?);
+        try c.insideInputs(r);
+        try c.linkTargets(r);
+        try c.containerKeys(r);
+        try c.sharedNames(r);
+    }
+
+    fn writable(c: *RuleChecks, r: *const Rule, written: []const u8, abs: []const u8) !bool {
+        checkWritable(c.gpa, c.wf, &c.cache, r.name, written, abs, c.problem) catch |err| switch (err) {
+            error.Invalid => return false,
+            else => return err,
+        };
+        return true;
+    }
+
+    fn output(c: *RuleChecks, r: *const Rule, written: []const u8, abs: []const u8) !void {
+        if (!try c.writable(r, written, abs)) return;
+        if (c.outputs.get(abs)) |other| {
+            if (std.mem.eql(u8, other, r.name))
+                return c.add("rule {s} lists output '{s}' twice", .{ r.name, written });
+            return c.add("rules {s} and {s} both produce '{s}'", .{ other, r.name, written });
         }
-        for ([_]?[]const u8{ r.log, r.benchmark }, [_]?[]const u8{ r.log_abs, r.benchmark_abs }) |w, a| {
-            const written = w orelse continue;
-            const abs = a.?;
-            checkWritable(gpa, wf, &cache, r.name, written, abs, problem) catch |err| switch (err) {
-                error.Invalid => continue,
-                else => return err,
-            };
-            if (side.get(abs)) |other| {
-                try problem.add(gpa, "rules {s} and {s} write the same log or benchmark '{s}'", .{ other, r.name, written });
-                continue;
-            }
-            try side.put(gpa, abs, r.name);
+        try c.outputs.put(c.gpa, abs, r.name);
+        const out_id = try c.cache.stat(abs);
+        if (out_id) |id| if ((try c.output_inodes.fetchPut(c.gpa, .{ .dev = id.dev, .ino = id.ino }, {})) != null)
+            return c.add("rule {s}: output '{s}' is a hard link to another declared output", .{ r.name, written });
+        for (r.input_abs) |in| {
+            if (std.mem.eql(u8, in, abs))
+                return c.add("rule {s} cannot overwrite its own input '{s}'", .{ r.name, written });
+            const b = out_id orelse continue;
+            const a = (try c.cache.stat(in)) orelse continue;
+            if (a.dev == b.dev and a.ino == b.ino)
+                return c.add("rule {s}: input and output '{s}' are the same file", .{ r.name, written });
         }
+    }
+
+    fn sideFile(c: *RuleChecks, r: *const Rule, written: []const u8, abs: []const u8) !void {
+        if (!try c.writable(r, written, abs)) return;
+        if (c.side_files.get(abs)) |other|
+            return c.add("rules {s} and {s} write the same log or benchmark '{s}'", .{ other, r.name, written });
+        try c.side_files.put(c.gpa, abs, r.name);
+    }
+
+    fn diagnostics(c: *RuleChecks, r: *const Rule) !void {
         for (r.diagnostics, r.diagnostics_abs, 0..) |written, abs, k| {
             if (!relativeLocal(written))
-                try problem.add(gpa, "rule {s}: diagnostics '{s}' must be a relative path inside the working directory", .{ r.name, written })
-            else if (inRecords(wf.root, abs))
-                try problem.add(gpa, "rule {s}: diagnostics '{s}' is inside the engine record directory", .{ r.name, written })
-            else for (r.diagnostics_abs[0..k]) |earlier| {
-                if (std.mem.eql(u8, earlier, abs)) {
-                    try problem.add(gpa, "rule {s} lists diagnostics '{s}' twice", .{ r.name, written });
-                    break;
-                }
-            }
+                try c.add("rule {s}: diagnostics '{s}' must be a relative path inside the working directory", .{ r.name, written })
+            else if (inRecords(c.wf.root, abs))
+                try c.add("rule {s}: diagnostics '{s}' is inside the engine record directory", .{ r.name, written })
+            else if (contains(r.diagnostics_abs[0..k], abs))
+                try c.add("rule {s} lists diagnostics '{s}' twice", .{ r.name, written });
         }
+    }
+
+    fn groups(c: *RuleChecks, r: *const Rule) !void {
         for (r.groups) |g| {
-            const max = wf.groupMax(g.name) orelse {
-                try problem.add(gpa, "rule {s} uses undeclared resource group '{s}'", .{ r.name, g.name });
+            const max = c.wf.groupMax(g.name) orelse {
+                try c.add("rule {s} uses undeclared resource group '{s}'", .{ r.name, g.name });
                 continue;
             };
             if (g.count < 1 or g.count > max)
-                try problem.add(gpa, "rule {s}: group '{s}' count {d} must be from 1 to the group's max of {d}", .{ r.name, g.name, g.count, max });
+                try c.add("rule {s}: group '{s}' count {d} must be from 1 to the group's max of {d}", .{ r.name, g.name, g.count, max });
         }
-        var services: usize = 0;
-        for (r.shared) |s| if (wf.sharedIndex(s)) |si| if (wf.shared[si].isService()) {
-            services += 1;
+    }
+
+    fn services(c: *RuleChecks, r: *const Rule) !void {
+        var count: usize = 0;
+        for (r.shared) |name| {
+            const k = c.wf.sharedIndex(name) orelse continue;
+            if (!c.wf.shared[k].isService()) continue;
+            count += 1;
             if (r.container == null)
-                try problem.add(gpa, "rule {s} uses the shared service '{s}'; only container rules can join a service", .{ r.name, s });
+                try c.add("rule {s} uses the shared service '{s}'; only container rules can join a service", .{ r.name, name });
+        }
+        if (count > 1) try c.add("rule {s} uses {d} shared services; a rule can join one", .{ r.name, count });
+    }
+
+    fn workdir(c: *RuleChecks, r: *const Rule, written: []const u8, abs: []const u8) !void {
+        const root = c.wf.root;
+        if (!relativeLocal(written) or !within(root, abs) or std.mem.eql(u8, abs, root))
+            return c.add("rule {s}: workdir '{s}' must be a directory below the working directory", .{ r.name, written });
+        if (inRecords(root, abs))
+            return c.add("rule {s}: workdir '{s}' is inside the engine record directory", .{ r.name, written });
+        const dest = (try c.cache.destination(abs)) orelse return;
+        defer c.gpa.free(dest);
+        if (!sameBelow(root, abs, (try c.cache.real(root)) orelse root, dest))
+            try c.add("rule {s}: workdir '{s}' passes through a symlinked directory; name it by its real path", .{ r.name, written });
+    }
+
+    fn insideInputs(c: *RuleChecks, r: *const Rule) !void {
+        inputs: for (r.input_abs, r.input) |in, in_written| {
+            for (r.shared) |name| {
+                const k = c.wf.sharedIndex(name) orelse continue;
+                if (c.wf.shared[k].path_abs) |p| if (std.mem.eql(u8, p, in)) continue :inputs;
+            }
+            var it: WrittenPaths = .{ .rule = r };
+            while (it.next()) |p| if (p.abs.len > in.len and within(in, p.abs))
+                try c.add("rule {s}: {s}'{s}' is inside its directory input '{s}'; write it outside that directory", .{ r.name, p.what(), p.written, in_written });
+        }
+    }
+
+    fn linkTargets(c: *RuleChecks, r: *const Rule) !void {
+        for (r.links) |l| if (!contains(r.input_abs, l.target_abs))
+            try c.add("rule {s}: link '{s}' points at '{s}', which is not an input of the rule", .{ r.name, l.name, l.target });
+    }
+
+    fn containerKeys(c: *RuleChecks, r: *const Rule) !void {
+        const image = r.container orelse {
+            if (r.mounts.len > 0)
+                try c.add("rule {s} has mounts but no container; mounts place host files inside an image", .{r.name});
+            return;
         };
-        if (services > 1)
-            try problem.add(gpa, "rule {s} uses {d} shared services; a rule can join one", .{ r.name, services });
-        if (r.workdir) |d| {
-            if (!relativeLocal(d) or !within(wf.root, r.workdir_abs.?) or std.mem.eql(u8, r.workdir_abs.?, wf.root))
-                try problem.add(gpa, "rule {s}: workdir '{s}' must be a directory below the working directory", .{ r.name, d })
-            else if (inRecords(wf.root, r.workdir_abs.?))
-                try problem.add(gpa, "rule {s}: workdir '{s}' is inside the engine record directory", .{ r.name, d })
-            else if (try cache.destination(r.workdir_abs.?)) |dest| {
-                defer gpa.free(dest);
-                const real_root = (try cache.real(wf.root)) orelse wf.root;
-                if (!sameBelow(wf.root, r.workdir_abs.?, real_root, dest))
-                    try problem.add(gpa, "rule {s}: workdir '{s}' passes through a symlinked directory; name it by its real path", .{ r.name, d });
-            }
-        }
-        own: for (r.input_abs, r.input) |in, in_written| {
-            for (r.shared) |name| if (wf.sharedIndex(name)) |si| if (wf.shared[si].path_abs) |p| if (std.mem.eql(u8, p, in)) continue :own;
-            for (r.output_abs, r.output) |abs, written| try insideInput(gpa, problem, r.name, "", written, abs, in_written, in);
-            if (r.log) |l| try insideInput(gpa, problem, r.name, "", l, r.log_abs.?, in_written, in);
-            if (r.benchmark) |b| try insideInput(gpa, problem, r.name, "", b, r.benchmark_abs.?, in_written, in);
-            if (r.workdir) |d| try insideInput(gpa, problem, r.name, "workdir ", d, r.workdir_abs.?, in_written, in);
-        }
-        for (r.links) |l| {
-            const is_input = for (r.input_abs) |in| {
-                if (std.mem.eql(u8, in, l.target_abs)) break true;
-            } else false;
-            if (!is_input)
-                try problem.add(gpa, "rule {s}: link '{s}' points at '{s}', which is not an input of the rule", .{ r.name, l.name, l.target });
-        }
-        if (r.mounts.len > 0 and r.container == null)
-            try problem.add(gpa, "rule {s} has mounts but no container; mounts place host files inside an image", .{r.name});
-        if (r.container) |img| if (img.len == 0 or std.mem.indexOfAny(u8, img, " \t\n") != null)
-            try problem.add(gpa, "rule {s}: invalid container image '{s}'", .{ r.name, img });
-        for (r.shared) |s| {
-            if (wf.sharedIndex(s) != null) continue;
-            var names_list: std.ArrayList([]const u8) = .empty;
-            defer names_list.deinit(gpa);
-            for (wf.shared) |d| try names_list.append(gpa, d.name);
-            if (closest(names_list.items, s)) |hint|
-                try problem.add(gpa, "rule {s} uses undeclared shared input '{s}'; did you mean '{s}'?", .{ r.name, s, hint })
+        if (image.len == 0 or std.mem.indexOfAny(u8, image, " \t\n") != null)
+            try c.add("rule {s}: invalid container image '{s}'", .{ r.name, image });
+    }
+
+    fn sharedNames(c: *RuleChecks, r: *const Rule) !void {
+        for (r.shared) |name| {
+            if (c.wf.sharedIndex(name) != null) continue;
+            var declared: std.ArrayList([]const u8) = .empty;
+            defer declared.deinit(c.gpa);
+            for (c.wf.shared) |s| try declared.append(c.gpa, s.name);
+            if (closest(declared.items, name)) |hint|
+                try c.add("rule {s} uses undeclared shared input '{s}'; did you mean '{s}'?", .{ r.name, name, hint })
             else
-                try problem.add(gpa, "rule {s} uses undeclared shared input '{s}'", .{ r.name, s });
+                try c.add("rule {s} uses undeclared shared input '{s}'", .{ r.name, name });
         }
     }
-    problem.current_line = 0;
-    var side_inodes: std.AutoHashMapUnmanaged(Inode, []const u8) = .empty;
-    defer side_inodes.deinit(gpa);
-    var it = side.iterator();
-    sides: while (it.next()) |e| {
-        problem.current_line = if (wf.ruleIndex(e.value_ptr.*)) |ri| wf.rules[ri].line else 0;
-        if (outputs.contains(e.key_ptr.*)) {
-            try problem.add(gpa, "rule {s}: a log or benchmark overlaps a declared output", .{e.value_ptr.*});
-            continue :sides;
-        }
-        if (try cache.stat(e.key_ptr.*)) |id| {
-            if (out_inodes.contains(.{ .dev = id.dev, .ino = id.ino })) {
-                try problem.add(gpa, "rule {s}: a log or benchmark is a hard link to a declared output", .{e.value_ptr.*});
-                continue :sides;
+
+    // --- Paths of different rules ---
+
+    fn sideFileOverlap(c: *RuleChecks, abs: []const u8, owner: []const u8) !void {
+        if (c.outputs.contains(abs))
+            return c.add("rule {s}: a log or benchmark overlaps a declared output", .{owner});
+        const id = (try c.cache.stat(abs)) orelse return;
+        const inode: Inode = .{ .dev = id.dev, .ino = id.ino };
+        if (c.output_inodes.contains(inode))
+            return c.add("rule {s}: a log or benchmark is a hard link to a declared output", .{owner});
+        if (try c.side_inodes.fetchPut(c.gpa, inode, owner)) |other|
+            try c.add("rule {s}: a log or benchmark is a hard link to a log or benchmark of rule {s}", .{ owner, other.value });
+    }
+
+    fn fileAncestors(c: *RuleChecks, r: *const Rule) !void {
+        var it: WrittenPaths = .{ .rule = r };
+        while (it.next()) |p| {
+            if (p.directory) if (c.writer(p.abs)) |owner|
+                try c.add("rule {s}: workdir '{s}' is a directory, but rule {s} writes that path as a file", .{ r.name, p.written, owner });
+            var dir = std.fs.path.dirname(p.abs) orelse continue;
+            while (dir.len > c.wf.root.len and within(c.wf.root, dir)) : (dir = std.fs.path.dirname(dir) orelse break) {
+                const owner = c.writer(dir) orelse continue;
+                try c.add("rule {s}: {s}'{s}' needs '{s}' to be a directory, but rule {s} writes that path as a file", .{ r.name, p.what(), p.written, keyPath(c.wf.root, dir), owner });
+                break;
             }
-            if (try side_inodes.fetchPut(gpa, .{ .dev = id.dev, .ino = id.ino }, e.value_ptr.*)) |other|
-                try problem.add(gpa, "rule {s}: a log or benchmark is a hard link to a log or benchmark of rule {s}", .{ e.value_ptr.*, other.value });
         }
     }
-    for (wf.rules) |r| {
-        problem.current_line = r.line;
-        for (r.output_abs, r.output) |abs, written| try fileAncestor(gpa, problem, wf.root, &outputs, &side, r.name, "", written, abs);
-        if (r.log) |l| try fileAncestor(gpa, problem, wf.root, &outputs, &side, r.name, "", l, r.log_abs.?);
-        if (r.benchmark) |b| try fileAncestor(gpa, problem, wf.root, &outputs, &side, r.name, "", b, r.benchmark_abs.?);
-        if (r.workdir) |d| {
-            const owner = outputs.get(r.workdir_abs.?) orelse side.get(r.workdir_abs.?);
-            if (owner) |o| try problem.add(gpa, "rule {s}: workdir '{s}' is a directory, but rule {s} writes that path as a file", .{ r.name, d, o });
-            try fileAncestor(gpa, problem, wf.root, &outputs, &side, r.name, "workdir ", d, r.workdir_abs.?);
-        }
+
+    fn writer(c: *const RuleChecks, abs: []const u8) ?[]const u8 {
+        return c.outputs.get(abs) orelse c.side_files.get(abs);
     }
-    for (wf.rules) |r| {
-        problem.current_line = r.line;
-        inputs: for (r.input_abs, r.input) |in, written| {
-            if (side.get(in)) |w| {
-                try problem.add(gpa, "rule {s}: input '{s}' is the log or benchmark of rule {s}", .{ r.name, written, w });
-                continue :inputs;
-            }
-            if (side_inodes.count() > 0) if (try cache.stat(in)) |id| {
-                if (side_inodes.get(.{ .dev = id.dev, .ino = id.ino })) |w| {
-                    try problem.add(gpa, "rule {s}: input '{s}' is the same file as the log or benchmark of rule {s}", .{ r.name, written, w });
-                    continue :inputs;
-                }
-            };
-            if (try dotDotDiffers(gpa, &cache, wf.root, written, in)) {
-                try problem.add(gpa, "rule {s}: input '{s}' names another file than it spells: a '..' follows a symlink; write the path without '..'", .{ r.name, written });
-                continue :inputs;
-            }
-            if (!outputs.contains(in)) if (try destinationOfInput(&cache, in)) |dest| {
-                defer gpa.free(dest);
-                const real_root = (try cache.real(wf.root)) orelse wf.root;
-                if (!within(real_root, dest) or sameBelow(wf.root, in, real_root, dest)) continue :inputs;
-                const named = try std.fs.path.join(gpa, &.{ wf.root, dest[real_root.len..] });
-                defer gpa.free(named);
-                var keys = outputs.keyIterator();
-                const reaches = outputs.contains(named) or while (keys.next()) |o| {
-                    if (within(named, o.*)) break true;
-                } else false;
-                if (reaches) {
-                    try problem.add(gpa, "rule {s}: declare the producer path instead of the symlink '{s}'", .{ r.name, written });
-                    continue :inputs;
-                }
-            };
-        }
+
+    fn input(c: *RuleChecks, r: *const Rule, written: []const u8, abs: []const u8) !void {
+        if (c.side_files.get(abs)) |owner|
+            return c.add("rule {s}: input '{s}' is the log or benchmark of rule {s}", .{ r.name, written, owner });
+        if (c.side_inodes.count() > 0) if (try c.cache.stat(abs)) |id| if (c.side_inodes.get(.{ .dev = id.dev, .ino = id.ino })) |owner|
+            return c.add("rule {s}: input '{s}' is the same file as the log or benchmark of rule {s}", .{ r.name, written, owner });
+        if (try dotDotDiffers(c.gpa, &c.cache, c.wf.root, written, abs))
+            return c.add("rule {s}: input '{s}' names another file than it spells: a '..' follows a symlink; write the path without '..'", .{ r.name, written });
+        if (!c.outputs.contains(abs) and try c.reachesOutput(abs))
+            try c.add("rule {s}: declare the producer path instead of the symlink '{s}'", .{ r.name, written });
     }
-    for (wf.rules) |r| {
-        const d = r.workdir_abs orelse continue;
+
+    fn reachesOutput(c: *RuleChecks, abs: []const u8) !bool {
+        const root = c.wf.root;
+        const dest = (try destinationOfInput(&c.cache, abs)) orelse return false;
+        defer c.gpa.free(dest);
+        const real_root = (try c.cache.real(root)) orelse root;
+        if (!within(real_root, dest) or sameBelow(root, abs, real_root, dest)) return false;
+        const named = try std.fs.path.join(c.gpa, &.{ root, dest[real_root.len..] });
+        defer c.gpa.free(named);
+        if (c.outputs.contains(named)) return true;
+        var paths = c.outputs.keyIterator();
+        while (paths.next()) |p| if (within(named, p.*)) return true;
+        return false;
+    }
+
+    fn linkPlaces(c: *RuleChecks, r: *const Rule) !void {
         for (r.links) |l| {
-            const at = try std.fs.path.join(gpa, &.{ d, l.name });
-            defer gpa.free(at);
-            const owner = outputs.get(at) orelse side.get(at) orelse continue;
-            problem.current_line = r.line;
-            try problem.add(gpa, "rule {s}: link '{s}' in workdir '{s}' stands where rule {s} writes, so writing there would change '{s}'", .{ r.name, l.name, r.workdir.?, owner, l.target });
+            const at = try std.fs.path.join(c.gpa, &.{ r.workdir_abs orelse return, l.name });
+            defer c.gpa.free(at);
+            const owner = c.writer(at) orelse continue;
+            try c.add("rule {s}: link '{s}' in workdir '{s}' stands where rule {s} writes, so writing there would change '{s}'", .{ r.name, l.name, r.workdir.?, owner, l.target });
         }
     }
-    problem.current_line = 0;
+};
+
+const WrittenPaths = struct {
+    rule: *const Rule,
+    at: usize = 0,
+
+    const Path = struct {
+        written: []const u8,
+        abs: []const u8,
+        directory: bool = false,
+
+        fn what(p: Path) []const u8 {
+            return if (p.directory) "workdir " else "";
+        }
+    };
+
+    fn next(it: *WrittenPaths) ?Path {
+        const r = it.rule;
+        while (true) {
+            const k = it.at;
+            it.at += 1;
+            if (k < r.output.len) return .{ .written = r.output[k], .abs = r.output_abs[k] };
+            switch (k - r.output.len) {
+                0 => if (r.log) |p| return .{ .written = p, .abs = r.log_abs.? },
+                1 => if (r.benchmark) |p| return .{ .written = p, .abs = r.benchmark_abs.? },
+                2 => if (r.workdir) |p| return .{ .written = p, .abs = r.workdir_abs.?, .directory = true },
+                else => return null,
+            }
+        }
+    }
+};
+
+fn checkRules(gpa: Allocator, wf: *const Workflow, problem: *Problem, files: bool) !void {
+    const prior = problem.count;
+    defer problem.current_line = 0;
+    var checks: RuleChecks = .{ .gpa = gpa, .wf = wf, .problem = problem, .cache = .{ .gpa = gpa, .files = files } };
+    defer checks.deinit();
+    for (wf.rules) |*r| {
+        problem.current_line = r.line;
+        try checks.rule(r);
+    }
+    var side_files = checks.side_files.iterator();
+    while (side_files.next()) |e| {
+        problem.current_line = if (wf.ruleIndex(e.value_ptr.*)) |k| wf.rules[k].line else 0;
+        try checks.sideFileOverlap(e.key_ptr.*, e.value_ptr.*);
+    }
+    for (wf.rules) |*r| {
+        problem.current_line = r.line;
+        try checks.fileAncestors(r);
+    }
+    for (wf.rules) |*r| {
+        problem.current_line = r.line;
+        for (r.input, r.input_abs) |written, abs| try checks.input(r, written, abs);
+    }
+    for (wf.rules) |*r| {
+        problem.current_line = r.line;
+        try checks.linkPlaces(r);
+    }
     if (problem.count > prior) return error.Invalid;
 }
 
-fn allDigits(text: []const u8) bool {
+pub fn allDigits(text: []const u8) bool {
     if (text.len == 0) return false;
     for (text) |c| if (!std.ascii.isDigit(c)) return false;
     return true;

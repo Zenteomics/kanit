@@ -17,6 +17,11 @@ pub fn str(v: Value, key: []const u8) ?[]const u8 {
     return strOf(get(v, key));
 }
 
+pub fn nonEmpty(v: ?Value, key: []const u8) ?[]const u8 {
+    const s = str(v orelse return null, key) orelse return null;
+    return if (s.len > 0) s else null;
+}
+
 pub fn int(v: Value, key: []const u8) ?i64 {
     return intOf(get(v, key));
 }

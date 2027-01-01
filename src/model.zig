@@ -22,6 +22,7 @@ const sys = @import("sys.zig");
 const state = @import("state.zig");
 const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
+const units = @import("units.zig");
 const tracker = @import("tracker.zig");
 const fields = @import("fields.zig");
 const records = @import("records.zig");
@@ -115,19 +116,14 @@ fn stringsOf(a: Allocator, v: ?Value) ![]const []const u8 {
     return out.items;
 }
 
-fn optStr(v: ?Value) ?[]const u8 {
-    const x = v orelse return null;
-    return if (x == .string and x.string.len > 0) x.string else null;
-}
-
 fn labelsOf(v: Value) workflow.Labels {
-    if (get(v, "labels")) |lv| if (lv == .object) if (optStr(get(lv, "step"))) |step| return .{
+    if (get(v, "labels")) |lv| if (lv == .object) if (fields.nonEmpty(lv, "step")) |step| return .{
         .step = step,
-        .category = optStr(get(lv, "category")),
-        .tool = optStr(get(lv, "tool")),
-        .sample = optStr(get(lv, "sample")),
+        .category = fields.nonEmpty(lv, "category"),
+        .tool = fields.nonEmpty(lv, "tool"),
+        .sample = fields.nonEmpty(lv, "sample"),
     };
-    const image: ?[]const u8 = if (get(v, "request")) |q| optStr(get(q, "container")) else null;
+    const image: ?[]const u8 = if (get(v, "request")) |q| fields.nonEmpty(q, "container") else null;
     return workflow.deriveLabels(str(v, "rule"), image);
 }
 
@@ -367,6 +363,39 @@ pub const Step = struct {
     oom_request_mib: f64 = 0,
     sizing: Sizing = .{},
 
+    fn addRun(self: *Step, a: Allocator, run: *const Attempt) !void {
+        self.runs += 1;
+        self.reused += @intFromBool(run.reused_from != null);
+        try self.walls.append(a, run.wall_s);
+        self.wall_s += run.wall_s;
+        self.cpu_s += run.cpu_s;
+        if (run.wall_s > 0) self.cores = @max(self.cores, run.cpu_s / run.wall_s);
+        self.threads = @max(self.threads, run.threads);
+        self.request_mib = @max(self.request_mib, run.request_mib);
+        if (run.usedMib() >= self.used_mib) {
+            self.used_mib = run.usedMib();
+            self.used_is_peak = run.usedIsPeak();
+            self.used_bound = run.usedIsBound();
+        }
+        self.peak_mib = @max(self.peak_mib, run.peak_mib orelse run.rss_mib);
+        self.idle += @intFromBool(run.idle());
+        self.limit_events += run.limit_events;
+        self.reserved_s += run.wall_s * run.threads;
+        if (run.cpu_stall) |share| {
+            self.cpu_stall += share;
+            self.memory_stall += run.memory_stall orelse 0;
+            self.io_stall += run.io_stall orelse 0;
+            self.stall_n += 1;
+        }
+    }
+
+    fn addLost(self: *Step, run: Attempt) void {
+        if (!eql(u8, run.status, "cancelled")) self.failed_attempts += 1;
+        if (run.oom_kill <= 0) return;
+        self.oom_kills += run.oom_kill;
+        self.oom_request_mib = @max(self.oom_request_mib, run.request_mib);
+    }
+
     pub fn count(self: Step, s: State) u32 {
         return self.states[@intFromEnum(s)];
     }
@@ -519,7 +548,7 @@ pub const Launch = struct {
     }
 
     pub fn at(self: *const Launch, ns: i128) f64 {
-        return @as(f64, @floatFromInt(ns - self.t0_ns)) / 1e9;
+        return units.seconds(ns - self.t0_ns);
     }
 
     pub fn cpu(self: *const Launch) struct { all: f64, here: f64 } {
@@ -739,7 +768,7 @@ fn readEnd(gpa: Allocator, a: Allocator, path: []const u8, unreadable: *std.Arra
     const s = (try readJson(gpa, scratch.allocator(), a, path, unreadable)) orelse return null;
     var end: End = .{
         .status = try a.dupe(u8, str(s, "status")),
-        .@"error" = if (optStr(get(s, "error"))) |e| try a.dupe(u8, e) else null,
+        .@"error" = if (fields.nonEmpty(s, "error")) |e| try a.dupe(u8, e) else null,
         .elapsed_s = @max(num(get(s, "elapsed_s")) orelse 0, 0),
         .selected = if (num(get(s, "selected"))) |n| std.math.lossyCast(usize, n) else null,
         .engine = try a.dupe(u8, engineName(str(s, "engine"))),
@@ -774,7 +803,7 @@ fn settle(l: *Launch, end: ?End) void {
     }
     if (l.elapsed_s == 0 and l.t0_ns != 0) {
         const to = if (tr.finished) tr.finished_ns else if (end == null) sys.realNs() else l.t0_ns;
-        l.elapsed_s = @max(@as(f64, @floatFromInt(to - l.t0_ns)) / 1e9, 0);
+        l.elapsed_s = @max(units.seconds(to - l.t0_ns), 0);
     }
 }
 
@@ -1018,121 +1047,86 @@ fn collectRules(a: Allocator, l: *Launch, reused: []const Attempt) !void {
 }
 
 fn collectSteps(a: Allocator, l: *Launch) !void {
-    var depth: []u32 = &.{};
-    if (l.g) |g| {
-        depth = try a.alloc(u32, l.rules.len);
-        for (g.order) |i| {
-            depth[i] = 0;
-            for (g.parents[i]) |p| depth[i] = @max(depth[i], depth[p] + 1);
-        }
-    }
-    const Missed = struct { failed: usize = 0, oom_kills: f64 = 0, oom_request_mib: f64 = 0 };
-    const missed = try a.alloc(Missed, l.rules.len);
-    @memset(missed, .{});
-    for (l.rows) |row| if (!row.completed()) if (l.rule_index.get(row.rule)) |ri| {
-        const m = &missed[ri];
-        if (!eql(u8, row.status, "cancelled")) m.failed += 1;
-        if (row.oom_kill > 0) {
-            m.oom_kills += row.oom_kill;
-            m.oom_request_mib = @max(m.oom_request_mib, row.request_mib);
-        }
-    };
-    var map: std.StringArrayHashMapUnmanaged(Step) = .empty;
+    const depth = try depths(a, l);
+    var steps: std.StringArrayHashMapUnmanaged(Step) = .empty;
     var samples: std.StringArrayHashMapUnmanaged(void) = .empty;
     var pairs: std.StringHashMapUnmanaged(void) = .empty;
     for (l.rules, 0..) |*r, i| {
         if (!r.selected) continue;
-        const gop = try map.getOrPut(a, r.labels.step);
-        if (!gop.found_existing) gop.value_ptr.* = .{ .name = r.labels.step, .first = i, .depth = if (depth.len > 0) depth[i] else 0 };
+        const gop = try steps.getOrPut(a, r.labels.step);
         const s = gop.value_ptr;
+        if (!gop.found_existing) s.* = .{ .name = r.labels.step, .first = i, .depth = depth[i] };
         r.step = gop.index;
         try s.rules.append(a, i);
         if (s.category == null) s.category = r.labels.category;
         if (s.tool == null) s.tool = r.labels.tool;
-        if (depth.len > 0) s.depth = @min(s.depth, depth[i]);
+        s.depth = @min(s.depth, depth[i]);
         s.states[@intFromEnum(r.state)] += 1;
         if (r.labels.category != null) l.by_category = true;
         if (r.labels.sample) |name| {
             try samples.put(a, name, {});
-            const pair = try pairKey(a, r.labels.step, name);
-            if (!pairs.contains(pair)) {
-                try pairs.put(a, pair, {});
-                s.samples += 1;
-            }
+            if (!(try pairs.getOrPut(a, try pairKey(a, r.labels.step, name))).found_existing) s.samples += 1;
         }
-        s.failed_attempts += missed[i].failed;
-        s.oom_kills += missed[i].oom_kills;
-        s.oom_request_mib = @max(s.oom_request_mib, missed[i].oom_request_mib);
-        const run = r.run orelse continue;
-        s.runs += 1;
-        s.reused += @intFromBool(run.reused_from != null);
-        try s.walls.append(a, run.wall_s);
-        s.wall_s += run.wall_s;
-        s.cpu_s += run.cpu_s;
-        if (run.wall_s > 0) s.cores = @max(s.cores, run.cpu_s / run.wall_s);
-        s.threads = @max(s.threads, run.threads);
-        s.request_mib = @max(s.request_mib, run.request_mib);
-        if (run.usedMib() >= s.used_mib) {
-            s.used_mib = run.usedMib();
-            s.used_is_peak = run.usedIsPeak();
-            s.used_bound = run.usedIsBound();
-        }
-        s.peak_mib = @max(s.peak_mib, run.peak_mib orelse run.rss_mib);
-        s.idle += @intFromBool(run.idle());
-        s.limit_events += run.limit_events;
-        s.reserved_s += run.wall_s * run.threads;
-        if (run.cpu_stall) |cs| {
-            s.cpu_stall += cs;
-            s.memory_stall += run.memory_stall orelse 0;
-            s.io_stall += run.io_stall orelse 0;
-            s.stall_n += 1;
+        if (r.run) |run| try s.addRun(a, run);
+        if (l.wf) |wf| {
+            s.threads = @max(s.threads, @as(f64, @floatFromInt(wf.rules[i].threads)));
+            s.request_mib = @max(s.request_mib, @as(f64, @floatFromInt(wf.rules[i].memory_mib)));
         }
     }
-    if (l.wf) |wf| for (l.rules, 0..) |r, i| if (r.selected) {
-        const s = &map.values()[r.step];
-        s.threads = @max(s.threads, @as(f64, @floatFromInt(wf.rules[i].threads)));
-        s.request_mib = @max(s.request_mib, @as(f64, @floatFromInt(wf.rules[i].memory_mib)));
-    };
-    for (map.values()) |*s| {
+    for (l.rows) |row| if (!row.completed()) if (l.rule_index.get(row.rule)) |i| if (l.rules[i].selected)
+        steps.values()[l.rules[i].step].addLost(row);
+    for (steps.values()) |*s| {
         std.mem.sort(f64, s.walls.items, {}, std.sort.asc(f64));
         s.median_s = median(s.walls.items);
         s.sizing = size(s.*);
     }
-    const steps = map.values();
+    l.steps = try inOrder(a, l, steps.values());
+    try linkSteps(a, l);
+    std.mem.sort([]const u8, samples.keys(), {}, sys.byText);
+    l.samples = samples.keys();
+}
+
+fn depths(a: Allocator, l: *const Launch) ![]const u32 {
+    const depth = try a.alloc(u32, l.rules.len);
+    @memset(depth, 0);
+    const g = l.g orelse return depth;
+    for (g.order) |i| for (g.parents[i]) |p| {
+        depth[i] = @max(depth[i], depth[p] + 1);
+    };
+    return depth;
+}
+
+fn inOrder(a: Allocator, l: *Launch, steps: []const Step) ![]Step {
     const order = try a.alloc(usize, steps.len);
     for (order, 0..) |*o, i| o.* = i;
     std.mem.sort(usize, order, steps, struct {
-        fn lt(ss: []Step, x: usize, y: usize) bool {
-            if (ss[x].depth != ss[y].depth) return ss[x].depth < ss[y].depth;
-            return ss[x].first < ss[y].first;
+        fn lt(all: []const Step, x: usize, y: usize) bool {
+            if (all[x].depth != all[y].depth) return all[x].depth < all[y].depth;
+            return all[x].first < all[y].first;
         }
     }.lt);
     const sorted = try a.alloc(Step, steps.len);
-    const new_index = try a.alloc(usize, steps.len);
-    for (order, 0..) |old, new| {
-        sorted[new] = steps[old];
-        new_index[old] = new;
+    const place = try a.alloc(usize, steps.len);
+    for (order, sorted, 0..) |old, *s, new| {
+        s.* = steps[old];
+        place[old] = new;
     }
     for (l.rules) |*r| if (r.selected) {
-        r.step = new_index[r.step];
+        r.step = place[r.step];
     };
-    l.steps = sorted;
-    if (l.g) |g| for (l.rules, 0..) |r, i| if (r.selected) {
+    return sorted;
+}
+
+fn linkSteps(a: Allocator, l: *Launch) !void {
+    const g = l.g orelse return;
+    for (l.rules, 0..) |r, i| if (r.selected) {
         const s = &l.steps[r.step];
         for (g.parents[i]) |p| {
-            if (!l.rules[p].selected) continue;
-            const ps = l.rules[p].step;
-            if (ps == r.step) continue;
-            if (std.mem.indexOfScalar(usize, s.parents.items, ps) == null) try s.parents.append(a, ps);
+            const parent = l.rules[p].step;
+            if (!l.rules[p].selected or parent == r.step) continue;
+            if (std.mem.indexOfScalar(usize, s.parents.items, parent) == null) try s.parents.append(a, parent);
         }
     };
-    const names = samples.keys();
-    std.mem.sort([]const u8, names, {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.lt);
-    l.samples = names;
 }
 
 fn size(s: Step) Sizing {
@@ -1236,17 +1230,18 @@ fn collectBounds(a: Allocator, l: *Launch) !void {
     if (l.max_threads > 0 and cpu > 0) try bounds.append(a, .{ .kind = .cpu, .work = cpu, .limit = l.max_threads, .seconds = cpu / l.max_threads });
     const end_ns = l.t0_ns + std.math.lossyCast(i128, l.elapsed_s * 1e9);
     for (l.shared()) |s| {
-        const open: f64 = if (s.held_since > 0) @as(f64, @floatFromInt(@max(end_ns - s.held_since, 0))) / 1e9 else 0;
+        const open: f64 = if (s.held_since > 0) units.seconds(@max(end_ns - s.held_since, 0)) else 0;
         memory += (s.reserved_mib orelse s.declared_mib) * (s.held_s + open);
     }
     if (l.max_memory_mib > 0 and memory > 0) try bounds.append(a, .{ .kind = .memory, .work = memory, .limit = l.max_memory_mib, .seconds = memory / l.max_memory_mib });
     if (l.max_jobs > 0 and l.max_jobs < l.max_threads and jobs > 0) try bounds.append(a, .{ .kind = .jobs, .work = jobs, .limit = l.max_jobs, .seconds = jobs / l.max_jobs });
     if (l.wf) |wf| for (wf.groups) |grp| {
-        var units: f64 = 0;
+        var used: f64 = 0;
         for (l.rows) |r| for (r.groups) |u| if (eql(u8, u.name, grp.name)) {
-            units += u.count * r.wall_s;
+            used += u.count * r.wall_s;
         };
-        if (units > 0 and grp.max > 0) try bounds.append(a, .{ .kind = .group, .name = grp.name, .work = units, .limit = @floatFromInt(grp.max), .seconds = units / @as(f64, @floatFromInt(grp.max)) });
+        const limit: f64 = @floatFromInt(grp.max);
+        if (used > 0 and limit > 0) try bounds.append(a, .{ .kind = .group, .name = grp.name, .work = used, .limit = limit, .seconds = used / limit });
     };
     if (l.engine_cpu_s) |e| if (e > 0) try bounds.append(a, .{ .kind = .engine, .seconds = e });
     l.bounds = bounds.items;

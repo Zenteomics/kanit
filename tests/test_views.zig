@@ -610,7 +610,8 @@ test "[edge] - [run]: program output becomes valid UTF-8 and cuts never split a 
     try testing.expectEqualStrings("caf", sys.utf8Prefix("caf\u{e9}", 4));
     try testing.expectEqualStrings("caf\u{e9}", sys.utf8Prefix("caf\u{e9}", 5));
     const name = "\u{e9}" ** 30;
-    const short = kanit.html.middle(a, name, 20);
+    var buf: [64]u8 = undefined;
+    const short = kanit.units.middle(&buf, name, 20);
     try testing.expect(std.unicode.utf8ValidateSlice(short));
     try testing.expectEqual(@as(usize, 20), try std.unicode.utf8CountCodepoints(short));
 }
@@ -1023,7 +1024,7 @@ test "[unit] - [log]: a terminal narrows the name columns to fit, and cuts a row
 test "[unit] - [log]: wide characters take two columns and combining marks none, so names cut and pad to their column" {
     try testing.expectEqual(@as(usize, 4), kanit.units.columns("患者"));
     try testing.expectEqual(@as(usize, 1), kanit.units.columns("e\u{301}"));
-    try testing.expectEqualStrings("患", log.cut("患者A", 3));
+    try testing.expectEqualStrings("患", kanit.units.cut("患者A", 3));
     var t = log.Table.of(2, .{ .step = 5, .sample = 6 }, &.{64}, 1);
     t.figures = false;
     const s: log.Style = .{ .table = t };

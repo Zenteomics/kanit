@@ -380,11 +380,11 @@ test "[property] - [bash completion]: every option the help lists is offered, an
 test "[unit] - [command line]: the help lists every command, and each command's help starts with its usage" {
     var text: std.Io.Writer.Allocating = .init(testing.allocator);
     defer text.deinit();
-    try cli.writeOverview(&text.writer, .{ .on = false });
+    try cli.writeOverview(&text.writer, .{});
     for (cli.commands) |c| try testing.expect(std.mem.indexOf(u8, text.written(), c.name) != null);
     for (cli.commands) |c| {
         text.clearRetainingCapacity();
-        try cli.writeCommandHelp(&text.writer, &c, .{ .on = false });
+        try cli.writeCommandHelp(&text.writer, &c, .{});
         const usage = try std.fmt.allocPrint(testing.allocator, "usage: kanit {s}", .{c.name});
         defer testing.allocator.free(usage);
         try testing.expect(std.mem.startsWith(u8, text.written(), usage));
@@ -432,8 +432,8 @@ test "[failure] - [command line]: thread overrides and rerun rules are checked a
 test "[property] - [command line]: every help text fits in 80 columns" {
     var text: std.Io.Writer.Allocating = .init(testing.allocator);
     defer text.deinit();
-    try cli.writeOverview(&text.writer, .{ .on = false });
-    for (cli.commands) |c| try cli.writeCommandHelp(&text.writer, &c, .{ .on = false });
+    try cli.writeOverview(&text.writer, .{});
+    for (cli.commands) |c| try cli.writeCommandHelp(&text.writer, &c, .{});
     var lines = std.mem.splitScalar(u8, text.written(), '\n');
     while (lines.next()) |line| {
         if (try std.unicode.utf8CountCodepoints(line) > 80) {

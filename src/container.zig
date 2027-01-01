@@ -158,7 +158,7 @@ pub fn mounts(a: Allocator, root: []const u8, r: *const workflow.Rule, extra_ro:
 
 fn minimal(a: Allocator, dirs: []const []const u8) ![]const []const u8 {
     const sorted = try a.dupe([]const u8, dirs);
-    std.mem.sort([]const u8, sorted, {}, lessThan);
+    std.mem.sort([]const u8, sorted, {}, sys.byText);
     var out: std.ArrayList([]const u8) = .empty;
     for (sorted) |d| {
         const below = for (out.items) |k| {
@@ -168,10 +168,6 @@ fn minimal(a: Allocator, dirs: []const []const u8) ![]const []const u8 {
         try out.append(a, d);
     }
     return out.items;
-}
-
-fn lessThan(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.lessThan(u8, x, y);
 }
 
 pub const RunSpec = struct {

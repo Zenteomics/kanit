@@ -231,29 +231,27 @@ pub const Focus = struct {
         return first;
     }
 
+    fn distance(digits: []const u8) ?u32 {
+        if (digits.len == 0) return all;
+        return if (workflow.allDigits(digits)) std.fmt.parseInt(u32, digits, 10) catch null else null;
+    }
+
     fn reading(text: []const u8, prefix: bool, suffix: bool) ?Focus {
         var f: Focus = .{ .rule = text };
         var rest = text;
         if (prefix) {
             const i = std.mem.indexOfScalar(u8, rest, '+') orelse return null;
-            if (!allDigits(rest[0..i])) return null;
-            f.up = if (i == 0) all else std.fmt.parseInt(u32, rest[0..i], 10) catch return null;
+            f.up = distance(rest[0..i]) orelse return null;
             rest = rest[i + 1 ..];
         }
         if (suffix) {
             const i = std.mem.lastIndexOfScalar(u8, rest, '+') orelse return null;
-            if (!allDigits(rest[i + 1 ..])) return null;
-            f.down = if (i + 1 == rest.len) all else std.fmt.parseInt(u32, rest[i + 1 ..], 10) catch return null;
+            f.down = distance(rest[i + 1 ..]) orelse return null;
             rest = rest[0..i];
         }
         if (rest.len == 0 or std.mem.indexOfScalar(u8, rest, '+') != null) return null;
         f.rule = rest;
         return f;
-    }
-
-    fn allDigits(s: []const u8) bool {
-        for (s) |c| if (!std.ascii.isDigit(c)) return false;
-        return true;
     }
 };
 
@@ -382,114 +380,132 @@ fn linkFile(wf: *const workflow.Workflow, g: *const Graph, p: usize, c: usize) ?
     return null;
 }
 
+const ViewBuilder = struct {
+    a: Allocator,
+    wf: *const workflow.Workflow,
+    g: *const Graph,
+    selected: []const bool,
+    unit: [][]const u8,
+    nodes: std.ArrayList(Node) = .empty,
+    edges: std.ArrayList(Edge) = .empty,
+    node_ids: std.StringHashMapUnmanaged(usize) = .empty,
+    edge_ids: std.StringHashMapUnmanaged(void) = .empty,
+
+    fn node(b: *ViewBuilder, n: Node) !bool {
+        const gop = try b.node_ids.getOrPut(b.a, n.id);
+        if (gop.found_existing) return false;
+        gop.value_ptr.* = b.nodes.items.len;
+        try b.nodes.append(b.a, n);
+        return true;
+    }
+
+    fn edge(b: *ViewBuilder, e: Edge) !void {
+        const key = try std.fmt.allocPrint(b.a, "{s}\x00{s}\x00{s}", .{ e.source, e.target, @tagName(e.kind) });
+        if ((try b.edge_ids.getOrPut(b.a, key)).found_existing) return;
+        try b.edges.append(b.a, e);
+    }
+
+    fn file(b: *ViewBuilder, path_abs: []const u8) ![]const u8 {
+        const path = workflow.keyPath(b.wf.root, path_abs);
+        const id = try std.fmt.allocPrint(b.a, "file:{s}", .{path});
+        _ = try b.node(.{ .id = id, .kind = .file, .label = path, .path = path });
+        return id;
+    }
+
+    fn rule(b: *ViewBuilder, i: usize) !void {
+        const r = &b.wf.rules[i];
+        b.unit[i] = try std.fmt.allocPrint(b.a, "rule:{s}", .{r.name});
+        _ = try b.node(.{
+            .id = b.unit[i],
+            .kind = .rule,
+            .label = r.name,
+            .step = r.labels.step,
+            .sample = r.labels.sample,
+            .tool = r.labels.tool,
+            .threads = r.threads,
+            .memory_mib = r.memory_mib,
+        });
+    }
+
+    fn step(b: *ViewBuilder, i: usize) !void {
+        const r = &b.wf.rules[i];
+        b.unit[i] = try std.fmt.allocPrint(b.a, "step:{s}", .{r.labels.step});
+        if (try b.node(.{
+            .id = b.unit[i],
+            .kind = .step,
+            .label = r.labels.step,
+            .step = r.labels.step,
+            .tool = r.labels.tool,
+            .rules = 1,
+            .threads = r.threads,
+            .memory_mib = r.memory_mib,
+        })) return;
+        const n = &b.nodes.items[b.node_ids.get(b.unit[i]).?];
+        n.rules.? += 1;
+        n.threads = @max(n.threads.?, r.threads);
+        n.memory_mib = @max(n.memory_mib.?, r.memory_mib);
+    }
+
+    fn files(b: *ViewBuilder, i: usize) !void {
+        const r = &b.wf.rules[i];
+        for (r.output_abs) |o| try b.edge(.{ .source = b.unit[i], .target = try b.file(o), .kind = .produces });
+        for (r.input_abs) |in| {
+            const input = try b.file(in);
+            try b.edge(.{ .source = input, .target = b.unit[i], .kind = .consumes });
+            for (below(b.g.outputs, in)) |o| if (b.selected[o.rule]) {
+                const inner = try b.file(o.shown());
+                try b.edge(.{ .source = b.unit[o.rule], .target = inner, .kind = .produces });
+                if (!eql(u8, inner, input)) try b.edge(.{ .source = inner, .target = input, .kind = .within });
+            };
+        }
+    }
+
+    fn parents(b: *ViewBuilder, i: usize, name_files: bool) !void {
+        for (b.g.parents[i]) |p| {
+            if (!b.selected[p] or eql(u8, b.unit[p], b.unit[i])) continue;
+            const via = if (name_files) linkFile(b.wf, b.g, p, i) else null;
+            try b.edge(.{ .source = b.unit[p], .target = b.unit[i], .kind = .input, .file = via });
+        }
+    }
+
+    fn shared(b: *ViewBuilder, i: usize) !void {
+        for (b.wf.rules[i].shared) |name| {
+            const k = b.wf.sharedIndex(name) orelse continue;
+            const s = &b.wf.shared[k];
+            const id = try std.fmt.allocPrint(b.a, "shared:{s}", .{name});
+            if (try b.node(.{
+                .id = id,
+                .kind = .shared,
+                .label = name,
+                .shared = if (s.isService()) "service" else "mapped",
+                .path = if (s.path_abs) |p| workflow.keyPath(b.wf.root, p) else null,
+                .memory_mib = s.memory_mib,
+            })) for (b.g.order) |p| if (b.selected[p] and b.wf.writesShared(p, k))
+                try b.edge(.{ .source = b.unit[p], .target = id, .kind = .loads });
+            try b.edge(.{ .source = id, .target = b.unit[i], .kind = if (s.isService()) .joins else .maps });
+        }
+    }
+
+    fn groups(b: *ViewBuilder, i: usize) !void {
+        for (b.wf.rules[i].groups) |u| {
+            const id = try std.fmt.allocPrint(b.a, "group:{s}", .{u.name});
+            _ = try b.node(.{ .id = id, .kind = .group, .label = u.name, .max = b.wf.groupMax(u.name) });
+            try b.edge(.{ .source = id, .target = b.unit[i], .kind = .takes, .units = u.count });
+        }
+    }
+};
+
 pub fn buildView(a: Allocator, wf: *const workflow.Workflow, g: *const Graph, mask: []const bool, opts: ViewOptions) !View {
-    const sel = try chosen(a, wf, g, mask, opts);
-    var nodes: std.ArrayList(Node) = .empty;
-    var edges: std.ArrayList(Edge) = .empty;
-    var ids: std.StringHashMapUnmanaged(usize) = .empty;
-    var edge_ids: std.StringHashMapUnmanaged(void) = .empty;
     const layer = if (opts.users != null and opts.layer == .rules) Layer.resources else opts.layer;
-    const files = layer == .files or layer == .all;
-    const resources = layer == .resources or layer == .all;
-
-    const unit = try a.alloc([]const u8, wf.rules.len);
-    for (g.order) |i| {
-        if (!sel[i]) continue;
-        const r = wf.rules[i];
-        if (opts.by_step) {
-            unit[i] = try std.fmt.allocPrint(a, "step:{s}", .{r.labels.step});
-            if (ids.get(unit[i])) |k| {
-                const n = &nodes.items[k];
-                n.rules.? += 1;
-                n.threads = @max(n.threads.?, r.threads);
-                n.memory_mib = @max(n.memory_mib.?, r.memory_mib);
-                continue;
-            }
-            try ids.put(a, unit[i], nodes.items.len);
-            try nodes.append(a, .{ .id = unit[i], .kind = .step, .label = r.labels.step, .step = r.labels.step, .tool = r.labels.tool, .rules = 1, .threads = r.threads, .memory_mib = r.memory_mib });
-        } else {
-            unit[i] = try std.fmt.allocPrint(a, "rule:{s}", .{r.name});
-            try ids.put(a, unit[i], nodes.items.len);
-            try nodes.append(a, .{
-                .id = unit[i],
-                .kind = .rule,
-                .label = r.name,
-                .step = r.labels.step,
-                .sample = r.labels.sample,
-                .tool = r.labels.tool,
-                .threads = r.threads,
-                .memory_mib = r.memory_mib,
-            });
-        }
-    }
-
-    const Add = struct {
-        fn edge(al: Allocator, list: *std.ArrayList(Edge), seen: *std.StringHashMapUnmanaged(void), e: Edge) !void {
-            const key = try std.fmt.allocPrint(al, "{s}\x00{s}\x00{s}", .{ e.source, e.target, @tagName(e.kind) });
-            if (seen.contains(key)) return;
-            try seen.put(al, key, {});
-            try list.append(al, e);
-        }
-        fn file(al: Allocator, list: *std.ArrayList(Node), index: *std.StringHashMapUnmanaged(usize), path: []const u8) ![]const u8 {
-            const id = try std.fmt.allocPrint(al, "file:{s}", .{path});
-            if (index.contains(id)) return id;
-            try index.put(al, id, list.items.len);
-            try list.append(al, .{ .id = id, .kind = .file, .label = path, .path = path });
-            return id;
-        }
+    var b: ViewBuilder = .{ .a = a, .wf = wf, .g = g, .selected = try chosen(a, wf, g, mask, opts), .unit = try a.alloc([]const u8, wf.rules.len) };
+    for (g.order) |i| if (b.selected[i]) try if (opts.by_step) b.step(i) else b.rule(i);
+    for (g.order) |i| if (b.selected[i]) {
+        if (layer == .files or layer == .all) try b.files(i) else try b.parents(i, !opts.by_step);
+        if (layer == .rules or layer == .files) continue;
+        try b.shared(i);
+        try b.groups(i);
     };
-
-    for (g.order) |i| {
-        if (!sel[i]) continue;
-        const r = wf.rules[i];
-        if (files) {
-            for (r.output_abs) |o| {
-                const f = try Add.file(a, &nodes, &ids, workflow.keyPath(wf.root, o));
-                try Add.edge(a, &edges, &edge_ids, .{ .source = unit[i], .target = f, .kind = .produces });
-            }
-            for (r.input_abs) |in| {
-                const f = try Add.file(a, &nodes, &ids, workflow.keyPath(wf.root, in));
-                try Add.edge(a, &edges, &edge_ids, .{ .source = f, .target = unit[i], .kind = .consumes });
-                for (below(g.outputs, in)) |o| if (sel[o.rule]) {
-                    const inner = try Add.file(a, &nodes, &ids, workflow.keyPath(wf.root, o.shown()));
-                    try Add.edge(a, &edges, &edge_ids, .{ .source = unit[o.rule], .target = inner, .kind = .produces });
-                    if (!eql(u8, inner, f)) try Add.edge(a, &edges, &edge_ids, .{ .source = inner, .target = f, .kind = .within });
-                };
-            }
-        } else for (g.parents[i]) |p| {
-            if (!sel[p] or eql(u8, unit[p], unit[i])) continue;
-            try Add.edge(a, &edges, &edge_ids, .{ .source = unit[p], .target = unit[i], .kind = .input, .file = if (opts.by_step) null else linkFile(wf, g, p, i) });
-        }
-        if (!resources) continue;
-        for (r.shared) |name| {
-            const si = wf.sharedIndex(name) orelse continue;
-            const s = wf.shared[si];
-            const id = try std.fmt.allocPrint(a, "shared:{s}", .{name});
-            if (!ids.contains(id)) {
-                try ids.put(a, id, nodes.items.len);
-                try nodes.append(a, .{
-                    .id = id,
-                    .kind = .shared,
-                    .label = name,
-                    .shared = if (s.isService()) "service" else "mapped",
-                    .path = if (s.path_abs) |p| workflow.keyPath(wf.root, p) else null,
-                    .memory_mib = s.memory_mib,
-                });
-                for (g.order) |p| if (sel[p] and wf.writesShared(p, si))
-                    try Add.edge(a, &edges, &edge_ids, .{ .source = unit[p], .target = id, .kind = .loads });
-            }
-            try Add.edge(a, &edges, &edge_ids, .{ .source = id, .target = unit[i], .kind = if (s.isService()) .joins else .maps });
-        }
-        for (r.groups) |gu| {
-            const id = try std.fmt.allocPrint(a, "group:{s}", .{gu.name});
-            if (!ids.contains(id)) {
-                try ids.put(a, id, nodes.items.len);
-                try nodes.append(a, .{ .id = id, .kind = .group, .label = gu.name, .max = wf.groupMax(gu.name) });
-            }
-            try Add.edge(a, &edges, &edge_ids, .{ .source = id, .target = unit[i], .kind = .takes, .units = gu.count });
-        }
-    }
-    return .{ .nodes = nodes.items, .edges = edges.items };
+    return .{ .nodes = b.nodes.items, .edges = b.edges.items };
 }
 
 pub fn writeJson(w: *std.Io.Writer, v: View) !void {
@@ -578,17 +594,16 @@ pub fn writeDot(a: Allocator, w: *std.Io.Writer, name: []const u8, v: View) !voi
     try w.writeAll("}\n");
 }
 
+fn linked(a: Allocator, edges: []const Edge, id: []const u8, kind: ?EdgeKind, incoming: bool) ![]const Edge {
+    var out: std.ArrayList(Edge) = .empty;
+    for (edges) |e| {
+        if (kind) |k| if (e.kind != k) continue;
+        if (eql(u8, if (incoming) e.target else e.source, id)) try out.append(a, e);
+    }
+    return out.items;
+}
+
 pub fn writeText(a: Allocator, w: *std.Io.Writer, v: View) !void {
-    const Lists = struct {
-        fn of(al: Allocator, edges: []const Edge, id: []const u8, kind: ?EdgeKind, incoming: bool) ![]const Edge {
-            var out: std.ArrayList(Edge) = .empty;
-            for (edges) |e| {
-                if (kind) |k| if (e.kind != k) continue;
-                if (eql(u8, if (incoming) e.target else e.source, id)) try out.append(al, e);
-            }
-            return out.items;
-        }
-    };
     for (v.nodes) |n| {
         if (n.kind != .rule and n.kind != .step) continue;
         try w.print("{s}", .{n.label});
@@ -600,11 +615,11 @@ pub fn writeText(a: Allocator, w: *std.Io.Writer, v: View) !void {
         try w.print("  {d} {s}, ", .{ n.threads.?, if (n.threads.? == 1) "thread" else "threads" });
         try units.size(w, @floatFromInt(n.memory_mib.?));
         try w.writeAll("\n");
-        try writeNames(w, "after", v, try Lists.of(a, v.edges, n.id, .input, true), true);
-        try writeNames(w, "before", v, try Lists.of(a, v.edges, n.id, .input, false), false);
-        try writeNames(w, "reads", v, try Lists.of(a, v.edges, n.id, .consumes, true), true);
-        try writeNames(w, "writes", v, try Lists.of(a, v.edges, n.id, .produces, false), false);
-        for (try Lists.of(a, v.edges, n.id, null, true)) |e| switch (e.kind) {
+        try writeNames(w, "after", v, try linked(a, v.edges, n.id, .input, true), true);
+        try writeNames(w, "before", v, try linked(a, v.edges, n.id, .input, false), false);
+        try writeNames(w, "reads", v, try linked(a, v.edges, n.id, .consumes, true), true);
+        try writeNames(w, "writes", v, try linked(a, v.edges, n.id, .produces, false), false);
+        for (try linked(a, v.edges, n.id, null, true)) |e| switch (e.kind) {
             .maps, .joins => try w.print("  {s} shared {s}\n", .{ @tagName(e.kind), labelOf(v, e.source) }),
             .takes => try w.print("  takes {d} of group {s}\n", .{ e.units orelse 1, labelOf(v, e.source) }),
             else => {},
@@ -620,7 +635,7 @@ pub fn writeText(a: Allocator, w: *std.Io.Writer, v: View) !void {
         }
         if (n.path) |p| try w.print(", {s}", .{p});
         try w.writeAll("\n");
-        try writeNames(w, "loaded from", v, try Lists.of(a, v.edges, n.id, .loads, true), true);
+        try writeNames(w, "loaded from", v, try linked(a, v.edges, n.id, .loads, true), true);
         var users: std.ArrayList(Edge) = .empty;
         for (v.edges) |e| if ((e.kind == .maps or e.kind == .joins) and eql(u8, e.source, n.id)) try users.append(a, e);
         try writeNames(w, "used by", v, users.items, false);

@@ -217,7 +217,7 @@ pub fn diskBlocks(free_mib: u64, reserved_mib: u64, floor_mib: u64, need_mib: u6
 
 pub const container_client_mib: u64 = 32;
 
-pub fn reservedMib(r: *const workflow.Rule) u64 {
+fn reservedMib(r: *const workflow.Rule) u64 {
     return r.memory_mib + if (r.container != null) container_client_mib else 0;
 }
 

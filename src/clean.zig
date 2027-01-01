@@ -68,7 +68,7 @@ pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*
     };
     defer sys.close(lock);
 
-    if (try container.findPodman(gpa, a, environ.get("PATH") orelse "/usr/bin:/bin")) |podman| {
+    if (try container.findPodman(gpa, a, process.searchPath(environ))) |podman| {
         const devnull = try sys.openRead(gpa, "/dev/null");
         defer sys.close(devnull);
         const envp = try process.Vec.init(a, try state.hostEnv(a, environ, &.{}));

@@ -146,7 +146,7 @@ pub fn read(fd: Fd, buf: []u8) !usize {
     }
 }
 
-pub fn fsync(fd: Fd) !void {
+fn fsync(fd: Fd) !void {
     _ = try check(linux.fsync(fd));
 }
 
@@ -266,7 +266,7 @@ pub fn openDir(gpa: Allocator, path: []const u8) !Fd {
     return @intCast(try check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0)));
 }
 
-pub fn fsyncDir(gpa: Allocator, path: []const u8) !void {
+fn fsyncDir(gpa: Allocator, path: []const u8) !void {
     const fd = try openDir(gpa, path);
     defer close(fd);
     try fsync(fd);
@@ -596,6 +596,10 @@ pub fn realpath(gpa: Allocator, path: []const u8) !?[]u8 {
     return try gpa.dupe(u8, buf[0..n]);
 }
 
+pub fn byText(_: void, x: []const u8, y: []const u8) bool {
+    return std.mem.lessThan(u8, x, y);
+}
+
 pub fn dirNames(gpa: Allocator, a: Allocator, path: []const u8) !?[]const []const u8 {
     const p = try z(gpa, path);
     defer gpa.free(p);
@@ -610,11 +614,7 @@ pub fn dirNames(gpa: Allocator, a: Allocator, path: []const u8) !?[]const []cons
         if (e.name[0] == '.') continue;
         try names.append(a, try a.dupe(u8, e.name));
     }
-    std.mem.sort([]const u8, names.items, {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.lt);
+    std.mem.sort([]const u8, names.items, {}, byText);
     return names.items;
 }
 
@@ -688,38 +688,6 @@ pub fn terminalSize(fd: Fd) TerminalSize {
     if (linux.errno(linux.ioctl(fd, linux.T.IOCGWINSZ, @intFromPtr(&ws))) != .SUCCESS or ws.col == 0 or ws.row == 0) return .{ .cols = 80, .rows = 24 };
     return .{ .cols = ws.col, .rows = ws.row };
 }
-
-pub const Style = struct {
-    on: bool,
-
-    pub fn reset(s: Style) []const u8 {
-        return if (s.on) "\x1b[0m" else "";
-    }
-    pub fn bold(s: Style) []const u8 {
-        return if (s.on) "\x1b[1m" else "";
-    }
-    pub fn dim(s: Style) []const u8 {
-        return if (s.on) "\x1b[2m" else "";
-    }
-    pub fn red(s: Style) []const u8 {
-        return if (s.on) "\x1b[31m" else "";
-    }
-    pub fn green(s: Style) []const u8 {
-        return if (s.on) "\x1b[32m" else "";
-    }
-    pub fn yellow(s: Style) []const u8 {
-        return if (s.on) "\x1b[33m" else "";
-    }
-    pub fn blue(s: Style) []const u8 {
-        return if (s.on) "\x1b[34m" else "";
-    }
-    pub fn magenta(s: Style) []const u8 {
-        return if (s.on) "\x1b[35m" else "";
-    }
-    pub fn cyan(s: Style) []const u8 {
-        return if (s.on) "\x1b[36m" else "";
-    }
-};
 
 pub fn blankControls(s: []u8) []u8 {
     var w: usize = 0;

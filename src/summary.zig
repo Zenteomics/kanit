@@ -117,29 +117,8 @@ fn recordedWorkflow(gpa: Allocator, a: Allocator, launch_dir: []const u8, root: 
     return if (std.fs.path.isAbsolute(inside)) path else std.fs.path.join(a, &.{ root, inside }) catch null;
 }
 
-fn label(w: *Writer, s: logging.Style, name: []const u8) !void {
-    try w.splatByteAll(' ', label_column);
-    try w.print("{s}{s}{s}", .{ if (s.color) "\x1b[2m" else "", name, if (s.color) "\x1b[0m" else "" });
-    try w.splatByteAll(' ', word_width + 2 -| units.columns(name));
-}
-
-fn nameCell(w: *Writer, s: logging.Style, text: []const u8, width: usize) !void {
-    if (units.columns(text) <= width or width == 0) return logging.pad(w, text, width);
-    const head = logging.cut(text, width - 1);
-    try w.print("{s}{s}", .{ head, s.marks.more });
-    try w.splatByteAll(' ', width - 1 - units.columns(head));
-}
-
 fn nameWidth(s: logging.Style, longest: usize, most: usize) usize {
     return if (s.cols > 0) @min(longest, most) else longest;
-}
-
-fn on(s: logging.Style, code: []const u8) []const u8 {
-    return if (s.color) code else "";
-}
-
-fn off(s: logging.Style) []const u8 {
-    return if (s.color) "\x1b[0m" else "";
 }
 
 const Row = struct {
@@ -193,7 +172,7 @@ pub fn write(gpa: Allocator, w: *Writer, launch_dir: []const u8, style: logging.
     var src: Source = undefined;
     try src.load(gpa, launch_dir);
     defer src.deinit();
-    try label(w, style, "launch");
+    try logging.label(w, style, "launch");
     if (workflowName(gpa, src.arena.allocator(), launch_dir)) |name| try w.print("{s}   ", .{name});
     try w.print("{s}\n", .{std.fs.path.basename(launch_dir)});
     try render(&src, w, style);
@@ -206,219 +185,474 @@ fn workflowName(gpa: Allocator, a: Allocator, launch_dir: []const u8) ?[]const u
 }
 
 pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
-    const gpa = src.gpa;
-    var arena = std.heap.ArenaAllocator.init(gpa);
+    var arena = std.heap.ArenaAllocator.init(src.gpa);
     defer arena.deinit();
-    const a = arena.allocator();
-    const launch_dir = src.launch_dir;
-    const tr = &src.tr;
-    const live = src.live;
-    const sum = src.sum;
-    const snap = src.snap;
-    const next = try suggest(gpa, a, src.here, launch_dir);
-    var blocked_n: usize = 0;
-    for (tr.rules.items) |r| blocked_n += @intFromBool(r.status == .blocked);
+    const s = try Summary.init(src, arena.allocator(), w, style);
+    try s.writeOutcome();
+    if (src.snap) |sn| try s.writeProgress(sn.names);
+    try s.writeFailed();
+    try s.writeBlocked();
+    if (!src.live) try s.writeSlowest();
+    if (src.snap) |sn| if (sn.tools.len > 0) try toolsLine(src.gpa, s.a, w, style, src.launch_dir, sn.tools);
+    try s.writeRecords();
+    try s.writeNext();
+}
 
-    const rows = try a.alloc(Row, tr.rules.items.len);
-    for (tr.rules.items, rows) |r, *row| {
-        const idx: ?usize = if (snap) |sn| sn.names.find(r.name) else null;
-        const wall: f64 = r.wall_s orelse if (r.started_ns > 0 and r.finished_ns > r.started_ns) @as(f64, @floatFromInt(r.finished_ns - r.started_ns)) / 1e9 else 0;
-        row.* = .{
-            .step = if (idx) |k| snap.?.names.step[k] else r.name,
-            .sample = if (idx) |k| snap.?.names.sample[k] else "",
-            .word = if (idx) |k| snap.?.names.word[k] else r.name,
-            .status = r.status,
-            .reason = r.reason,
-            .wall_s = wall,
-            .index = idx,
+const StepCount = struct {
+    rules: u32 = 0,
+    done: u32 = 0,
+    failed: u32 = 0,
+    blocked: u32 = 0,
+    stopped: u32 = 0,
+    running: u32 = 0,
+    ran: u32 = 0,
+    slowest: ?Row = null,
+
+    fn add(c: *StepCount, r: Row) void {
+        c.rules += 1;
+        switch (r.status) {
+            .completed, .reused => c.done += 1,
+            .failed => c.failed += 1,
+            .blocked => c.blocked += 1,
+            .cancelled => c.stopped += 1,
+            .running, .cancelling, .retrying => c.running += 1,
+            .pending, .waiting => {},
+        }
+        if (r.status != .completed) return;
+        c.ran += 1;
+        if (c.slowest == null or r.wall_s > c.slowest.?.wall_s) c.slowest = r;
+    }
+};
+
+const Summary = struct {
+    src: *Source,
+    a: Allocator,
+    w: *Writer,
+    style: logging.Style,
+    rows: []const Row,
+    count: std.EnumArray(Status, usize),
+    widths: naming.Widths,
+    outcome: []const u8,
+    next: Suggest,
+
+    fn init(src: *Source, a: Allocator, w: *Writer, style: logging.Style) !Summary {
+        const rows = try a.alloc(Row, src.tr.rules.items.len);
+        var count: std.EnumArray(Status, usize) = .initFill(0);
+        var widths: naming.Widths = .{ .step = 0, .sample = 0 };
+        for (src.tr.rules.items, rows) |r, *row| {
+            row.* = rowOf(src.snap, r);
+            count.getPtr(r.status).* += 1;
+            if (r.status != .failed and r.status != .blocked) continue;
+            widths.step = @max(widths.step, units.columns(row.step));
+            widths.sample = @max(widths.sample, units.columns(row.sample));
+        }
+        widths.step = nameWidth(style, widths.step, naming.step_max);
+        widths.sample = nameWidth(style, widths.sample, naming.sample_max);
+        const ended = if (src.sum) |v| str(v, "status") orelse "?" else src.tr.final_status;
+        return .{
+            .src = src,
+            .a = a,
+            .w = w,
+            .style = style,
+            .rows = rows,
+            .count = count,
+            .widths = widths,
+            .outcome = if (src.live) "running" else ended,
+            .next = try suggest(src.gpa, a, src.here, src.launch_dir),
         };
     }
-    var widths: naming.Widths = .{ .step = 0, .sample = 0 };
-    for (rows) |r| if (r.status == .failed or r.status == .blocked) {
-        widths.step = @max(widths.step, units.columns(r.step));
-        widths.sample = @max(widths.sample, units.columns(r.sample));
-    };
-    widths.step = nameWidth(style, widths.step, naming.step_max);
-    widths.sample = nameWidth(style, widths.sample, naming.sample_max);
 
-    var count: [@typeInfo(Status).@"enum".fields.len]usize = @splat(0);
-    for (rows) |r| count[@intFromEnum(r.status)] += 1;
-    const c = struct {
-        fn of(k: []const usize, s: Status) usize {
-            return k[@intFromEnum(s)];
+    fn is(s: *const Summary, outcome: []const u8) bool {
+        return std.mem.eql(u8, s.outcome, outcome);
+    }
+
+    fn elapsed(s: *const Summary) f64 {
+        const tr = &s.src.tr;
+        if (s.src.sum) |v| return fields.float(v, "elapsed_s") orelse 0;
+        if (tr.started_ns == 0) return 0;
+        return units.seconds((if (s.src.live) sys.realNs() else tr.last_ns) - tr.started_ns);
+    }
+
+    // --- Outcome and counts ---
+
+    fn writeOutcome(s: *const Summary) !void {
+        const w = s.w;
+        try w.splatByteAll(' ', label_column);
+        try w.print("{s}{s}{s}", .{ s.style.on(logging.outcomeTone(s.outcome)), s.outcome, s.style.off() });
+        try w.splatByteAll(' ', word_width + 2 -| s.outcome.len);
+        const reason = if (s.src.sum) |v| str(v, "error") else null;
+        if (s.is("refused")) return w.print("{s}\n", .{reason orelse ""});
+        try s.writeCounts();
+        if (reason) |text| {
+            try logging.label(w, s.style, "error");
+            try w.print("{s}{s}{s}\n", .{ s.style.on("\x1b[31m"), text, s.style.off() });
         }
-    }.of;
-    const done = c(&count, .completed) + c(&count, .reused);
-    const running = c(&count, .running) + c(&count, .cancelling) + c(&count, .retrying);
-    const waiting = c(&count, .pending) + c(&count, .waiting);
+    }
 
-    const outcome: []const u8 = if (live) "running" else if (sum) |v| (str(v, "status") orelse "?") else tr.final_status;
-    const elapsed: f64 = if (sum) |v| (fields.float(v, "elapsed_s") orelse 0) else if (tr.started_ns > 0) @as(f64, @floatFromInt((if (live) sys.realNs() else tr.last_ns) - tr.started_ns)) / 1e9 else 0;
-
-    try w.splatByteAll(' ', label_column);
-    if (style.color) {
-        const tone = if (std.mem.eql(u8, outcome, "completed")) "\x1b[32;1m" else if (std.mem.eql(u8, outcome, "running")) "\x1b[33;1m" else if (std.mem.eql(u8, outcome, "interrupted") or std.mem.eql(u8, outcome, "stopped")) "\x1b[35;1m" else "\x1b[31;1m";
-        try w.print("{s}{s}\x1b[0m", .{ tone, outcome });
-    } else try w.writeAll(outcome);
-    try w.splatByteAll(' ', word_width + 2 -| outcome.len);
-    if (std.mem.eql(u8, outcome, "refused")) {
-        try w.print("{s}\n", .{if (sum) |v| str(v, "error") orelse "" else ""});
-    } else {
-        try logging.thousands(w, done);
+    fn writeCounts(s: *const Summary) !void {
+        const w = s.w;
+        const c = &s.count;
+        try logging.thousands(w, c.get(.completed) + c.get(.reused));
         try w.writeAll(" of ");
-        try logging.thousands(w, rows.len);
-        try w.print(" {s} done {s} ", .{ if (rows.len == 1) "rule" else "rules", if (live) "after" else "in" });
-        try units.duration(w, elapsed);
-        var first = true;
-        const parts = [_]struct { n: usize, what: []const u8, code: []const u8 }{
-            .{ .n = c(&count, .reused), .what = "reused", .code = "" },
-            .{ .n = running, .what = "running", .code = "\x1b[33m" },
-            .{ .n = c(&count, .failed), .what = "failed", .code = "\x1b[31;1m" },
-            .{ .n = c(&count, .blocked), .what = "blocked", .code = "" },
-            .{ .n = c(&count, .cancelled), .what = "stopped", .code = "" },
-            .{ .n = waiting, .what = if (live) "waiting" else "not started", .code = "" },
+        try logging.thousands(w, s.rows.len);
+        try w.print(" {s} done {s} ", .{ units.plural(s.rows.len, "rule", "rules"), if (s.src.live) "after" else "in" });
+        try units.duration(w, s.elapsed());
+        const parts = [_]struct { n: usize, what: []const u8, code: []const u8 = "" }{
+            .{ .n = c.get(.reused), .what = "reused" },
+            .{ .n = c.get(.running) + c.get(.cancelling) + c.get(.retrying), .what = "running", .code = "\x1b[33m" },
+            .{ .n = c.get(.failed), .what = "failed", .code = "\x1b[31;1m" },
+            .{ .n = c.get(.blocked), .what = "blocked" },
+            .{ .n = c.get(.cancelled), .what = "stopped" },
+            .{ .n = c.get(.pending) + c.get(.waiting), .what = if (s.src.live) "waiting" else "not started" },
         };
-        for (parts) |p| if (p.n > 0) {
+        var first = true;
+        for (parts, 0..) |p, k| {
+            if (p.n == 0) continue;
             try w.writeAll(if (first) ": " else ", ");
             first = false;
-            try w.writeAll(on(style, p.code));
+            try w.writeAll(s.style.on(p.code));
             try logging.thousands(w, p.n);
-            try w.print(" {s}{s}", .{ p.what, if (p.code.len > 0) off(style) else "" });
-            if (tr.taken > 0 and std.mem.eql(u8, p.what, "reused")) {
-                try w.writeAll(" (");
-                try logging.thousands(w, tr.taken);
-                try w.print(" taken from {s})", .{naming.shownFrom(src.here, tr.taken_from)});
-            }
-        };
+            try w.print(" {s}{s}", .{ p.what, if (p.code.len > 0) s.style.off() else "" });
+            if (k > 0 or s.src.tr.taken == 0) continue;
+            try w.writeAll(" (");
+            try logging.thousands(w, s.src.tr.taken);
+            try w.print(" taken from {s})", .{naming.shownFrom(s.src.here, s.src.tr.taken_from)});
+        }
         try w.writeAll("\n");
     }
-    if (sum) |v| if (str(v, "error")) |e| if (!std.mem.eql(u8, outcome, "refused")) {
-        try label(w, style, "error");
-        try w.print("{s}{s}{s}\n", .{ on(style, "\x1b[31m"), e, off(style) });
-    };
 
-    if (snap) |sn| try shape(a, w, style, sn.names, rows, live);
+    // --- Steps and samples ---
 
-    var shown: usize = 0;
-    var failed_total: usize = 0;
-    var first_failed: ?Row = null;
-    for (rows) |r| {
-        if (r.status != .failed) continue;
-        failed_total += 1;
-        if (first_failed == null) first_failed = r;
-        if (shown == failures_max) continue;
-        try label(w, style, if (shown == 0) "failed" else "");
-        try nameCell(w, style, r.step, widths.step);
-        try w.writeAll("  ");
-        if (widths.sample > 0) {
-            try nameCell(w, style, r.sample, widths.sample);
-            try w.writeAll("  ");
+    fn writeProgress(s: *const Summary, n: naming.Names) !void {
+        const counts = try s.a.alloc(StepCount, n.steps.len);
+        @memset(counts, .{});
+        const sample_seen = try s.a.alloc(bool, n.samples.len);
+        @memset(sample_seen, false);
+        var unsampled = false;
+        for (s.rows) |r| {
+            const k = r.index orelse continue;
+            counts[n.step_of[k]].add(r);
+            if (n.sample_of[k]) |sample| sample_seen[sample] = true else unsampled = true;
         }
-        const used = label_column + word_width + 2 + widths.step + 2 + if (widths.sample > 0) widths.sample + 2 else 0;
-        const room = if (style.cols > used + 4) style.cols - used - 4 else 0;
-        const reason = if (style.cols == 0) r.reason else logging.cut(r.reason, room);
-        try w.print("{s}{s}{s}{s}\n", .{ on(style, "\x1b[31m"), reason, if (reason.len < r.reason.len) "..." else "", off(style) });
-        shown += 1;
-    }
-    if (failed_total > shown) {
-        try label(w, style, "");
-        try w.print("and {d} more; kanit report{s} lists every attempt\n", .{ failed_total - shown, next.dir });
+        var steps: std.ArrayList(u32) = .empty;
+        for (counts, 0..) |c, k| if (c.rules > 0) try steps.append(s.a, @intCast(k));
+        var samples: std.ArrayList(u32) = .empty;
+        for (sample_seen, 0..) |seen, k| if (seen) try samples.append(s.a, @intCast(k));
+        if (steps.items.len < 2 and samples.items.len < 2) return;
+        if (steps.items.len >= s.rows.len and samples.items.len == 0) return;
+
+        var longest: usize = word_width;
+        for (samples.items) |k| longest = @max(longest, units.columns(n.samples[k]));
+        var total: usize = label_column + 2;
+        for (steps.items) |k| total += units.columns(n.steps[k].name) + 2;
+        const width = if (s.style.cols > 0) s.style.cols - 1 else 120;
+        const name_width = @min(longest, @max(naming.sample_max, width -| total));
+        if (samples.items.len >= 2 and samples.items.len <= matrix_rows_max and total + name_width <= width)
+            return s.writeMatrix(n, steps.items, samples.items, unsampled, name_width);
+        try s.writeSteps(n, steps.items, counts);
     }
 
-    var blocked_shown: usize = 0;
-    for (rows) |r| {
-        if (r.status != .blocked) continue;
-        if (blocked_shown == blocked_max) break;
-        try label(w, style, if (blocked_shown == 0) "blocked" else "");
-        try nameCell(w, style, r.step, widths.step);
-        try w.writeAll("  ");
-        if (widths.sample > 0) {
-            try nameCell(w, style, r.sample, widths.sample);
-            try w.writeAll("  ");
+    fn writeMatrix(s: *const Summary, n: naming.Names, steps: []const u32, samples: []const u32, unsampled: bool, name_width: usize) !void {
+        const w = s.w;
+        const cells = try s.matrixCells(n, steps, samples, unsampled);
+        try w.splatByteAll(' ', label_column);
+        try w.writeAll(s.style.on("\x1b[2m"));
+        try logging.pad(w, "samples", name_width + 2);
+        for (steps, 1..) |k, col| {
+            const name = n.steps[k].name;
+            try logging.pad(w, name, if (col < steps.len) units.columns(name) + 2 else 0);
         }
-        if (cause(tr, snap, r)) |root| try w.print("after {s} {s}\n", .{ root.word, root.what }) else try w.writeAll("after a rule it needs did not complete\n");
-        blocked_shown += 1;
-    }
-    if (blocked_n > blocked_shown) {
-        try label(w, style, "");
-        try w.print("and {d} more\n", .{blocked_n - blocked_shown});
-    }
-
-    if (!live) {
-        var top: [3]?Row = .{ null, null, null };
-        for (rows) |r| {
-            if (r.status != .completed or r.wall_s <= 0) continue;
-            var k: usize = 0;
-            while (k < top.len) : (k += 1) if (top[k] == null or r.wall_s > top[k].?.wall_s) break;
-            if (k == top.len) continue;
-            var j = top.len - 1;
-            while (j > k) : (j -= 1) top[j] = top[j - 1];
-            top[k] = r;
+        try w.print("{s}\n", .{s.style.off()});
+        for (0..cells.len / steps.len) |row| {
+            const line = cells[row * steps.len ..][0..steps.len];
+            var last: usize = 0;
+            for (line, 1..) |cell, col| {
+                if (cell != .empty and cell != .waiting) last = col;
+            }
+            const name = if (row < samples.len) n.samples[samples[row]] else "all";
+            try w.splatByteAll(' ', label_column);
+            try logging.fit(w, s.style, name, if (last == 0) @min(units.columns(name), name_width) else name_width);
+            if (last > 0) try w.writeAll("  ");
+            for (line[0..last], steps[0..last], 1..) |cell, k, col| {
+                try mark(w, s.style, cell);
+                if (col < last) try w.splatByteAll(' ', units.columns(n.steps[k].name) + 1);
+            }
+            try w.writeAll("\n");
         }
-        if (top[0] != null and c(&count, .completed) > 1) {
-            var flow: Flow = .{ .w = w, .style = style, .name = "slowest" };
-            for (top) |t| if (t) |r| {
-                var buf: [512]u8 = undefined;
-                var bw: Writer = .fixed(&buf);
-                bw.print("{s} ", .{r.word}) catch {};
-                units.duration(&bw, r.wall_s) catch {};
-                try flow.item(bw.buffered());
-            };
-            try flow.end();
-        }
+        try w.splatByteAll(' ', label_column + name_width + 2);
+        try s.writeLegend(cells);
     }
 
-    if (snap) |sn| if (sn.tools.len > 0) try toolsLine(gpa, a, w, style, launch_dir, sn.tools);
+    fn matrixCells(s: *const Summary, n: naming.Names, steps: []const u32, samples: []const u32, unsampled: bool) ![]const Cell {
+        const sample_row = try s.a.alloc(usize, n.samples.len);
+        for (samples, 0..) |k, row| sample_row[k] = row;
+        const step_col = try s.a.alloc(usize, n.steps.len);
+        for (steps, 0..) |k, col| step_col[k] = col;
+        const cells = try s.a.alloc(Cell, (samples.len + @intFromBool(unsampled)) * steps.len);
+        @memset(cells, .empty);
+        for (s.rows) |r| {
+            const k = r.index orelse continue;
+            const row = if (n.sample_of[k]) |sample| sample_row[sample] else samples.len;
+            const cell = &cells[row * steps.len + step_col[n.step_of[k]]];
+            cell.* = worse(cell.*, cellOf(r.status));
+        }
+        return cells;
+    }
 
-    const rec = std.fs.path.dirname(std.fs.path.dirname(launch_dir) orelse launch_dir) orelse launch_dir;
-    const latest = try std.fs.path.join(a, &.{ rec, "latest" });
-    const target = sys.readlink(a, latest) catch "";
-    const is_latest = std.mem.endsWith(u8, target, std.fs.path.basename(launch_dir));
-    try label(w, style, "records");
-    try w.print("{s}/", .{naming.shownFrom(src.here, if (is_latest) latest else launch_dir)});
-    if (sys.exists(gpa, try std.fs.path.join(a, &.{ launch_dir, "launch.log" }))) try w.writeAll("   log launch.log");
-    if (sys.exists(gpa, try std.fs.path.join(a, &.{ launch_dir, "report.html" }))) try w.writeAll("   page report.html");
-    try w.writeAll("\n");
-    if (sum) |v| if (int(v, "previous_bytes")) |b| if (b > 0 and try keepsPrevious(gpa, a, launch_dir)) {
-        try label(w, style, "previous");
-        try units.bytes(w, @intCast(b));
-        try w.print(" of earlier outputs; {s}kanit clean --previous{s}{s} removes them\n", .{ on(style, "\x1b[36m"), next.dir, off(style) });
-    };
-
-    var hints: std.ArrayList([2][]const u8) = .empty;
-    if (live) {
-        try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit watch{s}", .{next.dir}), "follow the launch" });
-        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try naming.quoted(a, r.word) }), "the output of the failed attempt" });
-    } else if (std.mem.eql(u8, outcome, "completed")) {
-        try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit report{s} --bottlenecks", .{next.dir}), "what limited this launch" });
-    } else if (std.mem.eql(u8, outcome, "refused")) {
-        var reruns: std.ArrayList(u8) = .empty;
-        var seen: std.StringHashMapUnmanaged(void) = .empty;
-        if (sum) |v| if (get(v, "changed_outputs")) |cs| if (cs == .array) for (cs.array.items) |item| {
-            const rule = str(item, "rule") orelse continue;
-            if ((try seen.getOrPut(a, rule)).found_existing) continue;
-            try reruns.print(a, " --rerun-rule {s}", .{try naming.quoted(a, if (snap) |sn| (if (sn.names.find(rule)) |k| sn.names.word[k] else rule) else rule)});
+    fn writeLegend(s: *const Summary, cells: []const Cell) !void {
+        var present: std.EnumSet(Cell) = .initEmpty();
+        for (cells) |cell| present.insert(if (cell == .reused) .done else cell);
+        const meanings = [_]struct { cell: Cell, text: []const u8 }{
+            .{ .cell = .done, .text = "done" },
+            .{ .cell = .running, .text = "running" },
+            .{ .cell = .failed, .text = "failed" },
+            .{ .cell = .not_run, .text = "blocked or stopped" },
         };
-        if (reruns.items.len > 0) {
-            try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit run{s}{s}", .{ next.run, reruns.items }), if (seen.count() == 1) "run it again; the changed bytes go to previous/" else "run them again; the changed bytes go to previous/" });
-        } else try hints.append(a, .{ "", "fix the cause above and run the same command again" });
-    } else {
-        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try naming.quoted(a, r.word) }), "the output of the failed attempt" });
-        const again = try std.fmt.allocPrint(a, "kanit run{s}", .{next.run});
-        try hints.append(a, .{ again, if (done == 0) "run again" else "run again; finished rules are reused" });
+        var between: []const u8 = "";
+        for (meanings) |m| if (present.contains(m.cell)) {
+            try s.w.writeAll(between);
+            try mark(s.w, s.style, m.cell);
+            try s.w.print(" {s}", .{m.text});
+            between = "   ";
+        };
+        if (present.contains(.waiting)) try s.w.print("{s}blank: not started", .{between});
+        try s.w.writeAll("\n");
     }
-    var cmd_w: usize = 0;
-    for (hints.items) |h| cmd_w = @max(cmd_w, units.columns(h[0]));
-    for (hints.items, 0..) |h, k| {
-        try label(w, style, if (k == 0) "next" else "");
-        if (h[0].len == 0) {
-            try w.print("{s}\n", .{h[1]});
-            continue;
+
+    fn writeSteps(s: *const Summary, n: naming.Names, steps: []const u32, counts: []const StepCount) !void {
+        const w = s.w;
+        var all_done = true;
+        var rules: usize = 0;
+        var step_width: usize = 0;
+        var tool_width: usize = 0;
+        for (steps) |k| {
+            all_done = all_done and counts[k].done == counts[k].rules;
+            rules += counts[k].rules;
+            step_width = @max(step_width, units.columns(n.steps[k].name));
+            tool_width = @max(tool_width, units.columns(n.steps[k].tool orelse ""));
         }
-        try w.print("{s}{s}{s}", .{ on(style, "\x1b[36m"), h[0], off(style) });
-        try w.splatByteAll(' ', cmd_w - units.columns(h[0]) + 3);
-        try w.print("{s}\n", .{h[1]});
+        if (all_done and steps.len > 8) {
+            try logging.label(w, s.style, "steps");
+            try w.print("{s} all {d} steps done, ", .{ s.style.marks.ok, steps.len });
+            try logging.thousands(w, rules);
+            return w.writeAll(" rules\n");
+        }
+        step_width = nameWidth(s.style, step_width, naming.step_max);
+        tool_width = nameWidth(s.style, tool_width, naming.tool_max);
+        for (steps, 0..) |k, line| {
+            if (line == steps_max) {
+                try logging.label(w, s.style, "");
+                try w.print("and {d} more {s}\n", .{ steps.len - line, units.plural(steps.len - line, "step", "steps") });
+                break;
+            }
+            try logging.label(w, s.style, if (line == 0) "steps" else "");
+            if (tool_width > 0) {
+                try logging.fit(w, s.style, n.steps[k].tool orelse "", tool_width);
+                try w.writeAll("  ");
+            }
+            try logging.fit(w, s.style, n.steps[k].name, step_width);
+            try w.writeAll("  ");
+            const used = label_column + word_width + 2 + (if (tool_width > 0) tool_width + 2 else 0) + step_width + 2;
+            try s.writeStepCount(counts[k], used);
+        }
     }
+
+    fn writeStepCount(s: *const Summary, c: StepCount, used: usize) !void {
+        const count_width = 32;
+        var count_buf: [128]u8 = undefined;
+        var count: Writer = .fixed(&count_buf);
+        const sign = if (c.failed > 0) s.style.marks.fail else if (c.done == c.rules) s.style.marks.ok else " ";
+        try count.print("{s} {d} of {d} done", .{ sign, c.done, c.rules });
+        if (c.running > 0) try count.print(", {d} running", .{c.running});
+        if (c.failed > 0) try count.print(", {d} failed", .{c.failed});
+        if (c.blocked > 0) try count.print(", {d} blocked", .{c.blocked});
+        if (c.stopped > 0) try count.print(", {d} stopped", .{c.stopped});
+        var slowest_buf: [256]u8 = undefined;
+        var slowest: Writer = .fixed(&slowest_buf);
+        if (c.slowest) |r| if (!s.src.live and c.ran > 1) {
+            slowest.print("slowest {s} ", .{if (r.sample.len > 0) r.sample else r.word}) catch {};
+            units.duration(&slowest, r.wall_s) catch {};
+        };
+        const text = slowest.buffered();
+        const fits = s.style.cols == 0 or used + count_width + units.columns(text) < s.style.cols;
+        try logging.pad(s.w, count.buffered(), if (text.len > 0 and fits) count_width else 0);
+        try s.w.print("{s}\n", .{if (fits) text else ""});
+    }
+
+    // --- Single rules ---
+
+    fn writeName(s: *const Summary, name: []const u8, r: Row) !void {
+        try logging.label(s.w, s.style, name);
+        try logging.fit(s.w, s.style, r.step, s.widths.step);
+        try s.w.writeAll("  ");
+        if (s.widths.sample == 0) return;
+        try logging.fit(s.w, s.style, r.sample, s.widths.sample);
+        try s.w.writeAll("  ");
+    }
+
+    fn writeFailed(s: *const Summary) !void {
+        const sample_width = if (s.widths.sample > 0) s.widths.sample + 2 else 0;
+        const used = label_column + word_width + 2 + s.widths.step + 2 + sample_width;
+        var shown: usize = 0;
+        for (s.rows) |r| {
+            if (r.status != .failed) continue;
+            if (shown == failures_max) break;
+            try s.writeName(if (shown == 0) "failed" else "", r);
+            const reason = if (s.style.cols == 0) r.reason else units.cut(r.reason, s.style.cols -| used -| 4);
+            const more = if (reason.len < r.reason.len) "..." else "";
+            try s.w.print("{s}{s}{s}{s}\n", .{ s.style.on("\x1b[31m"), reason, more, s.style.off() });
+            shown += 1;
+        }
+        const rest = s.count.get(.failed) - shown;
+        if (rest == 0) return;
+        try logging.label(s.w, s.style, "");
+        try s.w.print("and {d} more; kanit report{s} lists every attempt\n", .{ rest, s.next.dir });
+    }
+
+    fn writeBlocked(s: *const Summary) !void {
+        var shown: usize = 0;
+        for (s.rows) |r| {
+            if (r.status != .blocked) continue;
+            if (shown == blocked_max) break;
+            try s.writeName(if (shown == 0) "blocked" else "", r);
+            if (cause(&s.src.tr, s.src.snap, r)) |root|
+                try s.w.print("after {s} {s}\n", .{ root.word, root.what })
+            else
+                try s.w.writeAll("after a rule it needs did not complete\n");
+            shown += 1;
+        }
+        const rest = s.count.get(.blocked) - shown;
+        if (rest == 0) return;
+        try logging.label(s.w, s.style, "");
+        try s.w.print("and {d} more\n", .{rest});
+    }
+
+    fn writeSlowest(s: *const Summary) !void {
+        if (s.count.get(.completed) < 2) return;
+        var flow: Flow = .{ .w = s.w, .style = s.style, .name = "slowest" };
+        var top: [3]?Row = @splat(null);
+        for (s.rows) |r| {
+            if (r.status != .completed or r.wall_s <= 0) continue;
+            const place = for (top, 0..) |t, k| {
+                if (t == null or r.wall_s > t.?.wall_s) break k;
+            } else continue;
+            std.mem.copyBackwards(?Row, top[place + 1 ..], top[place .. top.len - 1]);
+            top[place] = r;
+        }
+        for (top) |t| if (t) |r| {
+            var buf: [512]u8 = undefined;
+            var text: Writer = .fixed(&buf);
+            text.print("{s} ", .{r.word}) catch {};
+            units.duration(&text, r.wall_s) catch {};
+            try flow.item(text.buffered());
+        };
+        try flow.end();
+    }
+
+    // --- Records and next commands ---
+
+    fn writeRecords(s: *const Summary) !void {
+        const launch_dir = s.src.launch_dir;
+        const folder = std.fs.path.dirname(std.fs.path.dirname(launch_dir) orelse launch_dir) orelse launch_dir;
+        const latest = try std.fs.path.join(s.a, &.{ folder, "latest" });
+        const is_latest = std.mem.endsWith(u8, sys.readlink(s.a, latest) catch "", std.fs.path.basename(launch_dir));
+        try logging.label(s.w, s.style, "records");
+        try s.w.print("{s}/", .{naming.shownFrom(s.src.here, if (is_latest) latest else launch_dir)});
+        if (try s.keeps("launch.log")) try s.w.writeAll("   log launch.log");
+        if (try s.keeps("report.html")) try s.w.writeAll("   page report.html");
+        try s.w.writeAll("\n");
+        const earlier = if (s.src.sum) |v| fields.whole(u64, v, "previous_bytes") orelse 0 else 0;
+        if (earlier == 0 or !try keepsPrevious(s.src.gpa, s.a, launch_dir)) return;
+        try logging.label(s.w, s.style, "previous");
+        try units.bytes(s.w, earlier);
+        try s.w.print(" of earlier outputs; {s}kanit clean --previous{s}{s} removes them\n", .{ s.style.on("\x1b[36m"), s.next.dir, s.style.off() });
+    }
+
+    fn keeps(s: *const Summary, name: []const u8) !bool {
+        return sys.exists(s.src.gpa, try std.fs.path.join(s.a, &.{ s.src.launch_dir, name }));
+    }
+
+    const Command = struct { text: []const u8, purpose: []const u8 };
+
+    fn writeNext(s: *const Summary) !void {
+        var commands: std.ArrayList(Command) = .empty;
+        if (s.src.live) {
+            try commands.append(s.a, .{ .text = try s.command("watch{s}", .{s.next.dir}), .purpose = "follow the launch" });
+            if (try s.failedLog()) |c| try commands.append(s.a, c);
+        } else if (s.is("completed")) {
+            try commands.append(s.a, .{ .text = try s.command("report{s} --bottlenecks", .{s.next.dir}), .purpose = "what limited this launch" });
+        } else if (s.is("refused")) {
+            try commands.append(s.a, try s.afterRefusal());
+        } else {
+            if (try s.failedLog()) |c| try commands.append(s.a, c);
+            const none_done = s.count.get(.completed) + s.count.get(.reused) == 0;
+            const purpose = if (none_done) "run again" else "run again; finished rules are reused";
+            try commands.append(s.a, .{ .text = try s.command("run{s}", .{s.next.run}), .purpose = purpose });
+        }
+        var width: usize = 0;
+        for (commands.items) |c| width = @max(width, units.columns(c.text));
+        for (commands.items, 0..) |c, k| {
+            try logging.label(s.w, s.style, if (k == 0) "next" else "");
+            if (c.text.len > 0) {
+                try s.w.print("{s}{s}{s}", .{ s.style.on("\x1b[36m"), c.text, s.style.off() });
+                try s.w.splatByteAll(' ', width - units.columns(c.text) + 3);
+            }
+            try s.w.print("{s}\n", .{c.purpose});
+        }
+    }
+
+    fn command(s: *const Summary, comptime form: []const u8, args: anytype) ![]const u8 {
+        return std.fmt.allocPrint(s.a, "kanit " ++ form, args);
+    }
+
+    fn failedLog(s: *const Summary) !?Command {
+        for (s.rows) |r| if (r.status == .failed) return .{
+            .text = try s.command("logs{s} {s}", .{ s.next.dir, try naming.quoted(s.a, r.word) }),
+            .purpose = "the output of the failed attempt",
+        };
+        return null;
+    }
+
+    fn afterRefusal(s: *const Summary) !Command {
+        var options: std.ArrayList(u8) = .empty;
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        const changed = if (s.src.sum) |v| get(v, "changed_outputs") else null;
+        if (changed) |list| if (list == .array) for (list.array.items) |item| {
+            const rule = str(item, "rule") orelse continue;
+            if ((try seen.getOrPut(s.a, rule)).found_existing) continue;
+            const k = if (s.src.snap) |sn| sn.names.find(rule) else null;
+            const word = if (k) |i| s.src.snap.?.names.word[i] else rule;
+            try options.print(s.a, " --rerun-rule {s}", .{try naming.quoted(s.a, word)});
+        };
+        if (seen.count() == 0) return .{ .text = "", .purpose = "fix the cause above and run the same command again" };
+        return .{
+            .text = try s.command("run{s}{s}", .{ s.next.run, options.items }),
+            .purpose = if (seen.count() == 1)
+                "run it again; the changed bytes go to previous/"
+            else
+                "run them again; the changed bytes go to previous/",
+        };
+    }
+};
+
+fn rowOf(snap: ?Snapshot, r: tracker.RuleView) Row {
+    const ran = r.started_ns > 0 and r.finished_ns > r.started_ns;
+    var row: Row = .{
+        .step = r.name,
+        .sample = "",
+        .word = r.name,
+        .status = r.status,
+        .reason = r.reason,
+        .wall_s = r.wall_s orelse if (ran) units.seconds(r.finished_ns - r.started_ns) else 0,
+        .index = null,
+    };
+    const names = (snap orelse return row).names;
+    const k = names.find(r.name) orelse return row;
+    row.step = names.step[k];
+    row.sample = names.sample[k];
+    row.word = names.word[k];
+    row.index = k;
+    return row;
 }
 
 const Root = struct { word: []const u8, what: []const u8 };
@@ -444,183 +678,6 @@ fn cause(tr: *const tracker.Tracker, snap: ?Snapshot, r: Row) ?Root {
         at = next orelse return null;
     }
     return null;
-}
-
-fn shape(a: Allocator, w: *Writer, style: logging.Style, n: naming.Names, rows: []const Row, live: bool) !void {
-    const nsteps = n.steps.len;
-    const step_rules = try a.alloc(u32, nsteps);
-    @memset(step_rules, 0);
-    const step_done = try a.alloc(u32, nsteps);
-    @memset(step_done, 0);
-    const step_failed = try a.alloc(u32, nsteps);
-    @memset(step_failed, 0);
-    const step_blocked = try a.alloc(u32, nsteps);
-    @memset(step_blocked, 0);
-    const step_stopped = try a.alloc(u32, nsteps);
-    @memset(step_stopped, 0);
-    const step_running = try a.alloc(u32, nsteps);
-    @memset(step_running, 0);
-    const step_slowest = try a.alloc(?Row, nsteps);
-    @memset(step_slowest, null);
-    const step_ran = try a.alloc(u32, nsteps);
-    @memset(step_ran, 0);
-    const sample_seen = try a.alloc(bool, n.samples.len);
-    @memset(sample_seen, false);
-    var unsampled = false;
-    for (rows) |r| {
-        const k = r.index orelse continue;
-        const st = n.step_of[k];
-        step_rules[st] += 1;
-        switch (r.status) {
-            .completed, .reused => step_done[st] += 1,
-            .failed => step_failed[st] += 1,
-            .blocked => step_blocked[st] += 1,
-            .cancelled => step_stopped[st] += 1,
-            .running, .cancelling, .retrying => step_running[st] += 1,
-            else => {},
-        }
-        if (r.status == .completed) step_ran[st] += 1;
-        if (r.status == .completed and (step_slowest[st] == null or r.wall_s > step_slowest[st].?.wall_s)) step_slowest[st] = r;
-        if (n.sample_of[k]) |sm| sample_seen[sm] = true else unsampled = true;
-    }
-    var steps: std.ArrayList(u32) = .empty;
-    for (step_rules, 0..) |count, k| if (count > 0) try steps.append(a, @intCast(k));
-    var samples: std.ArrayList(u32) = .empty;
-    for (sample_seen, 0..) |seen, k| if (seen) try samples.append(a, @intCast(k));
-    if (steps.items.len < 2 and samples.items.len < 2) return;
-    if (steps.items.len >= rows.len and samples.items.len == 0) return;
-
-    var longest: usize = word_width;
-    for (samples.items) |sm| longest = @max(longest, units.columns(n.samples[sm]));
-    var total: usize = label_column + 2;
-    for (steps.items) |st| total += units.columns(n.steps[st].name) + 2;
-    const width = if (style.cols > 0) style.cols - 1 else 120;
-    const name_w = @min(longest, @max(naming.sample_max, width -| total));
-    total += name_w;
-    if (samples.items.len >= 2 and samples.items.len <= matrix_rows_max and total <= width) {
-        const sample_index = try a.alloc(?usize, n.samples.len);
-        @memset(sample_index, null);
-        for (samples.items, 0..) |sm, row| sample_index[sm] = row;
-        const step_index = try a.alloc(?usize, nsteps);
-        @memset(step_index, null);
-        for (steps.items, 0..) |st, col| step_index[st] = col;
-        const height = samples.items.len + @intFromBool(unsampled);
-        const cells = try a.alloc(Cell, height * steps.items.len);
-        @memset(cells, .empty);
-        var present = [_]bool{false} ** @typeInfo(Cell).@"enum".fields.len;
-        for (rows) |r| {
-            const k = r.index orelse continue;
-            const col = step_index[n.step_of[k]] orelse continue;
-            const row = if (n.sample_of[k]) |sm| sample_index[sm] orelse continue else samples.items.len;
-            const cell = &cells[row * steps.items.len + col];
-            cell.* = worse(cell.*, cellOf(r.status));
-        }
-        for (cells) |cell| present[@intFromEnum(cell)] = true;
-        try w.splatByteAll(' ', label_column);
-        try w.print("{s}", .{on(style, "\x1b[2m")});
-        try logging.pad(w, "samples", name_w + 2);
-        for (steps.items, 0..) |st, col| {
-            if (col + 1 < steps.items.len) try logging.pad(w, n.steps[st].name, units.columns(n.steps[st].name) + 2) else try w.writeAll(n.steps[st].name);
-        }
-        try w.print("{s}\n", .{off(style)});
-        for (0..height) |row| {
-            var last: usize = 0;
-            for (0..steps.items.len) |col| {
-                if (cells[row * steps.items.len + col] != .empty and cells[row * steps.items.len + col] != .waiting) last = col + 1;
-            }
-            try w.splatByteAll(' ', label_column);
-            const name = if (row < samples.items.len) n.samples[samples.items[row]] else "all";
-            if (last == 0) {
-                try nameCell(w, style, name, @min(units.columns(name), name_w));
-                try w.writeAll("\n");
-                continue;
-            }
-            try nameCell(w, style, name, name_w);
-            try w.writeAll("  ");
-            for (steps.items[0..last], 0..) |st, col| {
-                const cell = cells[row * steps.items.len + col];
-                try mark(w, style, cell);
-                if (col + 1 < last) try w.splatByteAll(' ', units.columns(n.steps[st].name) + 1);
-            }
-            try w.writeAll("\n");
-        }
-        try w.splatByteAll(' ', label_column + name_w + 2);
-        var first = true;
-        present[@intFromEnum(Cell.done)] = present[@intFromEnum(Cell.done)] or present[@intFromEnum(Cell.reused)];
-        const legend = [_]struct { cell: Cell, text: []const u8 }{
-            .{ .cell = .done, .text = "done" },
-            .{ .cell = .running, .text = "running" },
-            .{ .cell = .failed, .text = "failed" },
-            .{ .cell = .not_run, .text = "blocked or stopped" },
-        };
-        for (legend) |l| if (present[@intFromEnum(l.cell)]) {
-            if (!first) try w.writeAll("   ");
-            first = false;
-            try mark(w, style, l.cell);
-            try w.print(" {s}", .{l.text});
-        };
-        if (present[@intFromEnum(Cell.waiting)]) try w.print("{s}blank: not started", .{if (first) "" else "   "});
-        try w.writeAll("\n");
-        return;
-    }
-    var all_done = true;
-    var rules_n: usize = 0;
-    for (steps.items) |st| {
-        all_done = all_done and step_done[st] == step_rules[st];
-        rules_n += step_rules[st];
-    }
-    if (all_done and steps.items.len > 8) {
-        try label(w, style, "steps");
-        try w.print("{s} all {d} steps done, ", .{ style.marks.ok, steps.items.len });
-        try logging.thousands(w, rules_n);
-        try w.writeAll(" rules\n");
-        return;
-    }
-    var step_w: usize = 0;
-    var tool_w: usize = 0;
-    for (steps.items) |st| {
-        step_w = @max(step_w, units.columns(n.steps[st].name));
-        tool_w = @max(tool_w, units.columns(n.steps[st].tool orelse ""));
-    }
-    step_w = nameWidth(style, step_w, naming.step_max);
-    tool_w = nameWidth(style, tool_w, naming.tool_max);
-    for (steps.items, 0..) |st, k| {
-        if (k == steps_max) {
-            try label(w, style, "");
-            try w.print("and {d} more {s}\n", .{ steps.items.len - k, units.plural(steps.items.len - k, "step", "steps") });
-            break;
-        }
-        try label(w, style, if (k == 0) "steps" else "");
-        if (tool_w > 0) {
-            try nameCell(w, style, n.steps[st].tool orelse "", tool_w);
-            try w.writeAll("  ");
-        }
-        try nameCell(w, style, n.steps[st].name, step_w);
-        try w.writeAll("  ");
-        var buf: [128]u8 = undefined;
-        var bw: Writer = .fixed(&buf);
-        if (step_failed[st] > 0) {
-            try bw.print("{s} ", .{style.marks.fail});
-        } else if (step_done[st] == step_rules[st]) try bw.print("{s} ", .{style.marks.ok}) else try bw.writeAll("  ");
-        try bw.print("{d} of {d} done", .{ step_done[st], step_rules[st] });
-        if (step_running[st] > 0) try bw.print(", {d} running", .{step_running[st]});
-        if (step_failed[st] > 0) try bw.print(", {d} failed", .{step_failed[st]});
-        if (step_blocked[st] > 0) try bw.print(", {d} blocked", .{step_blocked[st]});
-        if (step_stopped[st] > 0) try bw.print(", {d} stopped", .{step_stopped[st]});
-        const slowest: ?Row = if (!live and step_ran[st] > 1) step_slowest[st] else null;
-        const at = label_column + word_width + 2 + (if (tool_w > 0) tool_w + 2 else 0) + step_w + 2 + 32;
-        if (slowest) |r| {
-            var sb: [256]u8 = undefined;
-            var sw: Writer = .fixed(&sb);
-            sw.print("slowest {s} ", .{if (r.sample.len > 0) r.sample else r.word}) catch {};
-            units.duration(&sw, r.wall_s) catch {};
-            if (style.cols == 0 or at + units.columns(sw.buffered()) < style.cols) {
-                try logging.pad(w, bw.buffered(), 32);
-                try w.writeAll(sw.buffered());
-            } else try w.writeAll(bw.buffered());
-        } else try w.writeAll(bw.buffered());
-        try w.writeAll("\n");
-    }
 }
 
 fn toolsLine(gpa: Allocator, a: Allocator, w: *Writer, style: logging.Style, launch_dir: []const u8, tools: []const ToolVersion) !void {
@@ -656,15 +713,15 @@ const Flow = struct {
         const width = if (f.style.cols > 0) f.style.cols - 1 else 120;
         const start = label_column + word_width + 2;
         const room = width -| start;
-        const shown = if (units.columns(text) > room and room > 1) logging.cut(text, room - 1) else text;
+        const shown = if (units.columns(text) > room and room > 1) units.cut(text, room - 1) else text;
         const more = shown.len < text.len;
         const n = units.columns(shown) + @intFromBool(more);
         if (f.at == 0) {
-            try label(f.w, f.style, f.name);
+            try logging.label(f.w, f.style, f.name);
             f.at = start;
         } else if (f.at + 3 + n > width) {
             try f.w.writeAll("\n");
-            try label(f.w, f.style, "");
+            try logging.label(f.w, f.style, "");
             f.at = start;
         } else {
             try f.w.writeAll("   ");
@@ -683,12 +740,12 @@ fn mark(w: *Writer, style: logging.Style, cell: Cell) !void {
     const m = style.marks;
     switch (cell) {
         .empty => try w.writeAll(" "),
-        .done => try w.print("{s}{s}{s}", .{ on(style, "\x1b[32m"), m.ok, off(style) }),
-        .reused => try w.print("{s}{s}{s}", .{ on(style, "\x1b[2;32m"), m.ok, off(style) }),
-        .running => try w.print("{s}~{s}", .{ on(style, "\x1b[33m"), off(style) }),
+        .done => try w.print("{s}{s}{s}", .{ style.on("\x1b[32m"), m.ok, style.off() }),
+        .reused => try w.print("{s}{s}{s}", .{ style.on("\x1b[2;32m"), m.ok, style.off() }),
+        .running => try w.print("{s}~{s}", .{ style.on("\x1b[33m"), style.off() }),
         .waiting => try w.writeAll(" "),
-        .not_run => try w.print("{s}{s}{s}", .{ on(style, "\x1b[2m"), m.none, off(style) }),
-        .failed => try w.print("{s}{s}{s}", .{ on(style, "\x1b[31;1m"), m.fail, off(style) }),
+        .not_run => try w.print("{s}{s}{s}", .{ style.on("\x1b[2m"), m.none, style.off() }),
+        .failed => try w.print("{s}{s}{s}", .{ style.on("\x1b[31;1m"), m.fail, style.off() }),
     }
 }
 

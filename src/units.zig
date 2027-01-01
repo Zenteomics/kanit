@@ -9,6 +9,10 @@ const std = @import("std");
 const sys = @import("sys.zig");
 const Allocator = std.mem.Allocator;
 
+pub fn seconds(ns: i128) f64 {
+    return @as(f64, @floatFromInt(ns)) / 1e9;
+}
+
 pub fn duration(w: *std.Io.Writer, s: f64) !void {
     if (!std.math.isFinite(s)) return w.writeAll("-");
     if (s < 0.0995) return w.print("{d:.0} ms", .{@max(s, 0) * 1000});
@@ -16,6 +20,16 @@ pub fn duration(w: *std.Io.Writer, s: f64) !void {
     const whole: u64 = std.math.lossyCast(u64, @round(s));
     if (whole < 3600) return w.print("{d}m {d:0>2}s", .{ whole / 60, whole % 60 });
     return w.print("{d}h {d:0>2}m", .{ whole / 3600, whole % 3600 / 60 });
+}
+
+pub fn tick(buf: []u8, s: u64) []const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    const hours = s / 3600;
+    const minutes = s % 3600 / 60;
+    if (hours > 0) w.print("{d}h", .{hours}) catch {};
+    if (minutes > 0) w.print("{d}m", .{minutes}) catch {};
+    if (hours == 0 and s % 60 > 0) w.print("{d}s", .{s % 60}) catch {};
+    return if (s == 0) "0" else w.buffered();
 }
 
 pub fn size(w: *std.Io.Writer, mib: f64) !void {
@@ -58,13 +72,13 @@ pub fn count(w: *std.Io.Writer, n: usize, one: []const u8, many: []const u8) !vo
 
 pub fn middle(buf: []u8, s: []const u8, max: usize) []const u8 {
     if (columns(s) <= max) return s;
-    if (max < 7) return lead(s, max);
+    if (max < 7) return cut(s, max);
     const keep = max - 3;
-    const head = lead(s, (keep + 1) / 2);
+    const head = cut(s, (keep + 1) / 2);
     return std.fmt.bufPrint(buf, "{s}...{s}", .{ head, trail(s, keep - (keep + 1) / 2) }) catch head;
 }
 
-fn lead(s: []const u8, cols: usize) []const u8 {
+pub fn cut(s: []const u8, cols: usize) []const u8 {
     var n: usize = 0;
     var i: usize = 0;
     while (i < s.len) {

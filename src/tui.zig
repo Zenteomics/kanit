@@ -336,19 +336,6 @@ pub fn visible(a: Allocator, t: *const Tracker, f: Filter, sort: Sort, query: []
     return out.items;
 }
 
-pub fn fit(s: []const u8, cols: usize) usize {
-    var n: usize = 0;
-    var i: usize = 0;
-    while (i < s.len) {
-        const c = units.codepoint(s, i);
-        const w = units.columnsOf(c.value);
-        if (n + w > cols) return i;
-        n += w;
-        i += c.len;
-    }
-    return s.len;
-}
-
 // --- Drawing ---
 
 const reset = "\x1b[0m";
@@ -379,7 +366,7 @@ const Line = struct {
     }
 
     fn text(self: *Line, s: []const u8) void {
-        const cut = s[0..fit(s, self.cols -| self.used)];
+        const cut = units.cut(s, self.cols -| self.used);
         const start = self.len;
         self.raw(cut);
         const shown = sys.blankControls(self.buf[start..self.len]);
@@ -387,10 +374,16 @@ const Line = struct {
         self.used += units.columns(shown);
     }
 
+    fn styled(self: *Line, seq: []const u8, s: []const u8) void {
+        self.sgr(seq);
+        self.text(s);
+        self.sgr(reset);
+    }
+
     fn clipped(self: *Line, s: []const u8) void {
         const room = self.cols -| self.used;
-        if (fit(s, room) == s.len or room < 4) return self.text(s);
-        self.text(s[0..fit(s, room - 3)]);
+        if (units.cut(s, room).len == s.len or room < 4) return self.text(s);
+        self.text(units.cut(s, room - 3));
         self.text("...");
     }
 
@@ -414,7 +407,7 @@ const Line = struct {
     }
 
     fn field(self: *Line, s: []const u8, width: usize, right: bool) void {
-        const cut = s[0..fit(s, width)];
+        const cut = units.cut(s, width);
         const shown = units.columns(cut);
         if (right) self.spaces(width - shown);
         self.text(cut);
@@ -504,22 +497,6 @@ const Frame = struct {
     }
 };
 
-fn tickLabel(buf: []u8, s: u64) []const u8 {
-    const r = if (s == 0)
-        std.fmt.bufPrint(buf, "0", .{})
-    else if (s < 60)
-        std.fmt.bufPrint(buf, "{d}s", .{s})
-    else if (s < 3600 and s % 60 == 0)
-        std.fmt.bufPrint(buf, "{d}m", .{s / 60})
-    else if (s < 3600)
-        std.fmt.bufPrint(buf, "{d}m{d}s", .{ s / 60, s % 60 })
-    else if (s % 3600 == 0)
-        std.fmt.bufPrint(buf, "{d}h", .{s / 3600})
-    else
-        std.fmt.bufPrint(buf, "{d}h{d}m", .{ s / 3600, s / 60 % 60 });
-    return r catch "";
-}
-
 const Badge = struct { tag: []const u8, tint: []const u8 };
 
 fn badge(s: Status) Badge {
@@ -535,10 +512,6 @@ fn badge(s: Status) Badge {
         .blocked => .{ .tag = "BLOCK", .tint = red },
         .cancelled => .{ .tag = "STOP", .tint = magenta },
     };
-}
-
-fn seconds(ns: i128) f64 {
-    return @as(f64, @floatFromInt(ns)) / 1e9;
 }
 
 fn duration(buf: []u8, s: f64) []const u8 {
@@ -589,70 +562,54 @@ fn rowWidth(table: log.Table) usize {
 }
 
 fn drawHeader(f: *Frame, t: *const Tracker, ui: *const Ui, end_ns: i128) !void {
-    var tb: [32]u8 = undefined;
-    const run_state = if (t.finished) t.final_status else "running";
-    const elapsed = if (t.started_ns == 0) "-" else duration(&tb, seconds(end_ns - t.started_ns));
-    var engine_words = std.mem.tokenizeScalar(u8, t.engine, ' ');
-    const program = engine_words.next() orelse "kanit";
-    const version = engine_words.next() orelse "";
-    const name = if (t.workflow_name.len > 0) t.workflow_name else t.workdir_name;
+    try drawTitle(f, t, ui, end_ns);
+    const width = std.math.clamp(f.cols -| 80, 12, 40);
+    try drawCounts(f, t, ui, width);
+    try drawBudget(f, t, ui, width);
+    for (t.shared.items, 0..) |*s, i| try drawShared(f, s, i == 0);
+    if (t.unreadable_lines > 0) {
+        const one = t.unreadable_lines == 1;
+        var l = f.begin();
+        gaugeLabel(&l, "");
+        l.sgr(yellow);
+        l.print("{d} {s} of events.jsonl could not be read and {s} left out", .{ t.unreadable_lines, if (one) "line" else "lines", if (one) "is" else "are" });
+        try f.put(&l);
+    }
+    if (t.final_error.len > 0) {
+        var l = f.begin();
+        l.sgr(red ++ bold);
+        l.print(" {s}", .{t.final_error});
+        try f.put(&l);
+    }
+}
 
-    const tone = if (std.mem.eql(u8, run_state, "running")) yellow ++ bold else if (std.mem.eql(u8, run_state, "completed")) green ++ bold else if (std.mem.eql(u8, run_state, "interrupted") or std.mem.eql(u8, run_state, "stopped")) magenta ++ bold else red ++ bold;
-    const right = run_state.len + elapsed.len + 4;
+fn drawTitle(f: *Frame, t: *const Tracker, ui: *const Ui, end_ns: i128) !void {
+    var elapsed_buf: [32]u8 = undefined;
+    const elapsed = if (t.started_ns == 0) "-" else duration(&elapsed_buf, units.seconds(end_ns - t.started_ns));
+    const outcome = if (t.finished) t.final_status else "running";
+    const right = outcome.len + elapsed.len + 4;
+    var words = std.mem.tokenizeScalar(u8, t.engine, ' ');
+    const program = words.next() orelse "kanit";
+    const version = words.next() orelse "";
+    const gap = if (version.len > 0) " " else "";
+    const name = if (t.workflow_name.len > 0) t.workflow_name else t.workdir_name;
+    const logo = !f.plain and f.rows >= 24 and f.cols >= 60;
+    const unicode = std.mem.eql(u8, ui.marks.full, log.unicode.full);
     var l = f.begin();
-    if (!f.plain and f.rows >= 24 and f.cols >= 60) {
-        const uni = std.mem.eql(u8, ui.marks.full, log.unicode.full);
-        l.text(" ");
-        l.sgr(bold);
-        l.text(if (uni) "\u{25CF}" else "o");
-        l.sgr(reset ++ dim);
-        l.text(if (uni) "\u{2500}" else "-");
-        l.sgr(reset ++ yellow ++ bold);
-        l.text(if (uni) "\u{25CF}" else "o");
-        l.sgr(reset ++ dim);
-        l.text(if (uni) "\u{256E}" else ".");
-        l.sgr(reset);
+    l.text(" ");
+    if (logo) {
+        drawLogo(&l, if (unicode) .{ "\u{25CF}", "\u{2500}", "\u{256E}" } else .{ "o", "-", "." });
         l.text("   ");
         l.sgr(bold);
-        const room = f.cols -| (l.used + right + 2);
         const shown = if (name.len > 0) name else program;
-        if (fit(shown, room) == shown.len or room < 4) l.text(shown[0..fit(shown, room)]) else {
-            l.text(shown[0..fit(shown, room - 3)]);
-            l.text("...");
-        }
+        const room = f.cols -| (l.used + right + 2);
+        const fits = units.cut(shown, room).len == shown.len or room < 4;
+        l.print("{s}{s}", .{ units.cut(shown, if (fits) room else room - 3), if (fits) "" else "..." });
         l.sgr(reset);
         l.to(f.cols -| right);
-        l.sgr(tone);
-        l.text(run_state);
-        l.sgr(reset);
-        l.print("  {s} ", .{elapsed});
-        try f.put(&l);
-        l = f.begin();
-        l.text(" ");
-        l.sgr(bold);
-        l.text(if (uni) "\u{25CF}" else "o");
-        l.sgr(reset ++ dim);
-        l.text(if (uni) "\u{2500}" else "-");
-        l.sgr(reset ++ yellow ++ bold);
-        l.text(if (uni) "\u{25CF}" else "o");
-        l.sgr(reset ++ dim);
-        l.text(if (uni) "\u{2534}" else "+");
-        l.sgr(reset);
-        l.text(if (uni) "\u{25CB}" else "o");
-        l.text("  ");
-        l.sgr(dim);
-        l.print("{s}{s}{s}", .{ program, if (version.len > 0) " " else "", version });
-        if (f.cols >= 70) {
-            l.text("   launch ");
-            l.clipped(t.launch);
-        }
-        l.sgr(reset);
-        try f.put(&l);
-        try f.blank();
     } else {
-        l.text(" ");
         l.sgr(bold);
-        l.print("{s}{s}{s}", .{ program, if (version.len > 0) " " else "", version });
+        l.print("{s}{s}{s}", .{ program, gap, version });
         l.sgr(reset);
         if (name.len > 0) l.print("   {s}", .{name});
         if (f.cols >= 70) {
@@ -662,34 +619,52 @@ fn drawHeader(f: *Frame, t: *const Tracker, ui: *const Ui, end_ns: i128) !void {
         }
         if (f.cols > l.used + right) l.to(f.cols - right);
         l.text(" ");
-        l.sgr(tone);
-        l.text(run_state);
-        l.sgr(reset);
-        l.print("  {s} ", .{elapsed});
-        try f.put(&l);
     }
+    l.styled(log.outcomeTone(outcome), outcome);
+    l.print("  {s} ", .{elapsed});
+    try f.put(&l);
+    if (!logo) return;
 
-    const bar_w = std.math.clamp(f.cols -| 80, 12, 40);
+    l = f.begin();
+    l.text(" ");
+    drawLogo(&l, if (unicode) .{ "\u{25CF}", "\u{2500}", "\u{2534}" } else .{ "o", "-", "+" });
+    l.text(if (unicode) "\u{25CB}  " else "o  ");
+    l.sgr(dim);
+    l.print("{s}{s}{s}", .{ program, gap, version });
+    if (f.cols >= 70) {
+        l.text("   launch ");
+        l.clipped(t.launch);
+    }
+    l.sgr(reset);
+    try f.put(&l);
+    try f.blank();
+}
+
+fn drawLogo(l: *Line, marks: [3][]const u8) void {
+    l.styled(bold, marks[0]);
+    l.styled(dim, marks[1]);
+    l.styled(yellow ++ bold, marks[0]);
+    l.styled(dim, marks[2]);
+}
+
+fn drawCounts(f: *Frame, t: *const Tracker, ui: *const Ui, width: usize) !void {
     const done = t.count(.completed) + t.count(.reused);
     const running = t.count(.running) + t.count(.cancelling) + t.count(.retrying);
-    const waiting = t.count(.waiting) + t.count(.pending);
-    const failed = t.count(.failed);
-    const blocked = t.count(.blocked);
-    const stopped = t.count(.cancelled);
-    l = f.begin();
+    const lost = t.count(.failed) + t.count(.blocked) + t.count(.cancelled);
+    var l = f.begin();
     gaugeLabel(&l, "rules");
-    l.bar(ui.marks, bar_w, @floatFromInt(@max(t.selected, 1)), &.{
+    l.bar(ui.marks, width, @floatFromInt(@max(t.selected, 1)), &.{
         .{ .value = @floatFromInt(done), .fg = green },
         .{ .value = @floatFromInt(running), .fg = yellow },
-        .{ .value = @floatFromInt(failed + blocked + stopped), .fg = red },
+        .{ .value = @floatFromInt(lost), .fg = red },
     });
     l.print("  {d} of {d} done", .{ done, t.selected });
     const counts = [_]struct { n: usize, what: []const u8, fg: []const u8 }{
         .{ .n = running, .what = "running", .fg = yellow },
-        .{ .n = waiting, .what = "waiting", .fg = "" },
-        .{ .n = failed, .what = "failed", .fg = red ++ bold },
-        .{ .n = blocked, .what = "blocked", .fg = red },
-        .{ .n = stopped, .what = "stopped", .fg = magenta },
+        .{ .n = t.count(.waiting) + t.count(.pending), .what = "waiting", .fg = "" },
+        .{ .n = t.count(.failed), .what = "failed", .fg = red ++ bold },
+        .{ .n = t.count(.blocked), .what = "blocked", .fg = red },
+        .{ .n = t.count(.cancelled), .what = "stopped", .fg = magenta },
     };
     for (counts) |c| if (c.n > 0) {
         l.text("   ");
@@ -698,66 +673,62 @@ fn drawHeader(f: *Frame, t: *const Tracker, ui: *const Ui, end_ns: i128) !void {
         l.sgr(reset);
     };
     try f.put(&l);
+}
 
-    const res = t.reserved();
-    const reserved_th: f64 = @floatFromInt(res.threads);
+fn drawBudget(f: *Frame, t: *const Tracker, ui: *const Ui, width: usize) !void {
+    const reserved = t.reserved();
     const cores: ?f64 = if (t.finished) null else t.cpu_cores;
-    const in_use: ?u64 = if (t.finished) null else t.memory_current;
-    const busy = @min(cores orelse 0, reserved_th);
-    l = f.begin();
+    const threads: f64 = @floatFromInt(reserved.threads);
+    const busy = @min(cores orelse 0, threads);
+    var l = f.begin();
     gaugeLabel(&l, "threads");
-    l.bar(ui.marks, bar_w, @floatFromInt(@max(t.max_threads, 1)), &.{
+    l.bar(ui.marks, width, @floatFromInt(@max(t.max_threads, 1)), &.{
         .{ .value = busy, .fg = yellow },
-        .{ .value = reserved_th - busy, .fg = blue },
+        .{ .value = threads - busy, .fg = blue },
     });
-    l.print("  {d} of {d} reserved", .{ res.threads, t.max_threads });
+    l.print("  {d} of {d} reserved", .{ reserved.threads, t.max_threads });
     if (cores) |c| l.print("   {d:.1} cores busy", .{c});
     try f.put(&l);
 
-    const mib: f64 = 1 << 20;
-    const reserved_b: f64 = @as(f64, @floatFromInt(res.memory_mib)) * mib;
-    const used_b: f64 = if (in_use) |m| @floatFromInt(m) else 0;
-    var mb: [3][24]u8 = undefined;
+    const in_use: ?u64 = if (t.finished) null else t.memory_current;
+    const memory: f64 = @floatFromInt(reserved.memory_mib << 20);
+    const used: f64 = @floatFromInt(in_use orelse 0);
+    var b: [3][24]u8 = undefined;
     l = f.begin();
     gaugeLabel(&l, "memory");
-    l.bar(ui.marks, bar_w, @as(f64, @floatFromInt(@max(t.max_memory_mib, 1))) * mib, &.{
-        .{ .value = @min(used_b, @max(reserved_b, used_b)), .fg = yellow },
-        .{ .value = reserved_b - @min(used_b, reserved_b), .fg = blue },
+    l.bar(ui.marks, width, @floatFromInt(@max(t.max_memory_mib, 1) << 20), &.{
+        .{ .value = used, .fg = yellow },
+        .{ .value = memory - @min(used, memory), .fg = blue },
     });
-    l.print("  {s} of {s} reserved", .{ if (res.memory_mib == 0) "0" else size(&mb[0], res.memory_mib << 20), size(&mb[1], t.max_memory_mib << 20) });
-    if (in_use) |m| l.print("   {s} in use", .{size(&mb[2], m)});
+    const held = if (reserved.memory_mib == 0) "0" else size(&b[0], reserved.memory_mib << 20);
+    l.print("  {s} of {s} reserved", .{ held, size(&b[1], t.max_memory_mib << 20) });
+    if (in_use) |m| l.print("   {s} in use", .{size(&b[2], m)});
     try f.put(&l);
+}
 
-    for (t.shared.items, 0..) |sh, i| {
-        l = f.begin();
-        gaugeLabel(&l, if (i == 0) "shared" else "");
-        l.sgr(bold);
-        l.text(sh.name);
-        l.sgr(reset);
-        l.text("   ");
-        const held = std.mem.eql(u8, sh.state, "loading") or std.mem.eql(u8, sh.state, "ready");
-        l.sgr(if (std.mem.eql(u8, sh.state, "ready")) green else if (std.mem.eql(u8, sh.state, "loading")) yellow else if (std.mem.eql(u8, sh.state, "failed")) red else dim);
-        l.text(sh.state);
-        l.sgr(reset);
-        if (!sh.service and sh.declared_mib > 0) {
-            l.print("   {s}{s}", .{ size(&mb[0], @intFromFloat(@min(sh.declared_mib, 1 << 40) * 1048576.0)), if (held) " held" else "" });
-        } else if (if (held) sh.live_memory orelse sh.memory_peak else sh.memory_peak) |m| l.print("   {s} {s}", .{ size(&mb[0], m), if (held) "held" else "peak" });
-        if (sh.users.items.len > 0) l.print(", used by {d} {s}", .{ sh.users.items.len, if (sh.users.items.len == 1) "rule" else "rules" });
-        try f.put(&l);
-    }
-    if (t.unreadable_lines > 0) {
-        l = f.begin();
-        gaugeLabel(&l, "");
-        l.sgr(yellow);
-        l.print("{d} {s} of events.jsonl could not be read and {s} left out", .{ t.unreadable_lines, if (t.unreadable_lines == 1) "line" else "lines", if (t.unreadable_lines == 1) "is" else "are" });
-        try f.put(&l);
-    }
-    if (t.final_error.len > 0) {
-        l = f.begin();
-        l.sgr(red ++ bold);
-        l.print(" {s}", .{t.final_error});
-        try f.put(&l);
-    }
+fn drawShared(f: *Frame, s: *const tracker.SharedView, first: bool) !void {
+    const State = enum { loading, ready, released, failed };
+    const state = std.meta.stringToEnum(State, s.state) orelse .released;
+    const held = state == .loading or state == .ready;
+    var b: [24]u8 = undefined;
+    var l = f.begin();
+    gaugeLabel(&l, if (first) "shared" else "");
+    l.styled(bold, s.name);
+    l.text("   ");
+    l.styled(switch (state) {
+        .ready => green,
+        .loading => yellow,
+        .failed => red,
+        .released => dim,
+    }, s.state);
+    const now = if (held) s.live_memory orelse s.memory_peak else s.memory_peak;
+    if (!s.service and s.declared_mib > 0) {
+        const bytes: u64 = @intFromFloat(@min(s.declared_mib, 1 << 40) * 1048576.0);
+        l.print("   {s}{s}", .{ size(&b, bytes), if (held) " held" else "" });
+    } else if (now) |m| l.print("   {s} {s}", .{ size(&b, m), if (held) "held" else "peak" });
+    const users = s.users.items.len;
+    if (users > 0) l.print(", used by {d} {s}", .{ users, units.plural(users, "rule", "rules") });
+    try f.put(&l);
 }
 
 fn gaugeLabel(l: *Line, name: []const u8) void {
@@ -803,7 +774,7 @@ fn progressOf(a: Allocator, t: *const Tracker, now_ns: i128) !?log.Progress {
         .failed = t.count(.failed),
         .blocked = t.count(.blocked),
         .cancelled = t.count(.cancelled),
-        .elapsed_s = if (t.started_ns > 0) seconds(now_ns - t.started_ns) else 0,
+        .elapsed_s = if (t.started_ns > 0) units.seconds(now_ns - t.started_ns) else 0,
         .steps = shown.items,
         .grouped = shown.items.len < t.rules.items.len or samples,
         .running_list = &.{},
@@ -874,7 +845,7 @@ fn figuresOf(r: *const RuleView, now_ns: i128) log.Figures {
     if (r.status == .waiting or r.status == .pending) return f;
     const active = r.status.active() or r.status == .retrying;
     if (r.started_ns > 0) {
-        if (active) f.took_s = seconds(now_ns - r.started_ns) else if (r.finished_ns > 0) f.took_s = r.wall_s orelse seconds(r.finished_ns - r.started_ns);
+        if (active) f.took_s = units.seconds(now_ns - r.started_ns) else if (r.finished_ns > 0) f.took_s = r.wall_s orelse units.seconds(r.finished_ns - r.started_ns);
     }
     if (r.memory_mib > 0 and r.started_ns > 0) f.request_mib = r.memory_mib;
     const mem: ?u64 = if (active) r.live_memory else r.memory_peak;
@@ -901,7 +872,7 @@ fn note(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, link
             if (r.attempt > 0) try w.print("attempt {d}, ", .{r.attempt + 1});
             try w.print("for {s}", .{if (why.len > 0) why else "room"});
             const since = @max(r.ready_ns, r.finished_ns);
-            if (since > 0) try w.print(", {s}", .{duration(&buf, seconds(now_ns - since))});
+            if (since > 0) try w.print(", {s}", .{duration(&buf, units.seconds(now_ns - since))});
         },
         .pending => if (firstUnfinished(t, links, r.name)) |p| {
             try w.print("{s}after {s}{s}", .{ s.on(dim), p, s.off() });
@@ -994,6 +965,12 @@ pub fn snapshot(gpa: Allocator, w: *std.Io.Writer, t: *Tracker, links: *const Li
     try drawTable(gpa, a, &f, t, &ui, s, list, list.len, now_ns, true);
 }
 
+fn columnAt(ns: i128, start: i128, span: i128, width: usize) usize {
+    if (ns <= start or width == 0) return 0;
+    const x: usize = @intCast(@divFloor((ns - start) * @as(i128, @intCast(width)), span));
+    return @min(x, width - 1);
+}
+
 fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page: usize, end_ns: i128) !void {
     const name_w = std.math.clamp(f.cols / 4, 10, 32);
     const axis_w = f.cols -| (2 + name_w + 1);
@@ -1005,13 +982,6 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
     const step = for (steps) |s| {
         if (span_s / s <= max_ticks) break s;
     } else 86400;
-    const col = struct {
-        fn at(ns: i128, start: i128, sp: i128, w: usize) usize {
-            if (ns <= start or w == 0) return 0;
-            const x: usize = @intCast(@divFloor((ns - start) * @as(i128, @intCast(w)), sp));
-            return @min(x, w - 1);
-        }
-    }.at;
 
     var l = f.begin();
     l.sgr(bold);
@@ -1023,8 +993,8 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
     var tick: u64 = 0;
     const base = l.used;
     while (tick <= span_s) : (tick += step) {
-        const x = base + col(origin + @as(i128, tick) * std.time.ns_per_s, origin, span, axis_w);
-        const label = tickLabel(&tb, tick);
+        const x = base + columnAt(origin + @as(i128, tick) * std.time.ns_per_s, origin, span, axis_w);
+        const label = units.tick(&tb, tick);
         if (x < l.used or x + label.len > f.cols) continue;
         l.to(x);
         l.text(label);
@@ -1036,19 +1006,15 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
         const r = &t.rules.items[ri];
         const selected = ui.selected != null and ui.selected.? == ri;
         l = f.begin();
-        if (selected) {
-            l.sgr(bold);
-            l.text("> ");
-            l.sgr(reset);
-        } else l.text("  ");
+        l.styled(if (selected) bold else "", if (selected) "> " else "  ");
         l.sgr(if (selected) reverse else if (r.status == .pending) dim else if (r.status == .completed or r.status == .reused) "" else badge(r.status).tint);
         l.name(r.shown, name_w);
         l.sgr(reset);
         l.text(" ");
         var x: usize = 0;
-        const ready_at = if (r.ready_ns > 0) col(r.ready_ns, origin, span, axis_w) else axis_w;
-        const start_at = if (r.started_ns > 0) col(r.started_ns, origin, span, axis_w) else axis_w;
-        const stop_at = if (r.started_ns > 0) col(if (r.finished_ns > 0) r.finished_ns else end_ns, origin, span, axis_w) + 1 else axis_w;
+        const ready_at = if (r.ready_ns > 0) columnAt(r.ready_ns, origin, span, axis_w) else axis_w;
+        const start_at = if (r.started_ns > 0) columnAt(r.started_ns, origin, span, axis_w) else axis_w;
+        const stop_at = if (r.started_ns > 0) columnAt(if (r.finished_ns > 0) r.finished_ns else end_ns, origin, span, axis_w) + 1 else axis_w;
         if (ready_at > 0) l.spaces(@min(ready_at, axis_w));
         x = @min(ready_at, axis_w);
         if (start_at > x) {
@@ -1077,19 +1043,24 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
     }
 }
 
+fn detail(f: *const Frame, name: []const u8) Line {
+    var l = f.begin();
+    l.sgr(dim);
+    l.text("  ");
+    l.field(name, 12, false);
+    l.sgr(reset);
+    return l;
+}
+
 fn drawDetails(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *Ui, space: usize, now_ns: i128, live: bool) !void {
-    const ri = ui.selected orelse return;
-    const r = &t.rules.items[ri];
-    const st = badge(r.status);
-    var b: [4][32]u8 = undefined;
+    const r = &t.rules.items[ui.selected orelse return];
+    const b = badge(r.status);
     var l = f.begin();
     l.sgr(bold);
     l.print("  {s}", .{r.shown});
     l.sgr(reset);
     l.text("   ");
-    l.sgr(st.tint);
-    l.text(st.tag);
-    l.sgr(reset);
+    l.styled(b.tint, b.tag);
     if (r.attempt > 0) l.print("   attempt {d}", .{r.attempt});
     try f.put(&l);
     l = f.begin();
@@ -1098,136 +1069,140 @@ fn drawDetails(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *
     l.marks(f.cols -| 4, dim, ui.marks.empty);
     try f.put(&l);
 
-    const Row = struct {
-        fn label(line: *Line, name: []const u8) void {
-            line.sgr(dim);
-            line.text("  ");
-            line.field(name, 12, false);
-            line.sgr(reset);
-        }
+    try drawRequest(f, t, ui, r);
+    try drawTimes(f, t, r, now_ns);
+    if (r.status.active()) try drawUseNow(gpa, f, ui, r, live) else try drawUseThen(f, r);
+    if (r.dir.len > 0) {
+        l = detail(f, "files");
+        l.text(naming.shownPath(a, r.dir));
+        try f.put(&l);
+    }
+    if (r.cg) |cg| if (r.status.active()) {
+        l = detail(f, "cgroup");
+        l.text(cg);
+        try f.put(&l);
     };
+    if (live and r.dir.len > 0 and f.line + 3 < space) try drawLastOutput(gpa, a, f, r.dir, ui.stderr, space);
+}
+
+fn drawRequest(f: *Frame, t: *const Tracker, ui: *const Ui, r: *const RuleView) !void {
     if (r.tool.len > 0) {
-        l = f.begin();
-        Row.label(&l, "tool");
+        var l = detail(f, "tool");
         l.text(r.tool);
         try f.put(&l);
     }
     if (r.reason.len > 0) {
-        l = f.begin();
-        Row.label(&l, if (r.status == .waiting) "waits for" else "reason");
+        var l = detail(f, if (r.status == .waiting) "waits for" else "reason");
         l.sgr(if (r.status == .failed) red else yellow);
         l.text(r.reason);
         try f.put(&l);
     }
     if (r.threads > 0) {
-        l = f.begin();
-        Row.label(&l, "request");
-        l.print("{d} {s}, {s}", .{ r.threads, if (r.threads == 1) "thread" else "threads", size(&b[0], r.memory_mib << 20) });
+        var b: [32]u8 = undefined;
+        var l = detail(f, "request");
+        l.print("{d} {s}, {s}", .{ r.threads, units.plural(r.threads, "thread", "threads"), size(&b, r.memory_mib << 20) });
         try f.put(&l);
     }
-    for ([_]struct { []const u8, ?[]const []const u8 }{
-        .{ "after", ui.links.after.get(r.name) },
-        .{ "before", ui.links.before.get(r.name) },
-        .{ "shared", if (r.shared.len > 0) r.shared else null },
-    }) |row| {
-        const names = row[1] orelse continue;
-        if (names.len == 0) continue;
-        l = f.begin();
-        Row.label(&l, row[0]);
-        const words = std.mem.eql(u8, row[0], "shared");
-        for (names, 0..) |n, k| l.print("{s}{s}", .{ if (k == 0) "" else ", ", if (words) n else wordOf(t, n) });
+    const neighbors = [_]struct { what: []const u8, rules: ?[]const []const u8 }{
+        .{ .what = "after", .rules = ui.links.after.get(r.name) },
+        .{ .what = "before", .rules = ui.links.before.get(r.name) },
+    };
+    for (neighbors) |n| {
+        const rules = n.rules orelse continue;
+        if (rules.len == 0) continue;
+        var l = detail(f, n.what);
+        for (rules, 0..) |name, k| l.print("{s}{s}", .{ if (k == 0) "" else ", ", wordOf(t, name) });
         try f.put(&l);
     }
+    if (r.shared.len == 0) return;
+    var l = detail(f, "shared");
+    for (r.shared, 0..) |name, k| l.print("{s}{s}", .{ if (k == 0) "" else ", ", name });
+    try f.put(&l);
+}
+
+fn drawTimes(f: *Frame, t: *const Tracker, r: *const RuleView, now_ns: i128) !void {
+    var b: [2][32]u8 = undefined;
     if (r.ready_ns > 0) {
-        l = f.begin();
-        Row.label(&l, "ready");
-        l.print("{s} after the launch started", .{duration(&b[0], seconds(r.ready_ns - t.started_ns))});
+        var l = detail(f, "ready");
+        l.print("{s} after the launch started", .{duration(&b[0], units.seconds(r.ready_ns - t.started_ns))});
         try f.put(&l);
     }
     if (r.started_ns > 0) {
-        l = f.begin();
-        Row.label(&l, "started");
-        l.print("{s} after the launch started; {s} {s}", .{ duration(&b[0], seconds(r.started_ns - t.started_ns)), if (r.finished_ns > 0) "ran for" else "running for", duration(&b[1], seconds(elapsedOf(r, now_ns))) });
+        const after = duration(&b[0], units.seconds(r.started_ns - t.started_ns));
+        const ran = duration(&b[1], units.seconds(elapsedOf(r, now_ns)));
+        var l = detail(f, "started");
+        l.print("{s} after the launch started; {s} {s}", .{ after, if (r.finished_ns > 0) "ran for" else "running for", ran });
         try f.put(&l);
     }
-    const gauge_w = std.math.clamp(f.cols / 4, 10, 30);
-    if (r.status.active()) {
-        const counters: ?cgroup.Counters = if (live) (if (r.cg) |cg| cgroup.read(gpa, cg) else null) else null;
-        if (r.live_cores) |cores| {
-            l = f.begin();
-            Row.label(&l, "cpu");
-            l.bar(ui.marks, gauge_w, @floatFromInt(@max(r.threads, 1)), &.{.{ .value = cores, .fg = yellow }});
-            l.print("  {d:.1} of {d} {s}", .{ cores, r.threads, if (r.threads == 1) "thread" else "threads" });
-            if (counters) |cn| if (cn.cpu_usage_usec) |us| l.print(", {s} so far", .{duration(&b[0], @as(f64, @floatFromInt(us)) / 1e6)});
-            try f.put(&l);
-        }
-        if (r.live_memory) |m| {
-            const limit: f64 = @floatFromInt(@max(r.memory_mib << 20, 1));
-            const ratio = @as(f64, @floatFromInt(m)) / limit;
-            l = f.begin();
-            Row.label(&l, "memory");
-            l.bar(ui.marks, gauge_w, limit, &.{.{ .value = @floatFromInt(m), .fg = if (ratio >= 0.9) red else if (ratio >= 0.7) yellow else green }});
-            l.print("  {s} now", .{size(&b[0], m)});
-            if (r.live_peak) |p| l.print(", {s} peak", .{size(&b[1], p)});
-            l.print(", of {s}", .{size(&b[2], r.memory_mib << 20)});
-            if (counters) |cn| if (cn.memory_max_events > 0) {
-                l.sgr(yellow);
-                l.print(" ({d} times at its limit)", .{cn.memory_max_events});
-            };
-            try f.put(&l);
-        }
-        if (counters) |cn| {
-            const sec = struct {
-                fn of(v: ?u64) f64 {
-                    return @as(f64, @floatFromInt(v orelse 0)) / 1e6;
-                }
-            }.of;
-            l = f.begin();
-            Row.label(&l, "stalled");
-            l.print("cpu {s}, memory {s}, I/O {s}", .{ duration(&b[0], sec(cn.cpu_some_us)), duration(&b[1], sec(cn.memory_some_us)), duration(&b[2], sec(cn.io_some_us)) });
-            try f.put(&l);
-        }
-    } else {
-        if (r.cpu_s) |cpu| {
-            l = f.begin();
-            Row.label(&l, "cpu");
-            l.text(duration(&b[0], cpu));
-            if (r.finished_ns > r.started_ns) l.print(", {d:.1} of {d} {s} on average", .{ cpu / seconds(r.finished_ns - r.started_ns), r.threads, if (r.threads == 1) "thread" else "threads" });
-            try f.put(&l);
-        }
-        if (r.memory_peak) |m| {
-            l = f.begin();
-            Row.label(&l, "memory");
-            l.print("{s} peak", .{size(&b[0], m)});
-            if (r.memory_mib > 0) l.print(" of {s}", .{size(&b[1], r.memory_mib << 20)});
-            try f.put(&l);
-        }
-    }
-    if (r.dir.len > 0) {
-        l = f.begin();
-        Row.label(&l, "files");
-        l.text(naming.shownPath(a, r.dir));
+}
+
+fn drawUseNow(gpa: Allocator, f: *Frame, ui: *const Ui, r: *const RuleView, live: bool) !void {
+    const width = std.math.clamp(f.cols / 4, 10, 30);
+    const counters: ?cgroup.Counters = if (live) (if (r.cg) |cg| cgroup.read(gpa, cg) else null) else null;
+    var b: [3][32]u8 = undefined;
+    if (r.live_cores) |cores| {
+        var l = detail(f, "cpu");
+        l.bar(ui.marks, width, @floatFromInt(@max(r.threads, 1)), &.{.{ .value = cores, .fg = yellow }});
+        l.print("  {d:.1} of {d} {s}", .{ cores, r.threads, units.plural(r.threads, "thread", "threads") });
+        if (counters) |c| if (c.cpu_usage_usec) |us| l.print(", {s} so far", .{microseconds(&b[0], us)});
         try f.put(&l);
     }
-    if (r.cg) |cg| if (r.status.active()) {
-        l = f.begin();
-        Row.label(&l, "cgroup");
-        l.text(cg);
+    if (r.live_memory) |m| {
+        const used: f64 = @floatFromInt(m);
+        const limit: f64 = @floatFromInt(@max(r.memory_mib << 20, 1));
+        const fg = if (used >= 0.9 * limit) red else if (used >= 0.7 * limit) yellow else green;
+        var l = detail(f, "memory");
+        l.bar(ui.marks, width, limit, &.{.{ .value = used, .fg = fg }});
+        l.print("  {s} now", .{size(&b[0], m)});
+        if (r.live_peak) |p| l.print(", {s} peak", .{size(&b[1], p)});
+        l.print(", of {s}", .{size(&b[2], r.memory_mib << 20)});
+        if (counters) |c| if (c.memory_max_events > 0) {
+            l.sgr(yellow);
+            l.print(" ({d} times at its limit)", .{c.memory_max_events});
+        };
         try f.put(&l);
-    };
-    if (!live or r.dir.len == 0 or f.line + 3 >= space) return;
+    }
+    const c = counters orelse return;
+    var l = detail(f, "stalled");
+    l.print("cpu {s}, memory {s}, I/O {s}", .{ microseconds(&b[0], c.cpu_some_us), microseconds(&b[1], c.memory_some_us), microseconds(&b[2], c.io_some_us) });
+    try f.put(&l);
+}
+
+fn microseconds(buf: []u8, us: ?u64) []const u8 {
+    return duration(buf, @as(f64, @floatFromInt(us orelse 0)) / 1e6);
+}
+
+fn drawUseThen(f: *Frame, r: *const RuleView) !void {
+    var b: [2][32]u8 = undefined;
+    if (r.cpu_s) |cpu| {
+        var l = detail(f, "cpu");
+        l.text(duration(&b[0], cpu));
+        if (r.finished_ns > r.started_ns) {
+            const cores = cpu / units.seconds(r.finished_ns - r.started_ns);
+            l.print(", {d:.1} of {d} {s} on average", .{ cores, r.threads, units.plural(r.threads, "thread", "threads") });
+        }
+        try f.put(&l);
+    }
+    if (r.memory_peak) |m| {
+        var l = detail(f, "memory");
+        l.print("{s} peak", .{size(&b[0], m)});
+        if (r.memory_mib > 0) l.print(" of {s}", .{size(&b[1], r.memory_mib << 20)});
+        try f.put(&l);
+    }
+}
+
+fn drawLastOutput(gpa: Allocator, a: Allocator, f: *Frame, dir: []const u8, stderr: bool, space: usize) !void {
     try f.blank();
-    l = f.begin();
+    var l = f.begin();
     l.sgr(bold);
     l.text("  last output");
     try f.put(&l);
-    const tail = sys.readTail(gpa, try std.fs.path.join(a, &.{ r.dir, if (ui.stderr) "stderr.log" else "stdout.log" }), 4096) catch return;
+    const tail = sys.readTail(gpa, try std.fs.path.join(a, &.{ dir, if (stderr) "stderr.log" else "stdout.log" }), 4096) catch return;
     defer gpa.free(tail);
     var lines: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, tail, "\n"), '\n');
     while (it.next()) |line| try lines.append(a, line);
-    const room = space -| f.line;
-    for (lines.items[lines.items.len -| room..]) |line| {
+    for (lines.items[lines.items.len -| (space -| f.line)..]) |line| {
         l = f.begin();
         l.text("    ");
         logLine(&l, line);
@@ -1237,14 +1212,10 @@ fn drawDetails(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *
 
 fn logLine(l: *Line, line: []const u8) void {
     var low: [256]u8 = undefined;
-    const n = @min(line.len, low.len);
-    for (line[0..n], 0..) |c, i| low[i] = std.ascii.toLower(c);
-    const lowered = low[0..n];
-    if (std.mem.indexOf(u8, lowered, "error") != null or std.mem.indexOf(u8, lowered, "fatal") != null) {
-        l.sgr(red);
-    } else if (std.mem.indexOf(u8, lowered, "warn") != null) l.sgr(yellow);
-    l.text(line);
-    l.sgr(reset);
+    const lowered = std.ascii.lowerString(&low, line[0..@min(line.len, low.len)]);
+    const failing = std.mem.indexOf(u8, lowered, "error") != null or std.mem.indexOf(u8, lowered, "fatal") != null;
+    const warning = std.mem.indexOf(u8, lowered, "warn") != null;
+    l.styled(if (failing) red else if (warning) yellow else "", line);
 }
 
 fn drawLog(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *Ui, space: usize, live: bool) !void {
@@ -1584,7 +1555,7 @@ pub fn loadLinks(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Links {
 
 pub const Loaded = struct { names: ?naming.Names = null, links: Links = .{} };
 
-pub fn loadLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Loaded {
+fn loadLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Loaded {
     var out: Loaded = .{};
     var links: Links = .{};
     const info = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "launch.json" })) catch return out;

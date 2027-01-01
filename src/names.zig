@@ -233,7 +233,7 @@ fn addPlace(a: Allocator, list: *std.ArrayList([]const u8), path: []const u8) !v
     try list.append(a, path);
 }
 
-const default_workflow = "workflow.toml";
+pub const default_workflow = "workflow.toml";
 
 // --- Suggested commands ---
 

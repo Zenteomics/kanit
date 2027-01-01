@@ -11,6 +11,7 @@ const sys = @import("sys.zig");
 const fields = @import("fields.zig");
 const records = @import("records.zig");
 const naming = @import("names.zig");
+const units = @import("units.zig");
 const event_version = records.event_version;
 const Allocator = std.mem.Allocator;
 const str = fields.str;
@@ -132,6 +133,15 @@ pub const RuleView = struct {
     live_cores: ?f64 = null,
     live_cpu_usec: ?u64 = null,
     live_cpu_ns: i128 = 0,
+
+    fn describe(self: *RuleView, n: *const naming.Names) void {
+        const k = n.find(self.name) orelse return;
+        self.shown = n.word[k];
+        self.tool = n.tool[k];
+        self.step = n.step[k];
+        self.sample = n.sample[k];
+        self.step_index = n.step_of[k];
+    }
 };
 
 pub const SharedView = struct {
@@ -150,6 +160,11 @@ pub const SharedView = struct {
     failed: bool = false,
     held_s: f64 = 0,
     held_since: i128 = 0,
+
+    fn endHold(self: *SharedView, at: i128) void {
+        if (self.held_since > 0) self.held_s += units.seconds(at - self.held_since);
+        self.held_since = 0;
+    }
 };
 
 pub const Sample = struct {
@@ -238,13 +253,7 @@ pub const Tracker = struct {
 
     pub fn applyNames(self: *Tracker, n: *const naming.Names) void {
         self.names = n;
-        for (self.rules.items) |*r| if (n.find(r.name)) |k| {
-            r.shown = n.word[k];
-            r.tool = n.tool[k];
-            r.step = n.step[k];
-            r.sample = n.sample[k];
-            r.step_index = n.step_of[k];
-        };
+        for (self.rules.items) |*r| r.describe(n);
     }
 
     pub fn deinit(self: *Tracker) void {
@@ -307,13 +316,7 @@ pub const Tracker = struct {
             gop.key_ptr.* = owned;
             gop.value_ptr.* = self.rules.items.len;
             var view: RuleView = .{ .name = owned, .shown = owned, .step = owned };
-            if (self.names) |n| if (n.find(owned)) |k| {
-                view.shown = n.word[k];
-                view.tool = n.tool[k];
-                view.step = n.step[k];
-                view.sample = n.sample[k];
-                view.step_index = n.step_of[k];
-            };
+            if (self.names) |n| view.describe(n);
             try self.rules.append(self.arena.allocator(), view);
         }
         return &self.rules.items[gop.value_ptr.*];
@@ -330,143 +333,187 @@ pub const Tracker = struct {
         var scratch = std.heap.ArenaAllocator.init(self.gpa);
         defer scratch.deinit();
         var line_fields: fields.Flat = undefined;
-        const v: Fields = if (fields.readFlat(&line_fields, line)) .{ .flat = &line_fields } else .{ .tree = std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), line, .{}) catch |err| {
-            if (err == error.OutOfMemory) return err;
-            self.unreadable_lines += 1;
-            return;
-        } };
+        const v: Fields = if (fields.readFlat(&line_fields, line))
+            .{ .flat = &line_fields }
+        else
+            .{ .tree = std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), line, .{}) catch |err| {
+                if (err == error.OutOfMemory) return err;
+                self.unreadable_lines += 1;
+                return;
+            } };
         if (v.newer(event_version)) {
             self.unreadable_lines += 1;
             return;
         }
-        const a = self.arena.allocator();
-        const ev = v.str("event") orelse return;
+        const event = v.str("event") orelse return;
         const at = parseTime(v.str("time") orelse "") orelse 0;
         if (self.started_ns == 0) self.started_ns = at;
         if (at > self.last_ns) self.last_ns = at;
-        const eql = std.mem.eql;
-        if (eql(u8, ev, "launch_started")) {
-            self.launch_ns = at;
-            self.checks_s = @max(v.float("checks_s") orelse 0, 0);
-            self.selected = v.whole(u32, "selected") orelse 0;
-            self.max_threads = v.whole(u32, "max_threads") orelse 0;
-            self.max_memory_mib = v.whole(u64, "max_memory_mib") orelse 0;
-            self.max_jobs = v.whole(u32, "jobs") orelse 0;
-            self.run_cg = if (v.str("cgroup")) |cg| try a.dupe(u8, cg) else null;
-            var rule_names = v.strings("rules");
-            while (rule_names.next()) |n| {
-                const r = try self.rule(n);
-                r.status = .pending;
-            }
-        } else if (eql(u8, ev, "results_taken")) {
-            self.taken_from = try a.dupe(u8, v.str("from") orelse "");
-        } else if (eql(u8, ev, "launch_ending")) {
-            self.ending = true;
-        } else if (eql(u8, ev, "launch_finished")) {
-            self.finished = true;
-            self.finished_ns = at;
-            self.final_status = try a.dupe(u8, v.str("status") orelse "");
-            self.final_error = try a.dupe(u8, v.str("error") orelse "");
-        } else if (eql(u8, ev, "output_preserved")) {
-            self.previous_bytes += v.whole(u64, "bytes") orelse 0;
-        } else if (eql(u8, ev, "sample")) {
-            self.memory_current = if (v.int("memory_current")) |m| @intCast(m) else null;
-            self.cpu_cores = if (v.float("cpu_cores_used")) |c| @max(c, 0) else null;
-            try self.samples.append(a, .{
-                .ns = at,
-                .threads_reserved = @max(v.float("threads_reserved") orelse 0, 0),
-                .memory_reserved_mib = @max(v.float("memory_reserved_mib") orelse 0, 0),
-                .shared_reserved_mib = @max(v.float("shared_reserved_mib") orelse 0, 0),
-                .memory_current = self.memory_current,
-                .cpu_cores = self.cpu_cores,
-            });
-        } else if (std.mem.startsWith(u8, ev, "shared_")) {
-            const s = try self.sharedView(v.str("name") orelse "?");
-            s.state = if (eql(u8, ev, "shared_loading")) "loading" else if (eql(u8, ev, "shared_loaded")) "ready" else if (eql(u8, ev, "shared_released")) "released" else if (eql(u8, ev, "shared_failed")) "failed" else s.state;
-            if (v.int("memory_peak")) |m| s.memory_peak = @max(s.memory_peak orelse 0, @as(u64, @intCast(m)));
-            if (eql(u8, ev, "shared_loading")) {
-                s.cg = if (v.str("cgroup")) |cg| try a.dupe(u8, cg) else null;
+        if (std.mem.startsWith(u8, event, "task_")) {
+            try self.applyTask(event, v, at);
+        } else if (std.mem.startsWith(u8, event, "shared_")) {
+            try self.applyShared(event, v, at);
+        } else try self.applyLaunch(event, v, at);
+    }
+
+    fn applyLaunch(self: *Tracker, event: []const u8, v: Fields, at: i128) !void {
+        const a = self.arena.allocator();
+        const LaunchEvent = enum { launch_started, results_taken, launch_ending, launch_finished, output_preserved, sample };
+        switch (std.meta.stringToEnum(LaunchEvent, event) orelse return) {
+            .launch_started => {
+                self.launch_ns = at;
+                self.checks_s = @max(v.float("checks_s") orelse 0, 0);
+                self.selected = v.whole(u32, "selected") orelse 0;
+                self.max_threads = v.whole(u32, "max_threads") orelse 0;
+                self.max_memory_mib = v.whole(u64, "max_memory_mib") orelse 0;
+                self.max_jobs = v.whole(u32, "jobs") orelse 0;
+                self.run_cg = if (v.str("cgroup")) |cg| try a.dupe(u8, cg) else null;
+                var rule_names = v.strings("rules");
+                while (rule_names.next()) |n| (try self.rule(n)).status = .pending;
+            },
+            .results_taken => self.taken_from = try a.dupe(u8, v.str("from") orelse ""),
+            .launch_ending => self.ending = true,
+            .launch_finished => {
+                self.finished = true;
+                self.finished_ns = at;
+                self.final_status = try a.dupe(u8, v.str("status") orelse "");
+                self.final_error = try a.dupe(u8, v.str("error") orelse "");
+            },
+            .output_preserved => self.previous_bytes += v.whole(u64, "bytes") orelse 0,
+            .sample => {
+                self.memory_current = v.whole(u64, "memory_current");
+                self.cpu_cores = if (v.float("cpu_cores_used")) |c| @max(c, 0) else null;
+                try self.samples.append(a, .{
+                    .ns = at,
+                    .threads_reserved = @max(v.float("threads_reserved") orelse 0, 0),
+                    .memory_reserved_mib = @max(v.float("memory_reserved_mib") orelse 0, 0),
+                    .shared_reserved_mib = @max(v.float("shared_reserved_mib") orelse 0, 0),
+                    .memory_current = self.memory_current,
+                    .cpu_cores = self.cpu_cores,
+                });
+            },
+        }
+    }
+
+    fn applyShared(self: *Tracker, event: []const u8, v: Fields, at: i128) !void {
+        const s = try self.sharedView(v.str("name") orelse "?");
+        if (v.whole(u64, "memory_peak")) |m| s.memory_peak = @max(s.memory_peak orelse 0, m);
+        const SharedEvent = enum { shared_loading, shared_loaded, shared_released, shared_failed };
+        switch (std.meta.stringToEnum(SharedEvent, event) orelse return) {
+            .shared_loading => {
+                s.state = "loading";
+                s.cg = if (v.str("cgroup")) |cg| try self.arena.allocator().dupe(u8, cg) else null;
                 s.starts += 1;
                 s.loading_ns = at;
+                s.held_since = at;
                 if (v.float("memory_mib")) |m| {
                     s.service = true;
                     s.declared_mib = m;
                     s.reserved_mib = v.float("reserved_mib");
                 } else if (v.float("bytes")) |b| s.declared_mib = b / 1048576.0;
-            } else if (eql(u8, ev, "shared_loaded")) {
-                if (s.loading_ns > 0) s.load_s += @as(f64, @floatFromInt(at - s.loading_ns)) / 1e9;
-            } else if (eql(u8, ev, "shared_failed")) s.failed = true;
-            if (eql(u8, ev, "shared_loading")) {
-                s.held_since = at;
-            } else if ((eql(u8, ev, "shared_released") or eql(u8, ev, "shared_failed")) and s.held_since > 0) {
-                s.held_s += @as(f64, @floatFromInt(at - s.held_since)) / 1e9;
-                s.held_since = 0;
-            }
-        } else if (std.mem.startsWith(u8, ev, "task_")) if (v.str("rule")) |name| {
-            const r = try self.rule(name);
-            const ri = self.index.get(name).?;
-            if (eql(u8, ev, "task_waiting") or eql(u8, ev, "task_started")) {
-                if (self.open_wait.fetchRemove(ri)) |kv| self.group_waits.items[kv.value].to_ns = at;
-            }
-            if (eql(u8, ev, "task_waiting")) {
+            },
+            .shared_loaded => {
+                s.state = "ready";
+                if (s.loading_ns > 0) s.load_s += units.seconds(at - s.loading_ns);
+            },
+            .shared_released => {
+                s.state = "released";
+                s.endHold(at);
+            },
+            .shared_failed => {
+                s.state = "failed";
+                s.failed = true;
+                s.endHold(at);
+            },
+        }
+    }
+
+    fn applyTask(self: *Tracker, event: []const u8, v: Fields, at: i128) !void {
+        const name = v.str("rule") orelse return;
+        const a = self.arena.allocator();
+        const r = try self.rule(name);
+        const TaskEvent = enum {
+            task_waiting,
+            task_started,
+            task_finished,
+            task_retry,
+            task_reused,
+            task_blocked,
+            task_failed,
+            task_cancelling,
+        };
+        switch (std.meta.stringToEnum(TaskEvent, event) orelse return) {
+            .task_waiting => {
+                const index = self.index.get(name).?;
+                self.endGroupWait(index, at);
                 if (r.ready_ns == 0) r.ready_ns = at;
                 r.status = .waiting;
                 if (v.whole(u32, "threads")) |n| r.threads = n;
                 if (v.whole(u64, "memory_mib")) |n| r.memory_mib = n;
                 r.reason = try a.dupe(u8, v.str("reason") orelse "");
                 if (std.mem.startsWith(u8, r.reason, "group:")) {
-                    try self.open_wait.put(a, ri, self.group_waits.items.len);
-                    try self.group_waits.append(a, .{ .rule = ri, .group = r.reason["group:".len..], .from_ns = at });
+                    try self.open_wait.put(a, index, self.group_waits.items.len);
+                    try self.group_waits.append(a, .{ .rule = index, .group = r.reason["group:".len..], .from_ns = at });
                 }
-            } else if (eql(u8, ev, "task_started")) {
-                if (r.ready_ns == 0) r.ready_ns = at;
-                r.status = .running;
-                r.attempt = v.whole(u32, "attempt") orelse 0;
-                r.dir = try a.dupe(u8, v.str("directory") orelse "");
-                r.cg = if (v.str("cgroup")) |cg| try a.dupe(u8, cg) else null;
-                r.threads = v.whole(u32, "threads") orelse 0;
-                r.memory_mib = v.whole(u64, "memory_mib") orelse 0;
-                r.started_ns = at;
-                r.finished_ns = 0;
-                r.wall_s = null;
-                if (v.isArray("shared")) {
-                    var names: std.ArrayList([]const u8) = .empty;
-                    var items = v.strings("shared");
-                    while (items.next()) |item| {
-                        try names.append(a, try a.dupe(u8, item));
-                        const sv = try self.sharedView(item);
-                        if (std.mem.indexOfScalar(usize, sv.users.items, ri) == null) try sv.users.append(a, ri);
-                    }
-                    r.shared = names.items;
-                }
-                r.reason = "";
-                r.live_memory = null;
-                r.live_peak = null;
-                r.live_cores = null;
-                r.live_cpu_usec = null;
-            } else if (eql(u8, ev, "task_finished")) {
-                const st = v.str("status") orelse "";
-                r.status = if (eql(u8, st, "completed")) .completed else if (eql(u8, st, "cancelled")) .cancelled else .failed;
+            },
+            .task_started => try self.startTask(r, self.index.get(name).?, v, at),
+            .task_finished => {
+                const status = v.str("status") orelse "";
+                r.status = if (std.mem.eql(u8, status, "completed"))
+                    .completed
+                else if (std.mem.eql(u8, status, "cancelled")) .cancelled else .failed;
                 r.reason = try a.dupe(u8, v.str("reason") orelse "");
                 r.finished_ns = at;
-                if (v.int("memory_peak")) |m| r.memory_peak = @intCast(m);
+                if (v.whole(u64, "memory_peak")) |m| r.memory_peak = m;
                 r.cpu_s = v.float("cpu_s");
                 r.wall_s = v.float("wall_s");
-            } else if (eql(u8, ev, "task_retry")) {
-                r.status = .retrying;
-            } else if (eql(u8, ev, "task_reused")) {
+            },
+            .task_retry => r.status = .retrying,
+            .task_reused => {
                 r.status = .reused;
                 if (v.get("taken")) |x| self.taken += @intFromBool(x == .bool and x.bool);
-            } else if (eql(u8, ev, "task_blocked")) {
-                r.status = .blocked;
-            } else if (eql(u8, ev, "task_failed")) {
+            },
+            .task_blocked => r.status = .blocked,
+            .task_failed => {
                 r.status = .failed;
                 r.reason = try a.dupe(u8, v.str("reason") orelse "");
                 if (r.finished_ns == 0) r.finished_ns = at;
-            } else if (eql(u8, ev, "task_cancelling")) {
-                r.status = .cancelling;
-            }
-        };
+            },
+            .task_cancelling => r.status = .cancelling,
+        }
+    }
+
+    fn startTask(self: *Tracker, r: *RuleView, index: usize, v: Fields, at: i128) !void {
+        const a = self.arena.allocator();
+        self.endGroupWait(index, at);
+        if (r.ready_ns == 0) r.ready_ns = at;
+        r.status = .running;
+        r.attempt = v.whole(u32, "attempt") orelse 0;
+        r.dir = try a.dupe(u8, v.str("directory") orelse "");
+        r.cg = if (v.str("cgroup")) |cg| try a.dupe(u8, cg) else null;
+        r.threads = v.whole(u32, "threads") orelse 0;
+        r.memory_mib = v.whole(u64, "memory_mib") orelse 0;
+        r.started_ns = at;
+        r.finished_ns = 0;
+        r.wall_s = null;
+        r.reason = "";
+        r.live_memory = null;
+        r.live_peak = null;
+        r.live_cores = null;
+        r.live_cpu_usec = null;
+        if (!v.isArray("shared")) return;
+        var names: std.ArrayList([]const u8) = .empty;
+        var items = v.strings("shared");
+        while (items.next()) |item| {
+            try names.append(a, try a.dupe(u8, item));
+            const shared = try self.sharedView(item);
+            if (std.mem.indexOfScalar(usize, shared.users.items, index) == null) try shared.users.append(a, index);
+        }
+        r.shared = names.items;
+    }
+
+    fn endGroupWait(self: *Tracker, index: usize, at: i128) void {
+        if (self.open_wait.fetchRemove(index)) |kv| self.group_waits.items[kv.value].to_ns = at;
     }
 
     pub fn reserved(self: *const Tracker) struct { threads: u64, memory_mib: u64 } {

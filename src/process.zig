@@ -55,9 +55,9 @@ pub const Spec = struct {
     argv: [*:null]const ?[*:0]const u8,
     envp: [*:null]const ?[*:0]const u8,
     cwd: [*:0]const u8,
-    stdin: sys.Fd,
-    stdout: sys.Fd,
-    stderr: sys.Fd,
+    stdin: sys.Fd = 0,
+    stdout: sys.Fd = 1,
+    stderr: sys.Fd = 2,
     cgroup_procs: sys.Fd = -1,
     new_group: bool = true,
     userns: sys.Fd = -1,
@@ -190,6 +190,10 @@ pub const Vec = struct {
         return .{ .items = items };
     }
 };
+
+pub fn searchPath(environ: *const std.process.Environ.Map) []const u8 {
+    return environ.get("PATH") orelse "/usr/bin:/bin";
+}
 
 pub fn findProgram(gpa: Allocator, a: Allocator, path_env: []const u8, name: []const u8) !?[]const u8 {
     var it = std.mem.tokenizeScalar(u8, path_env, ':');

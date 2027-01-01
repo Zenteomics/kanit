@@ -360,6 +360,10 @@ fn idlestStep(l: *const model.Launch) ?struct { step: *const model.Step, unused:
     return .{ .step = best orelse return null, .unused = most };
 }
 
+fn notable(s: f64, work: f64) bool {
+    return s >= 0.5 and s >= 0.05 * work;
+}
+
 pub fn writeVerdict(w: *std.Io.Writer, l: *const model.Launch) !void {
     const b = l.bounds[l.binding orelse return];
     const over = l.overBound() orelse {
@@ -382,11 +386,6 @@ pub fn writeVerdict(w: *std.Io.Writer, l: *const model.Launch) !void {
     switch (b.kind) {
         .chain => {
             try w.writeAll("the work on its critical path");
-            const notable = struct {
-                fn f(s: f64, work: f64) bool {
-                    return s >= 0.5 and s >= 0.05 * work;
-                }
-            }.f;
             if (notable(l.path_waited_s, l.path_ran_s)) {
                 try w.writeAll("; its rules waited ");
                 try units.duration(w, l.path_waited_s);
@@ -713,7 +712,23 @@ pub const Tool = struct {
     image_digests: []const []const u8 = &.{},
     steps: []const []const u8,
     rules: usize,
+
+    fn made(t: *const Tool, r: Made) bool {
+        return eql(u8, t.tool, r.tool) and sameText(t.image, r.image) and sameText(t.version_command, r.version_command);
+    }
+
+    fn add(t: *Tool, a: Allocator, r: Made) !void {
+        t.rules += 1;
+        if (t.version == null) t.version = r.version;
+        if (t.image_digests.len == 0) t.image_digests = r.image_digests;
+        for (t.steps) |s| if (eql(u8, s, r.step)) return;
+        t.steps = try std.mem.concat(a, []const u8, &.{ t.steps, &.{r.step} });
+    }
 };
+
+fn sameText(x: ?[]const u8, y: ?[]const u8) bool {
+    return eql(u8, x orelse return y == null, y orelse return false);
+}
 
 pub const StepUse = struct {
     step: []const u8,
@@ -725,6 +740,22 @@ pub const StepUse = struct {
     memory_mib_max: ?f64 = null,
     example: []const u8,
     command: []const u8,
+
+    fn add(s: *StepUse, r: Made) void {
+        s.rules += 1;
+        if (r.threads) |t| {
+            s.threads_min = @min(s.threads_min orelse t, t);
+            s.threads_max = @max(s.threads_max orelse t, t);
+        }
+        if (r.memory_mib) |m| {
+            s.memory_mib_min = @min(s.memory_mib_min orelse m, m);
+            s.memory_mib_max = @max(s.memory_mib_max orelse m, m);
+        }
+        if (!std.mem.lessThan(u8, r.name, s.example)) return;
+        s.example = r.name;
+        s.command = r.shell;
+        s.tool = r.tool;
+    }
 };
 
 pub const Methods = struct {
@@ -783,11 +814,6 @@ fn str(v: ?Value, key: []const u8) []const u8 {
     return fields.str(v orelse return "", key) orelse "";
 }
 
-fn optStr(v: ?Value, key: []const u8) ?[]const u8 {
-    const s = fields.str(v orelse return null, key) orelse return null;
-    return if (s.len > 0) s else null;
-}
-
 fn digestsOf(a: Allocator, record: ?Value) ![]const []const u8 {
     const list = get(record orelse return &.{}, "image_digests") orelse return &.{};
     if (list != .array) return &.{};
@@ -802,7 +828,7 @@ fn toolVersion(l: *const MadeIn, command: []const u8, image: ?[]const u8) ?[]con
     if (list != .array) return null;
     for (list.array.items) |e| {
         if (!eql(u8, str(e, "command"), command)) continue;
-        const img = optStr(e, "image");
+        const img = fields.nonEmpty(e, "image");
         const same = if (img) |x| (image != null and eql(u8, x, image.?)) else image == null;
         if (!same) continue;
         if (fields.int(e, "exit_code") != 0) return null;
@@ -852,55 +878,60 @@ fn snapshotName(gpa: Allocator, a: Allocator, launch_dir: []const u8) !WorkflowN
 }
 
 pub fn collectMethods(gpa: Allocator, a: Allocator, root: []const u8) !Methods {
-    const rec = try records.recordsDir(a, root);
-    var st = try state.load(gpa, rec);
-    defer st.deinit();
+    const rules = try recordedRules(gpa, a, root);
+    var workflows: std.ArrayList(Source) = .empty;
+    var engines: std.ArrayList(Tally) = .empty;
+    var launches: std.ArrayList(Tally) = .empty;
+    var tools: std.ArrayList(Tool) = .empty;
+    var steps: std.ArrayList(StepUse) = .empty;
+    for (rules) |r| {
+        try tallySource(a, &workflows, .{ .name = r.launch.workflow_name, .version = r.launch.workflow_version, .sha256 = r.launch.workflow_sha256 });
+        try tally(a, &engines, r.launch.engine);
+        try tally(a, &launches, r.launch.id);
+        const step = for (steps.items) |*s| {
+            if (eql(u8, s.step, r.step)) break s;
+        } else added: {
+            try steps.append(a, .{ .step = r.step, .rules = 0, .tool = r.tool, .example = r.name, .command = r.shell });
+            break :added &steps.items[steps.items.len - 1];
+        };
+        step.add(r);
+        const tool = for (tools.items) |*t| {
+            if (t.made(r)) break t;
+        } else added: {
+            try tools.append(a, .{ .tool = r.tool, .version = null, .version_command = r.version_command, .container = r.container, .image = r.image, .steps = &.{}, .rules = 0 });
+            break :added &tools.items[tools.items.len - 1];
+        };
+        try tool.add(a, r);
+    }
+    return .{
+        .workdir = root,
+        .rules = rules.len,
+        .first_finished = for (rules) |r| {
+            if (r.finished.len > 0) break r.finished;
+        } else "",
+        .last_finished = if (rules.len > 0) rules[rules.len - 1].finished else "",
+        .workflows = workflows.items,
+        .engines = engines.items,
+        .launches = launches.items,
+        .tools = tools.items,
+        .steps = steps.items,
+    };
+}
 
-    var launches: std.StringArrayHashMapUnmanaged(*MadeIn) = .empty;
+fn recordedRules(gpa: Allocator, a: Allocator, root: []const u8) ![]const Made {
+    var st = try state.load(gpa, try records.recordsDir(a, root));
+    defer st.deinit();
+    var launches: std.StringArrayHashMapUnmanaged(*const MadeIn) = .empty;
     var rules: std.ArrayList(Made) = .empty;
     for (st.data.rules.map.keys(), st.data.rules.map.values()) |name, e| {
-        const launch_dir = std.fs.path.dirname(std.fs.path.dirname(std.fs.path.dirname(e.attempt) orelse continue) orelse continue) orelse continue;
+        const attempts = std.fs.path.dirname(std.fs.path.dirname(e.attempt) orelse continue) orelse continue;
+        const launch_dir = std.fs.path.dirname(attempts) orelse continue;
         const gop = try launches.getOrPut(a, launch_dir);
         if (!gop.found_existing) {
-            const l = try a.create(MadeIn);
-            const info = try readRecord(gpa, a, try std.fs.path.join(a, &.{ launch_dir, "launch.json" }));
-            const names: WorkflowName = if (info != null and get(info.?, "workflow_name") != null)
-                .{ .name = str(info, "workflow_name"), .version = str(info, "workflow_version") }
-            else
-                try snapshotName(gpa, a, launch_dir);
-            l.* = .{
-                .id = try a.dupe(u8, std.fs.path.basename(launch_dir)),
-                .engine = str(info, "engine"),
-                .workflow_name = names.name,
-                .workflow_version = names.version,
-                .workflow_sha256 = str(info, "workflow_sha256"),
-                .versions = try readRecord(gpa, a, try std.fs.path.join(a, &.{ launch_dir, "versions.json" })),
-            };
             gop.key_ptr.* = try a.dupe(u8, launch_dir);
-            gop.value_ptr.* = l;
+            gop.value_ptr.* = try readLaunch(gpa, a, launch_dir);
         }
-        const l = gop.value_ptr.*;
-        const record = try readRecord(gpa, a, try std.fs.path.join(a, &.{ e.attempt, "record.json" }));
-        const request = try readRecord(gpa, a, try std.fs.path.join(a, &.{ e.attempt, "request.json" }));
-        const labels = if (record) |r| get(r, "labels") else null;
-        const req = if (record) |r| get(r, "request") else null;
-        const image = optStr(record, "image");
-        const command = optStr(record, "version");
-        try rules.append(a, .{
-            .name = try a.dupe(u8, name),
-            .step = if (str(labels, "step").len > 0) str(labels, "step") else try a.dupe(u8, name),
-            .tool = str(labels, "tool"),
-            .threads = if (req) |q| fields.float(q, "threads") else if (request) |q| fields.float(q, "threads") else null,
-            .memory_mib = if (req) |q| fields.float(q, "memory_mib") else if (request) |q| fields.float(q, "memory_mib") else null,
-            .container = optStr(req, "container"),
-            .image = image,
-            .image_digests = try digestsOf(a, record),
-            .version_command = command,
-            .version = if (command) |c| toolVersion(l, c, image) else null,
-            .shell = str(request, "shell"),
-            .finished = try a.dupe(u8, e.finished),
-            .launch = l,
-        });
+        try rules.append(a, try readMade(gpa, a, name, e, gop.value_ptr.*));
     }
     std.mem.sort(Made, rules.items, {}, struct {
         fn lt(_: void, x: Made, y: Made) bool {
@@ -908,72 +939,50 @@ pub fn collectMethods(gpa: Allocator, a: Allocator, root: []const u8) !Methods {
             return o == .lt or (o == .eq and std.mem.lessThan(u8, x.name, y.name));
         }
     }.lt);
+    return rules.items;
+}
 
-    var workflows: std.ArrayList(Source) = .empty;
-    var engines: std.ArrayList(Tally) = .empty;
-    var used: std.ArrayList(Tally) = .empty;
-    var tools: std.ArrayList(Tool) = .empty;
-    var steps: std.ArrayList(StepUse) = .empty;
-    var first: []const u8 = "";
-    var last: []const u8 = "";
-    for (rules.items) |r| {
-        if (first.len == 0 or std.mem.order(u8, r.finished, first) == .lt) first = r.finished;
-        if (std.mem.order(u8, r.finished, last) == .gt) last = r.finished;
-        try tallySource(a, &workflows, .{ .name = r.launch.workflow_name, .version = r.launch.workflow_version, .sha256 = r.launch.workflow_sha256 });
-        try tally(a, &engines, r.launch.engine);
-        try tally(a, &used, r.launch.id);
+fn readLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) !*const MadeIn {
+    const info = try readRecord(gpa, a, try std.fs.path.join(a, &.{ launch_dir, "launch.json" }));
+    const named = info != null and get(info.?, "workflow_name") != null;
+    const names: WorkflowName = if (named)
+        .{ .name = str(info, "workflow_name"), .version = str(info, "workflow_version") }
+    else
+        try snapshotName(gpa, a, launch_dir);
+    const l = try a.create(MadeIn);
+    l.* = .{
+        .id = try a.dupe(u8, std.fs.path.basename(launch_dir)),
+        .engine = str(info, "engine"),
+        .workflow_name = names.name,
+        .workflow_version = names.version,
+        .workflow_sha256 = str(info, "workflow_sha256"),
+        .versions = try readRecord(gpa, a, try std.fs.path.join(a, &.{ launch_dir, "versions.json" })),
+    };
+    return l;
+}
 
-        const step = for (steps.items) |*s| {
-            if (eql(u8, s.step, r.step)) break s;
-        } else blk: {
-            try steps.append(a, .{ .step = r.step, .rules = 0, .tool = r.tool, .example = r.name, .command = r.shell });
-            break :blk &steps.items[steps.items.len - 1];
-        };
-        step.rules += 1;
-        if (r.threads) |t| {
-            step.threads_min = @min(step.threads_min orelse t, t);
-            step.threads_max = @max(step.threads_max orelse t, t);
-        }
-        if (r.memory_mib) |m| {
-            step.memory_mib_min = @min(step.memory_mib_min orelse m, m);
-            step.memory_mib_max = @max(step.memory_mib_max orelse m, m);
-        }
-        if (std.mem.lessThan(u8, r.name, step.example)) {
-            step.example = r.name;
-            step.command = r.shell;
-            step.tool = r.tool;
-        }
-
-        const tool = for (tools.items) |*t| {
-            const same_image = if (t.image) |x| (r.image != null and eql(u8, x, r.image.?)) else r.image == null;
-            const same_command = if (t.version_command) |x| (r.version_command != null and eql(u8, x, r.version_command.?)) else r.version_command == null;
-            if (eql(u8, t.tool, r.tool) and same_image and same_command) break t;
-        } else blk: {
-            try tools.append(a, .{ .tool = r.tool, .version = null, .version_command = r.version_command, .container = r.container, .image = r.image, .steps = &.{}, .rules = 0 });
-            break :blk &tools.items[tools.items.len - 1];
-        };
-        tool.rules += 1;
-        if (tool.version == null) tool.version = r.version;
-        if (tool.image_digests.len == 0) tool.image_digests = r.image_digests;
-        for (tool.steps) |s| {
-            if (eql(u8, s, r.step)) break;
-        } else {
-            const list = try a.alloc([]const u8, tool.steps.len + 1);
-            @memcpy(list[0..tool.steps.len], tool.steps);
-            list[tool.steps.len] = r.step;
-            tool.steps = list;
-        }
-    }
+fn readMade(gpa: Allocator, a: Allocator, name: []const u8, e: state.Entry, l: *const MadeIn) !Made {
+    const record = try readRecord(gpa, a, try std.fs.path.join(a, &.{ e.attempt, "record.json" }));
+    const request = try readRecord(gpa, a, try std.fs.path.join(a, &.{ e.attempt, "request.json" }));
+    const labels = if (record) |r| get(r, "labels") else null;
+    const asked = if (record) |r| get(r, "request") else null;
+    const needs = asked orelse request;
+    const image = fields.nonEmpty(record, "image");
+    const command = fields.nonEmpty(record, "version");
     return .{
-        .workdir = root,
-        .rules = rules.items.len,
-        .first_finished = first,
-        .last_finished = last,
-        .workflows = workflows.items,
-        .engines = engines.items,
-        .launches = used.items,
-        .tools = tools.items,
-        .steps = steps.items,
+        .name = try a.dupe(u8, name),
+        .step = if (str(labels, "step").len > 0) str(labels, "step") else try a.dupe(u8, name),
+        .tool = str(labels, "tool"),
+        .threads = if (needs) |n| fields.float(n, "threads") else null,
+        .memory_mib = if (needs) |n| fields.float(n, "memory_mib") else null,
+        .container = fields.nonEmpty(asked, "container"),
+        .image = image,
+        .image_digests = try digestsOf(a, record),
+        .version_command = command,
+        .version = if (command) |c| toolVersion(l, c, image) else null,
+        .shell = str(request, "shell"),
+        .finished = try a.dupe(u8, e.finished),
+        .launch = l,
     };
 }
 

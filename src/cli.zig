@@ -9,13 +9,13 @@ const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
 const monitor = @import("monitor.zig");
 const naming = @import("names.zig");
+const log = @import("log.zig");
 const clean = @import("clean.zig");
 const run = @import("run.zig");
 const sys = @import("sys.zig");
 const version = @import("package").version;
 const Allocator = std.mem.Allocator;
 
-pub const default_workflow = "workflow.toml";
 pub const bash_completion = @embedFile("templates/completion.bash");
 
 // --- Help ---
@@ -523,28 +523,28 @@ pub fn optionNames(a: std.mem.Allocator, c: *const Command) ![]const []const u8 
     return names.items;
 }
 
-pub fn writeOverview(w: *std.Io.Writer, s: sys.Style) !void {
-    try w.print("{s}kanit {s}{s} runs a prepared graph of file-producing rules on one Linux\nworkstation.\n\n", .{ s.bold(), version, s.reset() });
-    try w.print("{s}usage:{s} kanit <command> [options]\n", .{ s.bold(), s.reset() });
+pub fn writeOverview(w: *std.Io.Writer, s: log.Style) !void {
+    try w.print("{s}kanit {s}{s} runs a prepared graph of file-producing rules on one Linux\nworkstation.\n\n", .{ s.on("\x1b[1m"), version, s.off() });
+    try w.print("{s}usage:{s} kanit <command> [options]\n", .{ s.on("\x1b[1m"), s.off() });
     for (group_titles, 0..) |title, gi| {
-        try w.print("\n{s}{s}:{s}\n", .{ s.bold(), title, s.reset() });
+        try w.print("\n{s}{s}:{s}\n", .{ s.on("\x1b[1m"), title, s.off() });
         for (commands) |c| {
             if (@intFromEnum(c.group) != gi) continue;
-            try w.print("  {s}{s:<12}{s}{s}\n", .{ s.cyan(), c.name, s.reset(), c.summary });
+            try w.print("  {s}{s:<12}{s}{s}\n", .{ s.on("\x1b[36m"), c.name, s.off(), c.summary });
         }
     }
-    try w.print("\nWORKFLOW, where a command takes one, defaults to {s} in the current\ndirectory. RULE is a rule's name, or its step and sample as STEP/SAMPLE,\nsuch as align/S2 for the rule S2__align.\n", .{default_workflow});
-    try w.print("Run '{s}kanit help COMMAND{s}', or '{s}kanit COMMAND -h{s}', for a command's usage, options\nand examples.\n", .{ s.bold(), s.reset(), s.bold(), s.reset() });
+    try w.print("\nWORKFLOW, where a command takes one, defaults to {s} in the current\ndirectory. RULE is a rule's name, or its step and sample as STEP/SAMPLE,\nsuch as align/S2 for the rule S2__align.\n", .{naming.default_workflow});
+    try w.print("Run '{s}kanit help COMMAND{s}', or '{s}kanit COMMAND -h{s}', for a command's usage, options\nand examples.\n", .{ s.on("\x1b[1m"), s.off(), s.on("\x1b[1m"), s.off() });
 }
 
-fn writeOptions(w: *std.Io.Writer, title: []const u8, list: []const Opt, s: sys.Style) !void {
+fn writeOptions(w: *std.Io.Writer, title: []const u8, list: []const Opt, s: log.Style) !void {
     if (list.len == 0) return;
-    try w.print("\n{s}{s}:{s}\n", .{ s.bold(), title, s.reset() });
-    for (list) |o| try w.print("  {s}{s:<23}{s}{s}\n", .{ s.cyan(), o.flag, s.reset(), o.desc });
+    try w.print("\n{s}{s}:{s}\n", .{ s.on("\x1b[1m"), title, s.off() });
+    for (list) |o| try w.print("  {s}{s:<23}{s}{s}\n", .{ s.on("\x1b[36m"), o.flag, s.off(), o.desc });
 }
 
-pub fn writeCommandHelp(w: *std.Io.Writer, c: *const Command, s: sys.Style) !void {
-    try w.print("{s}usage:{s} kanit {s}{s}{s}\n\n{s}\n", .{ s.bold(), s.reset(), c.name, if (c.args.len > 0) " " else "", c.args, c.about });
+pub fn writeCommandHelp(w: *std.Io.Writer, c: *const Command, s: log.Style) !void {
+    try w.print("{s}usage:{s} kanit {s}{s}{s}\n\n{s}\n", .{ s.on("\x1b[1m"), s.off(), c.name, if (c.args.len > 0) " " else "", c.args, c.about });
     try writeOptions(w, "options", c.options, s);
     try writeOptions(w, "common options", switch (c.common) {
         .none => &.{},
@@ -552,7 +552,7 @@ pub fn writeCommandHelp(w: *std.Io.Writer, c: *const Command, s: sys.Style) !voi
         .all => &.{ workdir_opt, target_opt },
     }, s);
     if (c.examples.len > 0) {
-        try w.print("\n{s}examples:{s}\n", .{ s.bold(), s.reset() });
+        try w.print("\n{s}examples:{s}\n", .{ s.on("\x1b[1m"), s.off() });
         var it = std.mem.splitScalar(u8, c.examples, '\n');
         while (it.next()) |line| try w.print("  {s}\n", .{line});
     }
@@ -596,7 +596,7 @@ pub const Parser = struct {
         return .usage;
     }
 
-    pub fn unknownOption(p: Parser, arg: []const u8) !Exit {
+    fn unknownOption(p: Parser, arg: []const u8) !Exit {
         const cmd = command(p.name) orelse return p.fail("unknown option '{s}'", .{arg});
         if (didYouMean(try optionNames(p.a, cmd), arg)) |hint| {
             p.err.print("kanit: unknown option '{s}' for {s}; did you mean '{s}'?\n", .{ arg, cmd.name, hint }) catch {};

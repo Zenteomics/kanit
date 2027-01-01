@@ -31,10 +31,6 @@ const get = fields.get;
 const float = fields.float;
 const state = @import("state.zig");
 
-fn seconds(ns: i128) f64 {
-    return @as(f64, @floatFromInt(@max(ns, 0))) / 1e9;
-}
-
 pub fn findLaunch(gpa: Allocator, a: Allocator, root: []const u8, launch: ?[]const u8) !?[]const u8 {
     const rec = try records.recordsDir(a, root);
     if (launch) |id| {
@@ -114,21 +110,16 @@ pub fn history(gpa: Allocator, w: *std.Io.Writer, root: []const u8, n: usize, js
             try rows.append(a, .{ .launch = names[i], .status = "unreadable" });
             continue;
         }
-        const counts = if (v.object.get("counts")) |c| c else std.json.Value{ .null = {} };
-        const cnt = struct {
-            fn of(c: std.json.Value, k: []const u8) u64 {
-                return if (c == .object) (if (c.object.get(k)) |x| (if (x == .integer and x.integer > 0) @intCast(x.integer) else 0) else 0) else 0;
-            }
-        }.of;
+        const counts = v.object.get("counts") orelse .null;
         try rows.append(a, .{
             .launch = names[i],
             .status = try a.dupe(u8, str(v, "status") orelse "?"),
             .elapsed_s = float(v, "elapsed_s") orelse 0,
-            .completed = cnt(counts, "completed"),
-            .reused = cnt(counts, "reused"),
-            .failed = cnt(counts, "failed"),
-            .blocked = cnt(counts, "blocked"),
-            .cancelled = cnt(counts, "cancelled") + cnt(counts, "not_started"),
+            .completed = fields.whole(u64, counts, "completed") orelse 0,
+            .reused = fields.whole(u64, counts, "reused") orelse 0,
+            .failed = fields.whole(u64, counts, "failed") orelse 0,
+            .blocked = fields.whole(u64, counts, "blocked") orelse 0,
+            .cancelled = (fields.whole(u64, counts, "cancelled") orelse 0) +| (fields.whole(u64, counts, "not_started") orelse 0),
             .@"error" = if (str(v, "error")) |e| try a.dupe(u8, e) else null,
         });
     }
@@ -222,7 +213,7 @@ fn runningJson(gpa: Allocator, dir: []const u8, status_text: []const u8) !bool {
             .pending = pending,
         },
         .selected = tr.selected,
-        .elapsed_s = if (tr.started_ns > 0) seconds((if (std.mem.eql(u8, status_text, "running")) sys.realNs() else tr.last_ns) - tr.started_ns) else 0,
+        .elapsed_s = if (tr.started_ns > 0) units.seconds(@max((if (std.mem.eql(u8, status_text, "running")) sys.realNs() else tr.last_ns) - tr.started_ns, 0)) else 0,
         .finished = @as(?[]const u8, null),
         .@"error" = @as(?[]const u8, null),
         .engine_cost = @as(?u8, null),

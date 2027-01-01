@@ -49,7 +49,7 @@ fn fail(a: Allocator, problem: *Problem, comptime fmt: []const u8, args: anytype
 
 pub const Defaults = std.StringArrayHashMapUnmanaged([]const u8);
 
-pub fn readSheet(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, defaults: Defaults, problem: *Problem) Error!Sheet {
+fn readSheet(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, defaults: Defaults, problem: *Problem) Error!Sheet {
     const raw_bytes = sys.readFile(gpa, path) catch |err| return fail(a, problem, "cannot read the sample sheet {s}: {s}", .{ shown, sys.errorText(err) });
     defer gpa.free(raw_bytes);
     const bytes = if (std.mem.startsWith(u8, raw_bytes, "\xef\xbb\xbf")) raw_bytes[3..] else raw_bytes;
@@ -224,7 +224,7 @@ fn subst(a: Allocator, problem: *Problem, scope: Scope, key: []const u8, s: []co
                 }
                 if (scope.sheet) |sh| if (sh.column(name) != null)
                     return fail(a, problem, "{s}: {s} names {{{s}}}, a column of the sample sheet, but the step has no for_each = \"sample\"", .{ scope.place, key, written });
-                if (command and contains(&shell_names, name)) {
+                if (command and workflow.contains(&shell_names, name)) {
                     if (!eql(u8, key, "shell")) return fail(a, problem, "{s}: {s} names {{{s}}}, which only shell can use", .{ scope.place, key, written });
                     return fail(a, problem, "{s}: shell names {{{s}}}, but the step has no input", .{ scope.place, written });
                 }
@@ -436,7 +436,7 @@ fn readSamples(gpa: Allocator, a: Allocator, value: ?toml.Value, path: []const u
     if (sv != .table) return fail(a, problem, "{s}: samples must be a table with sheet or names", .{shown});
     const st = sv.table;
     var kit = st.iterator();
-    while (kit.next()) |e| if (!contains(&sample_keys, e.key_ptr.*)) return fail(a, problem, "{s}: unknown key '{s}' in [samples]; use sheet, names or defaults", .{ shown, e.key_ptr.* });
+    while (kit.next()) |e| if (!workflow.contains(&sample_keys, e.key_ptr.*)) return fail(a, problem, "{s}: unknown key '{s}' in [samples]; use sheet, names or defaults", .{ shown, e.key_ptr.* });
     if (st.get("sheet") != null and st.get("names") != null) return fail(a, problem, "{s}: [samples] takes sheet or names, not both", .{shown});
     var defaults: Defaults = .empty;
     if (st.get("defaults")) |dv| {
@@ -496,128 +496,173 @@ pub fn compile(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8
     return compileWith(gpa, a, path, shown, null, problem);
 }
 
-pub fn compileWith(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, run: ?RunFile, problem: *Problem) Error![]const u8 {
-    const source = sys.readFile(gpa, path) catch |err| return fail(a, problem, "cannot read {s}: {s}", .{ shown, sys.errorText(err) });
-    defer gpa.free(source);
-    var info: toml.ErrorInfo = .{};
-    const doc = toml.parseSlice(gpa, source, &info) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return fail(a, problem, "{s}: line {d}, column {d}: {s}", .{ shown, info.line, info.col, info.message() }),
-    };
-    defer toml.deinit(doc, gpa);
-    var it = doc.iterator();
-    while (it.next()) |e| if (!contains(&template_keys, e.key_ptr.*)) {
-        if (eql(u8, e.key_ptr.*, "rules")) return fail(a, problem, "{s}: write rules as [[steps]]; a step without for_each makes one rule", .{shown});
-        if (workflow.closest(&template_keys, e.key_ptr.*)) |hint| return fail(a, problem, "{s}: unknown table '{s}'; did you mean '{s}'?", .{ shown, e.key_ptr.*, hint });
-        return fail(a, problem, "{s}: unknown table '{s}'", .{ shown, e.key_ptr.* });
-    };
+const File = struct {
+    source: []const u8,
+    doc: *toml.Table,
+    shown: []const u8,
 
-    var run_doc: ?@TypeOf(doc) = null;
-    var run_source: []u8 = &.{};
-    defer if (run_doc) |d| toml.deinit(d, gpa);
-    defer gpa.free(run_source);
-    if (run) |r| {
-        run_source = sys.readFile(gpa, r.path) catch |err| return fail(a, problem, "cannot read {s}: {s}", .{ r.shown, sys.errorText(err) });
-        var run_info: toml.ErrorInfo = .{};
-        run_doc = toml.parseSlice(gpa, run_source, &run_info) catch |err| switch (err) {
+    fn read(gpa: Allocator, a: Allocator, problem: *Problem, path: []const u8, shown: []const u8) Error!File {
+        const source = sys.readFile(gpa, path) catch |err| return fail(a, problem, "cannot read {s}: {s}", .{ shown, sys.errorText(err) });
+        errdefer gpa.free(source);
+        var info: toml.ErrorInfo = .{};
+        const doc = toml.parseSlice(gpa, source, &info) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            else => return fail(a, problem, "{s}: line {d}, column {d}: {s}", .{ r.shown, run_info.line, run_info.col, run_info.message() }),
+            else => return fail(a, problem, "{s}: line {d}, column {d}: {s}", .{ shown, info.line, info.col, info.message() }),
         };
-        var rit = run_doc.?.iterator();
-        while (rit.next()) |e| if (!contains(&run_keys, e.key_ptr.*)) return fail(a, problem, "{s}: unknown table '{s}'; a run file holds workflow, samples and params", .{ r.shown, e.key_ptr.* });
+        return .{ .source = source, .doc = doc, .shown = shown };
     }
 
-    const run_samples = if (run_doc) |d| d.get("samples") else null;
-    const sheet = try readSamples(gpa, a, run_samples orelse doc.get("samples"), if (run_samples != null) run.?.path else path, if (run_samples != null) run.?.shown else shown, problem);
-
-    var params: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-    try addParams(a, problem, doc.get("params"), shown, sheet, &params);
-    if (run_doc) |d| try addParams(a, problem, d.get("params"), run.?.shown, sheet, &params);
-
-    const steps_v = doc.get("steps") orelse return fail(a, problem, "{s} declares no [[steps]]", .{shown});
-    if (steps_v != .array) return fail(a, problem, "{s}: steps must be an array of tables, [[steps]]", .{shown});
-    var names: std.StringHashMapUnmanaged(void) = .empty;
-    var only_left_out: std.StringHashMapUnmanaged(void) = .empty;
-    var rules: std.Io.Writer.Allocating = .init(a);
-    var used: std.StringHashMapUnmanaged(void) = .empty;
-    for (steps_v.array.items, 0..) |sv, k| {
-        if (sv != .table) return fail(a, problem, "{s}: step {d} must be a table", .{ shown, k + 1 });
-        const step = sv.table;
-        const name_v = step.get("name") orelse return fail(a, problem, "{s}: step {d} has no name", .{ shown, k + 1 });
-        if (name_v != .string or !workflow.validName(name_v.string)) return fail(a, problem, "{s}: step {d} needs a name of ASCII letters, digits, '_', '.', '-'", .{ shown, k + 1 });
-        const name = name_v.string;
-        var kit = step.iterator();
-        while (kit.next()) |e| {
-            const key = e.key_ptr.*;
-            if (eql(u8, key, "for_each") or eql(u8, key, "enabled")) continue;
-            if (eql(u8, key, "step") or eql(u8, key, "sample")) return fail(a, problem, "step {s}: {s} is set by kanit prepare; leave it out", .{ name, key });
-            if (contains(&workflow.rule_keys, key)) continue;
-            if (workflow.closest(&(workflow.rule_keys ++ [_][]const u8{"enabled"}), key)) |hint| return fail(a, problem, "step {s}: unknown key '{s}'; did you mean '{s}'?", .{ name, key, hint });
-            return fail(a, problem, "step {s}: unknown key '{s}'", .{ name, key });
-        }
-        if (!try enabled(a, problem, step, name, sheet, &params)) {
-            try problem.left_out.append(a, try a.dupe(u8, name));
-            try sharedNames(a, step.get("resources"), &only_left_out);
-            continue;
-        }
-        if ((try names.fetchPut(a, name, {})) != null) return fail(a, problem, "{s}: two enabled steps are named {s}", .{ shown, name });
-        const scope: Scope = .{ .sheet = sheet, .row = null, .params = &params, .place = try std.fmt.allocPrint(a, "step {s}", .{name}), .step = name };
-        if (step.get("for_each")) |fe| {
-            if (fe != .string or !eql(u8, fe.string, "sample")) return fail(a, problem, "step {s}: for_each takes \"sample\"", .{name});
-            const sh = sheet orelse return fail(a, problem, "step {s}: for_each = \"sample\" needs a [samples] table", .{name});
-            for (sh.rows) |row| {
-                var s = scope;
-                s.row = row;
-                try writeRule(a, &rules.writer, problem, step, name, s, &used);
-            }
-        } else try writeRule(a, &rules.writer, problem, step, name, scope, &used);
+    fn deinit(f: File, gpa: Allocator) void {
+        toml.deinit(f.doc, gpa);
+        gpa.free(f.source);
     }
+};
+
+pub fn compileWith(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, run: ?RunFile, problem: *Problem) Error![]const u8 {
+    const template = try File.read(gpa, a, problem, path, shown);
+    defer template.deinit(gpa);
+    var tables = template.doc.iterator();
+    while (tables.next()) |e| {
+        const name = e.key_ptr.*;
+        if (workflow.contains(&template_keys, name)) continue;
+        if (eql(u8, name, "rules")) return fail(a, problem, "{s}: write rules as [[steps]]; a step without for_each makes one rule", .{shown});
+        if (workflow.closest(&template_keys, name)) |hint| return fail(a, problem, "{s}: unknown table '{s}'; did you mean '{s}'?", .{ shown, name, hint });
+        return fail(a, problem, "{s}: unknown table '{s}'", .{ shown, name });
+    }
+    var run_file: ?File = null;
+    defer if (run_file) |f| f.deinit(gpa);
+    if (run) |r| {
+        run_file = try File.read(gpa, a, problem, r.path, r.shown);
+        var run_tables = run_file.?.doc.iterator();
+        while (run_tables.next()) |e| if (!workflow.contains(&run_keys, e.key_ptr.*))
+            return fail(a, problem, "{s}: unknown table '{s}'; a run file holds workflow, samples and params", .{ r.shown, e.key_ptr.* });
+    }
+
+    var c: Compilation = .{ .a = a, .problem = problem, .template = template, .run = run_file, .rules = .init(a) };
+    const run_samples = if (run_file) |f| f.doc.get("samples") else null;
+    c.sheet = if (run_samples) |v|
+        try readSamples(gpa, a, v, run.?.path, run.?.shown, problem)
+    else
+        try readSamples(gpa, a, template.doc.get("samples"), path, shown, problem);
+    try addParams(a, problem, template.doc.get("params"), shown, c.sheet, &c.params);
+    if (run_file) |f| try addParams(a, problem, f.doc.get("params"), f.shown, c.sheet, &c.params);
+    const steps = template.doc.get("steps") orelse return fail(a, problem, "{s} declares no [[steps]]", .{shown});
+    if (steps != .array) return fail(a, problem, "{s}: steps must be an array of tables, [[steps]]", .{shown});
+    for (steps.array.items, 1..) |step, number| try c.addStep(step, number);
 
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
-    if (run) |r| {
-        try w.print("# Written by `kanit prepare` from {s} with {s}: edit those files and run it\n# again, since changes made here are lost.\n", .{ std.fs.path.basename(shown), std.fs.path.basename(r.shown) });
-    } else try w.print("# Written by `kanit prepare` from {s}: edit that file and run it again,\n# since changes made here are lost.\n", .{std.fs.path.basename(shown)});
-    if (problem.left_out.items.len > 0) {
-        try w.writeAll("# Left out, since their enabled is false:");
-        for (problem.left_out.items, 0..) |name, k| try w.print("{s} {s}{s}", .{ if (k > 0) "," else "", if (names.contains(name)) "another route of " else "", name });
-        try w.writeAll("\n");
-    }
-    try w.writeAll("\n");
-    for ([_][]const u8{ "workflow", "defaults" }) |name| {
-        const over: ?toml.Value = if (eql(u8, name, "workflow")) (if (run_doc) |d| d.get("workflow") else null) else null;
-        const base = doc.get(name);
-        if (base == null and over == null) continue;
-        const merged = try a.create(toml.Table);
-        merged.* = .empty;
-        for ([_]?toml.Value{ base, over }, [_][]const u8{ shown, if (run) |r| r.shown else shown }) |part, place| if (part) |v| {
-            if (v != .table) return fail(a, problem, "{s}: {s} must be a table", .{ place, name });
-            var mit = v.table.iterator();
-            while (mit.next()) |e| try merged.put(a, e.key_ptr.*, e.value_ptr.*);
-        };
-        const scope: Scope = .{ .sheet = null, .row = null, .params = &params, .place = name };
-        try writeTable(w, name, null, (try ruleValue(a, problem, scope, name, .{ .table = merged })).table);
-    }
-    for ([_][]const u8{ "resource_groups", "shared" }) |name| if (doc.get(name)) |v| {
-        if (v != .table) return fail(a, problem, "{s}: {s} must be a table", .{ shown, name });
-        var git = v.table.iterator();
-        while (git.next()) |e| {
-            if (eql(u8, name, "shared") and only_left_out.contains(e.key_ptr.*) and !used.contains(e.key_ptr.*)) continue;
-            if (e.value_ptr.* != .table) return fail(a, problem, "{s}: {s}.{s} must be a table", .{ shown, name, e.key_ptr.* });
-            const scope: Scope = .{ .sheet = null, .row = null, .params = &params, .place = try std.fmt.allocPrint(a, "{s}.{s}", .{ name, e.key_ptr.* }) };
-            const filled = try ruleValue(a, problem, scope, name, e.value_ptr.*);
-            try writeTable(w, name, e.key_ptr.*, filled.table);
-        }
-    };
-
-    try w.writeAll(rules.written());
+    try c.writeHeading(w);
+    for ([_][]const u8{ "workflow", "defaults" }) |name| try c.writeSettings(w, name);
+    for ([_][]const u8{ "resource_groups", "shared" }) |name| try c.writeNamed(w, name);
+    try w.writeAll(c.rules.written());
     return out.written();
 }
 
-fn contains(list: []const []const u8, key: []const u8) bool {
-    for (list) |k| if (eql(u8, k, key)) return true;
-    return false;
-}
+const Compilation = struct {
+    a: Allocator,
+    problem: *Problem,
+    template: File,
+    run: ?File,
+    sheet: ?Sheet = null,
+    params: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
+    steps: std.StringHashMapUnmanaged(void) = .empty,
+    shared_used: std.StringHashMapUnmanaged(void) = .empty,
+    shared_left_out: std.StringHashMapUnmanaged(void) = .empty,
+    rules: std.Io.Writer.Allocating,
+
+    fn refuse(c: *Compilation, comptime fmt: []const u8, args: anytype) Error {
+        return fail(c.a, c.problem, fmt, args);
+    }
+
+    fn addStep(c: *Compilation, value: toml.Value, number: usize) Error!void {
+        const a = c.a;
+        const shown = c.template.shown;
+        if (value != .table) return c.refuse("{s}: step {d} must be a table", .{ shown, number });
+        const step = value.table;
+        const given = step.get("name") orelse return c.refuse("{s}: step {d} has no name", .{ shown, number });
+        if (given != .string or !workflow.validName(given.string))
+            return c.refuse("{s}: step {d} needs a name of ASCII letters, digits, '_', '.', '-'", .{ shown, number });
+        const name = given.string;
+        try c.checkStepKeys(step, name);
+        if (!try enabled(a, c.problem, step, name, c.sheet, &c.params)) {
+            try c.problem.left_out.append(a, try a.dupe(u8, name));
+            return sharedNames(a, step.get("resources"), &c.shared_left_out);
+        }
+        if ((try c.steps.fetchPut(a, name, {})) != null)
+            return c.refuse("{s}: two enabled steps are named {s}", .{ shown, name });
+        var scope: Scope = .{ .sheet = c.sheet, .row = null, .params = &c.params, .place = try std.fmt.allocPrint(a, "step {s}", .{name}), .step = name };
+        const each = step.get("for_each") orelse
+            return writeRule(a, &c.rules.writer, c.problem, step, name, scope, &c.shared_used);
+        if (each != .string or !eql(u8, each.string, "sample"))
+            return c.refuse("step {s}: for_each takes \"sample\"", .{name});
+        const sheet = c.sheet orelse return c.refuse("step {s}: for_each = \"sample\" needs a [samples] table", .{name});
+        for (sheet.rows) |row| {
+            scope.row = row;
+            try writeRule(a, &c.rules.writer, c.problem, step, name, scope, &c.shared_used);
+        }
+    }
+
+    fn checkStepKeys(c: *Compilation, step: *const toml.Table, name: []const u8) Error!void {
+        var it = step.iterator();
+        while (it.next()) |e| {
+            const key = e.key_ptr.*;
+            if (eql(u8, key, "for_each") or eql(u8, key, "enabled")) continue;
+            if (eql(u8, key, "step") or eql(u8, key, "sample"))
+                return c.refuse("step {s}: {s} is set by kanit prepare; leave it out", .{ name, key });
+            if (workflow.contains(&workflow.rule_keys, key)) continue;
+            if (workflow.closest(&(workflow.rule_keys ++ [_][]const u8{"enabled"}), key)) |hint|
+                return c.refuse("step {s}: unknown key '{s}'; did you mean '{s}'?", .{ name, key, hint });
+            return c.refuse("step {s}: unknown key '{s}'", .{ name, key });
+        }
+    }
+
+    fn writeHeading(c: *Compilation, w: *std.Io.Writer) Error!void {
+        const shown = std.fs.path.basename(c.template.shown);
+        if (c.run) |r|
+            try w.print("# Written by `kanit prepare` from {s} with {s}: edit those files and run it\n# again, since changes made here are lost.\n", .{ shown, std.fs.path.basename(r.shown) })
+        else
+            try w.print("# Written by `kanit prepare` from {s}: edit that file and run it again,\n# since changes made here are lost.\n", .{shown});
+        if (c.problem.left_out.items.len > 0) {
+            try w.writeAll("# Left out, since their enabled is false:");
+            for (c.problem.left_out.items, 0..) |name, k|
+                try w.print("{s} {s}{s}", .{ if (k > 0) "," else "", if (c.steps.contains(name)) "another route of " else "", name });
+            try w.writeAll("\n");
+        }
+        try w.writeAll("\n");
+    }
+
+    fn writeSettings(c: *Compilation, w: *std.Io.Writer, name: []const u8) Error!void {
+        var merged: toml.Table = .empty;
+        var given = false;
+        for ([_]?File{ c.template, if (eql(u8, name, "workflow")) c.run else null }) |file| {
+            const f = file orelse continue;
+            const v = f.doc.get(name) orelse continue;
+            if (v != .table) return c.refuse("{s}: {s} must be a table", .{ f.shown, name });
+            given = true;
+            var it = v.table.iterator();
+            while (it.next()) |e| try merged.put(c.a, e.key_ptr.*, e.value_ptr.*);
+        }
+        if (!given) return;
+        const scope: Scope = .{ .sheet = null, .row = null, .params = &c.params, .place = name };
+        try writeTable(w, name, null, (try ruleValue(c.a, c.problem, scope, name, .{ .table = &merged })).table);
+    }
+
+    fn writeNamed(c: *Compilation, w: *std.Io.Writer, name: []const u8) Error!void {
+        const shown = c.template.shown;
+        const v = c.template.doc.get(name) orelse return;
+        if (v != .table) return c.refuse("{s}: {s} must be a table", .{ shown, name });
+        var it = v.table.iterator();
+        while (it.next()) |e| {
+            const key = e.key_ptr.*;
+            if (eql(u8, name, "shared") and c.shared_left_out.contains(key) and !c.shared_used.contains(key)) continue;
+            if (e.value_ptr.* != .table) return c.refuse("{s}: {s}.{s} must be a table", .{ shown, name, key });
+            const scope: Scope = .{ .sheet = null, .row = null, .params = &c.params, .place = try std.fmt.allocPrint(c.a, "{s}.{s}", .{ name, key }) };
+            const filled = try ruleValue(c.a, c.problem, scope, name, e.value_ptr.*);
+            try writeTable(w, name, key, filled.table);
+        }
+    }
+};
 
 // --- Comparing with the current workflow ---
 

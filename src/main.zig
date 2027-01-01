@@ -14,7 +14,7 @@ const report = kanit.report;
 const cli = kanit.cli;
 
 fn cmdHelp(c: Ctx, args: []const []const u8) !Exit {
-    const s: sys.Style = .{ .on = sys.colorOn(1, c.env) };
+    const s: kanit.log.Style = .{ .color = sys.colorOn(1, c.env) };
     var buf: [8192]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
     if (args.len == 0) {
@@ -70,7 +70,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (args.len < 2) {
         var buf: [8192]u8 = undefined;
         var w = std.Io.File.stderr().writerStreaming(init.io, &buf);
-        try cli.writeOverview(&w.interface, .{ .on = false });
+        try cli.writeOverview(&w.interface, .{});
         try w.interface.flush();
         return @intFromEnum(Exit.usage);
     }
@@ -465,7 +465,7 @@ fn cmdControl(c: Ctx, args: []const [:0]const u8) !Exit {
     return .ok;
 }
 
-const default_workflow = cli.default_workflow;
+const default_workflow = kanit.names.default_workflow;
 const starter_workflow = @embedFile("templates/workflow.toml");
 const starter_pipeline = @embedFile("templates/pipeline.toml");
 
@@ -914,7 +914,7 @@ fn insideOwnScope(c: Ctx) !bool {
 }
 
 fn isolate(c: Ctx, opts: run.Options) !Exit {
-    const systemd_run = (try kanit.process.findProgram(c.gpa, c.a, c.env.get("PATH") orelse "/usr/bin:/bin", "systemd-run")) orelse return fail("systemd-run not found; isolation needs a systemd user manager (or use --no-isolation)", .{});
+    const systemd_run = (try kanit.process.findProgram(c.gpa, c.a, kanit.process.searchPath(c.env), "systemd-run")) orelse return fail("systemd-run not found; isolation needs a systemd user manager (or use --no-isolation)", .{});
     const threads = opts.max_threads orelse run.defaultThreads(opts.ceiling);
     var memory = opts.max_memory_mib orelse run.defaultMemoryMib(c.gpa, opts.ceiling);
     memory += 256;

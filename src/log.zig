@@ -133,15 +133,15 @@ pub const Table = struct {
         return f;
     }
 
-    pub fn memoryColumn(t: Table) usize {
+    fn memoryColumn(t: Table) usize {
         return 2 * t.memory + 3;
     }
 
-    pub fn cpuColumn(t: Table) usize {
+    fn cpuColumn(t: Table) usize {
         return t.cores + 3 + t.threads;
     }
 
-    pub fn statusColumn(t: Table) usize {
+    fn statusColumn(t: Table) usize {
         return time_width + gap.len + t.done + gap.len;
     }
 
@@ -173,7 +173,7 @@ pub const Style = struct {
     cols: usize = 0,
     rows: usize = 0,
 
-    pub fn blockColumn(s: Style) usize {
+    fn blockColumn(s: Style) usize {
         return s.table.nameColumn();
     }
 
@@ -186,6 +186,15 @@ pub const Style = struct {
     }
 };
 
+pub fn outcomeTone(outcome: []const u8) []const u8 {
+    const Outcome = enum { completed, running, interrupted, stopped };
+    return switch (std.meta.stringToEnum(Outcome, outcome) orelse return "\x1b[31;1m") {
+        .completed => "\x1b[32;1m",
+        .running => "\x1b[33;1m",
+        .interrupted, .stopped => "\x1b[35;1m",
+    };
+}
+
 pub fn timeText(buf: *[8]u8, c: units.Civil) []const u8 {
     return std.fmt.bufPrint(buf, "{d:0>2}:{d:0>2}:{d:0>2}", .{ c.hour, c.minute, c.second }) catch unreachable;
 }
@@ -195,25 +204,13 @@ pub fn pad(w: *Writer, text: []const u8, width: usize) !void {
     try w.splatByteAll(' ', width -| units.columns(text));
 }
 
-fn fit(w: *Writer, s: Style, text: []const u8, width: usize) !void {
+pub fn fit(w: *Writer, s: Style, text: []const u8, width: usize) !void {
     const n = units.columns(text);
     if (n <= width) return pad(w, text, width);
     if (width == 0) return;
-    const head = cut(text, width - 1);
+    const head = units.cut(text, width - 1);
     try w.print("{s}{s}", .{ head, s.marks.more });
     try w.splatByteAll(' ', width - 1 - units.columns(head));
-}
-
-pub fn cut(text: []const u8, cols: usize) []const u8 {
-    var n: usize = 0;
-    var i: usize = 0;
-    while (i < text.len) {
-        const c = units.codepoint(text, i);
-        n += units.columnsOf(c.value);
-        if (n > cols) return text[0..i];
-        i += c.len;
-    }
-    return text;
 }
 
 pub const Who = struct {
@@ -382,7 +379,7 @@ pub fn quote(w: *Writer, s: Style, text: []const u8) !void {
     const col = s.blockColumn();
     try w.splatByteAll(' ', col);
     const room = if (s.cols > col + 4) s.cols - col - 4 else 0;
-    const shown = if (s.cols == 0) text else cut(text, room);
+    const shown = if (s.cols == 0) text else units.cut(text, room);
     const whole = shown.len == text.len;
     try w.print("{s}{s} {s}{s}{s}\n", .{ s.on("\x1b[2m"), s.marks.quote, if (whole) shown else std.mem.trimEnd(u8, shown, " "), if (whole) "" else s.marks.more, s.off() });
 }
@@ -401,7 +398,7 @@ pub fn hint(w: *Writer, s: Style, command: []const u8, where: []const u8) !void 
     try w.writeAll("\n");
 }
 
-pub fn divider(w: *Writer, s: Style, c: units.Civil) !void {
+fn divider(w: *Writer, s: Style, c: units.Civil) !void {
     try w.print("{s}--- {d}-{d:0>2}-{d:0>2} ---{s}\n", .{ s.on("\x1b[2m"), @as(u32, @intCast(c.year)), c.month, c.day, s.off() });
 }
 
@@ -483,7 +480,7 @@ pub const Header = struct {
 
 const header_steps_max = 40;
 
-fn label(w: *Writer, s: Style, name: []const u8) !void {
+pub fn label(w: *Writer, s: Style, name: []const u8) !void {
     try w.splatByteAll(' ', time_width + gap.len);
     try w.print("{s}", .{s.on("\x1b[2m")});
     try pad(w, name, label_width);
@@ -811,7 +808,7 @@ pub fn heartbeat(w: *Writer, s: Style, time: []const u8, done: usize, p: Progres
 
 pub const Block = enum { none, stderr, memory };
 
-pub fn signalName(n: u32) ?[]const u8 {
+fn signalName(n: u32) ?[]const u8 {
     return switch (n) {
         1 => "SIGHUP",
         2 => "SIGINT",

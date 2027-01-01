@@ -417,7 +417,7 @@ pub const Identities = struct {
     }
 };
 
-pub fn walkErrorText(a: Allocator, err: anyerror, path: []const u8) ![]const u8 {
+fn walkErrorText(a: Allocator, err: anyerror, path: []const u8) ![]const u8 {
     return switch (err) {
         error.NestedDirectorySymlink => std.fmt.allocPrint(a, "{s} is a symlink to a directory; declare the directory it names as an input of its own", .{path}),
         else => std.fmt.allocPrint(a, "{s}: {s}", .{ path, sys.errorText(err) }),
@@ -517,7 +517,7 @@ pub fn hostEnv(a: Allocator, environ: *const std.process.Environ.Map, pass_env: 
 
 pub fn envText(a: Allocator, environ: *const std.process.Environ.Map, pass_env: []const []const u8) ![]const u8 {
     const passed = try a.dupe([]const u8, pass_env);
-    std.mem.sort([]const u8, passed, {}, lessConst);
+    std.mem.sort([]const u8, passed, {}, sys.byText);
     var w: std.Io.Writer.Allocating = .init(a);
     for ([_][]const []const u8{ &keyed_env, passed }) |names| for (names) |name| {
         if (environ.get(name)) |v| try w.writer.print("{s}={s}\n", .{ name, v }) else try w.writer.print("{s} unset\n", .{name});
@@ -580,10 +580,6 @@ pub fn describeEnvChange(w: *std.Io.Writer, c: EnvChange) !void {
     if (c.now) |v| try w.print(", now '{s}'", .{v}) else try w.writeAll(", now unset");
 }
 
-fn lessConst(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.lessThan(u8, x, y);
-}
-
 pub const Cutoff = struct {
     digests: std.StringHashMapUnmanaged([]const u8) = .empty,
     outputs: []?[]const Output,
@@ -633,7 +629,7 @@ pub const Cutoff = struct {
         self.outputs[i] = try a.dupe(Output, outputs);
     }
 
-    pub fn parentKey(self: *const Cutoff, a: Allocator, p: usize, consumer: *const workflow.Rule, rule_key: []const u8) ![]const u8 {
+    fn parentKey(self: *const Cutoff, a: Allocator, p: usize, consumer: *const workflow.Rule, rule_key: []const u8) ![]const u8 {
         const outs = self.outputs[p] orelse return rule_key;
         var w: std.Io.Writer.Allocating = .init(a);
         try w.writer.writeAll("cutoff");
@@ -663,7 +659,7 @@ fn hex(a: Allocator, bytes: []const u8) ![]const u8 {
     return a.dupe(u8, &sys.sha256Bytes(bytes));
 }
 
-pub fn requestText(a: Allocator, r: *const workflow.Rule) ![]const u8 {
+fn requestText(a: Allocator, r: *const workflow.Rule) ![]const u8 {
     var w: std.Io.Writer.Allocating = .init(a);
     try w.writer.print("threads={d} memory={s}", .{ r.threads, r.memory_text });
     for (r.groups) |g| try w.writer.print(" group:{s}={d}", .{ g.name, g.count });
@@ -737,7 +733,7 @@ pub fn computeKey(
     return k;
 }
 
-pub fn firstDifference(e: *const Entry, k: *const Key) ?[]const u8 {
+fn firstDifference(e: *const Entry, k: *const Key) ?[]const u8 {
     if (!std.mem.eql(u8, e.engine, k.engine)) return "engine key";
     if (!std.mem.eql(u8, e.command, k.command)) return "command";
     if (!std.mem.eql(u8, e.env, k.env)) return "environment";
