@@ -9,7 +9,7 @@ flowchart LR
     P --> R[kanit run<br/>rules within the budget]
     R --> D[.kanit/<br/>state, events, attempts]
     D --> V[watch, status, logs<br/>while it runs]
-    D --> A[report<br/>after it ends]
+    D --> A[report<br/>during it or after]
 ```
 
 `kanit plan` reads the workflow and the records of earlier launches and says which rules would run and why. `kanit run` starts the rules that need to run inside one systemd scope for the launch, each in a cgroup that enforces its request. Everything kanit learns goes into `.kanit/` in the working directory, which `watch`, `status`, `logs` and `report` read during the launch and after it.

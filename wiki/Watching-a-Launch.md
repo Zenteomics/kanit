@@ -8,7 +8,7 @@ Run `kanit watch` in the working directory, or `kanit watch path/to/workflow.tom
 
 The view uses the run log's columns, status tags, units and marks ([Running workflows](Running-Workflows.md#starting-a-launch)), so a rule reads the same in both. At the top, beside the kanit mark, the title names the workflow, with the engine and the launch under it, and the launch's state and how long it has run; a terminal under 24 rows gets all of it on one line. Gauges show the launch's use of the budget:
 
-- **rules**: a bar of the selected rules, done in green, running in yellow and failed, blocked or stopped in red, with how many are done, running, waiting, failed, blocked and stopped.
+- **rules**: a bar of the selected rules, done in green, running in yellow and failed, blocked or stopped in red, with how many are done, running, waiting, failed, blocked and stopped. Once the launch has ended, those that never ran are counted as not started.
 - **threads**: the threads reserved against the budget, and the CPU cores the run keeps busy.
 - **memory**: the memory reserved against the budget, and the memory the run uses.
 - **shared**: one line for each shared input, with its state, the memory it holds, and how many rules have used it.
@@ -17,7 +17,7 @@ Below them, the table of the steps that the run log's footer draws: each step's 
 
 Then a table of every selected rule, running rules first, then waiting, failed, done and waiting-for-producer ones:
 
-- **STATUS**: a tag, `RUN`, `WAIT`, `RETRY`, `DONE`, `REUSE`, `FAIL`, `BLOCK` or `STOP`. `WAIT` covers a rule waiting for room in the budget and one waiting for its producers; its note says which.
+- **STATUS**: a tag, `RUN`, `WAIT`, `RETRY`, `DONE`, `REUSE`, `FAIL`, `BLOCK` or `STOP`. `WAIT` covers a rule waiting for room in the budget and one waiting for its producers; its note says which. In a launch that has ended, a rule that never started has `-`, with `not started` as its note.
 - **TOOL**, **STEP** and **SAMPLE**: the rule's names, as wide as the launch needs; a terminal too narrow for them cuts them with `…`.
 - **TOOK**: how long the rule has run, or ran.
 - **MEMORY**: for a running rule, the memory its cgroup uses now against its request, such as `203 MiB / 1.5 GiB`; for a finished rule, its recorded peak.
@@ -31,14 +31,14 @@ A terminal too narrow for `MEMORY` and `CPU` leaves them out, as the run log doe
 
 ### Keys
 
-<kbd>?</kbd> shows every key in the view itself.
+<kbd>?</kbd> lists the main keys in the view itself.
 
 - <kbd>j</kbd> and <kbd>k</kbd>, or the up and down arrows, move the selection; <kbd>Space</kbd> and <kbd>b</kbd>, or <kbd>PgDn</kbd> and <kbd>PgUp</kbd>, move it a page; <kbd>g</kbd> and <kbd>G</kbd>, or <kbd>Home</kbd> and <kbd>End</kbd>, jump to the first and last rule.
 - <kbd>Enter</kbd>, <kbd>l</kbd> or the right arrow follows the selected attempt's standard error as it grows, with lines that mention an error in red and a warning in yellow; <kbd>o</kbd> switches to standard output.
-- <kbd>i</kbd> shows the selected rule in detail: its request, the rules it reads from (`after`) and that read from it (`before`), the shared inputs it holds, when it became ready and started, gauges of its CPU and memory against the request, how often it reached its memory limit, its stall times, and its last lines of output.
+- <kbd>i</kbd> shows the selected rule in detail: its request, the rules it reads from (`after`) and that read from it (`before`), the shared inputs it holds, when it became ready and started, and its last lines of output. While it runs, gauges show its CPU and memory against the request, how often it reached its memory limit, and its stall times; afterwards, its CPU time, average cores and peak memory.
 - <kbd>t</kbd> draws a timeline of the launch.
 - <kbd>a</kbd> shows all rules, <kbd>r</kbd> running and retrying ones, <kbd>w</kbd> waiting ones, <kbd>f</kbd> failed, blocked and stopped ones, and <kbd>d</kbd> done ones.
-- <kbd>/</kbd> searches rule names; <kbd>Enter</kbd> keeps the search and <kbd>Esc</kbd> clears it.
+- <kbd>/</kbd> searches rule names; <kbd>Enter</kbd> keeps the search, and <kbd>Esc</kbd> while you type clears it.
 - <kbd>s</kbd> cycles the order: status, elapsed time, peak memory, name.
 - <kbd>S</kbd> stops the selected rule and <kbd>R</kbd> retries it, as [`kanit control`](Running-Workflows.md#steering-a-running-launch) does. <kbd>X</kbd> cancels the launch when pressed a second time within 3 s.
 - <kbd>q</kbd> or <kbd>Esc</kbd> goes back, or leaves from the table; <kbd>h</kbd> or the left arrow goes back to the table; <kbd>Ctrl</kbd>+<kbd>C</kbd> leaves.
@@ -175,7 +175,7 @@ Mapping reads
 STAR: genome index is incomplete: missing SA file
 ```
 
-- `kanit logs` without a rule prints every failed attempt of the newest launch, each under its header lines.
+- `kanit logs` without a rule prints the newest attempt of every rule that failed in the newest launch, each under its header lines. A rule that failed first and completed on a retry is not among them.
 - `--stderr` or `--stdout` prints one stream; for one rule, without the header line.
 - `-n N` prints only the last N lines of each stream.
 - `--attempt N` picks attempt N in the newest launch that ran the rule, and `--launch ID` looks in that launch instead.

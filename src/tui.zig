@@ -192,7 +192,10 @@ pub const Ui = struct {
                 'i' => if (self.selected != null) {
                     self.mode = if (self.mode == .details) .table else .details;
                 },
-                's' => self.sort = @enumFromInt((@intFromEnum(self.sort) + 1) % std.enums.values(Sort).len),
+                's' => {
+                    const orders = std.enums.values(Sort);
+                    self.sort = orders[(@as(usize, @intFromEnum(self.sort)) + 1) % orders.len];
+                },
                 '/' => {
                     self.typing = true;
                     self.query_len = 0;
@@ -503,7 +506,12 @@ const Frame = struct {
 
 const Badge = struct { tag: []const u8, tint: []const u8 };
 
-fn badge(s: Status) Badge {
+fn neverStarted(t: *const Tracker, s: Status) bool {
+    return t.finished and (s == .waiting or s == .pending);
+}
+
+fn badge(t: *const Tracker, s: Status) Badge {
+    if (neverStarted(t, s)) return .{ .tag = "-", .tint = dim };
     return switch (s) {
         .running => .{ .tag = "RUN", .tint = yellow },
         .cancelling => .{ .tag = "STOP", .tint = magenta },
@@ -669,7 +677,7 @@ fn drawCounts(f: *Frame, t: *const Tracker, ui: *const Ui, width: usize) !void {
     l.print("  {d} of {d} done", .{ done, t.selected });
     const counts = [_]struct { n: usize, what: []const u8, fg: []const u8 }{
         .{ .n = running, .what = "running", .fg = yellow },
-        .{ .n = t.count(.waiting) + t.count(.pending), .what = "waiting", .fg = "" },
+        .{ .n = t.count(.waiting) + t.count(.pending), .what = if (t.finished) "not started" else "waiting", .fg = "" },
         .{ .n = t.count(.failed), .what = "failed", .fg = red ++ bold },
         .{ .n = t.count(.blocked), .what = "blocked", .fg = red },
         .{ .n = t.count(.cancelled), .what = "stopped", .fg = magenta },
@@ -853,7 +861,7 @@ fn ruleRow(
     live: bool,
 ) !void {
     const r = &t.rules.items[ri];
-    const st = badge(r.status);
+    const st = badge(t, r.status);
     var s = s0;
     if (selected) {
         s.color = false;
@@ -902,6 +910,15 @@ fn note(
     live: bool,
 ) !void {
     var buf: [32]u8 = undefined;
+    const resource = if (std.mem.startsWith(u8, r.reason, "group:")) r.reason["group:".len..] else if (r.reason.len > 0) r.reason else "room";
+    const since = @max(r.ready_ns, r.finished_ns);
+    if (neverStarted(t, r.status)) {
+        if (r.attempt > 0) try w.print("attempt {d} ", .{r.attempt + 1});
+        try w.writeAll("not started");
+        if (r.status == .waiting and since > 0)
+            try w.print(", waited {s} for {s}", .{ duration(&buf, units.seconds(now_ns - since)), resource });
+        return;
+    }
     switch (r.status) {
         .running => {
             const last = if (live) records.lastOutput(gpa, a, r.dir, 200) else "";
@@ -911,10 +928,8 @@ fn note(
         .completed => if (r.attempt > 1) try w.print("after {d} attempts", .{r.attempt}),
         .cancelling => try w.writeAll("stopping"),
         .waiting => {
-            const why = if (std.mem.startsWith(u8, r.reason, "group:")) r.reason["group:".len..] else r.reason;
             if (r.attempt > 0) try w.print("attempt {d}, ", .{r.attempt + 1});
-            try w.print("for {s}", .{if (why.len > 0) why else "room"});
-            const since = @max(r.ready_ns, r.finished_ns);
+            try w.print("for {s}", .{resource});
             if (since > 0) try w.print(", {s}", .{duration(&buf, units.seconds(now_ns - since))});
         },
         .pending => if (firstUnfinished(t, links, r.name)) |p| {
@@ -1042,7 +1057,7 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
         const selected = ui.selected != null and ui.selected.? == ri;
         l = f.begin();
         l.styled(if (selected) bold else "", if (selected) "> " else "  ");
-        l.sgr(if (selected) reverse else if (r.status.done()) "" else badge(r.status).tint);
+        l.sgr(if (selected) reverse else if (r.status.done()) "" else badge(t, r.status).tint);
         l.name(r.shown, name_w);
         l.sgr(reset);
         l.text(" ");
@@ -1089,7 +1104,7 @@ fn detail(f: *const Frame, name: []const u8) Line {
 
 fn drawDetails(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *Ui, space: usize, now_ns: i128, live: bool) !void {
     const r = &t.rules.items[ui.selected orelse return];
-    const b = badge(r.status);
+    const b = badge(t, r.status);
     var l = f.begin();
     l.sgr(bold);
     l.print("  {s}", .{r.shown});
@@ -1127,7 +1142,7 @@ fn drawRequest(f: *Frame, t: *const Tracker, ui: *const Ui, r: *const RuleView) 
         try f.put(&l);
     }
     if (r.reason.len > 0) {
-        var l = detail(f, if (r.status == .waiting) "waits for" else "reason");
+        var l = detail(f, if (neverStarted(t, r.status)) "waited for" else if (r.status == .waiting) "waits for" else "reason");
         l.sgr(if (r.status == .failed) red else yellow);
         l.text(r.reason);
         try f.put(&l);
@@ -1266,7 +1281,7 @@ fn drawLog(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *Ui, 
     l.sgr(bold);
     l.print("  {s}", .{r.shown});
     l.sgr(reset ++ dim);
-    l.print("   attempt {d}   {s}   {s}", .{ r.attempt, badge(r.status).tag, stream });
+    l.print("   attempt {d}   {s}   {s}", .{ r.attempt, badge(t, r.status).tag, stream });
     l.sgr(reset);
     l.sgr(dim);
     l.print("  o: {s}", .{if (ui.stderr) "stdout" else "stderr"});
@@ -1314,7 +1329,7 @@ const help_lines = [_][2][]const u8{
     .{ "?", "these keys" },
     .{ "", "Filter, search and sort" },
     .{ "a r w f d", "all rules, or running, waiting, failed, done ones" },
-    .{ "/", "search rule names; enter keeps the search, esc clears it" },
+    .{ "/", "search rule names; enter keeps it, esc while typing clears it" },
     .{ "s", "sort by status, elapsed time, peak memory or name" },
     .{ "", "Steer the launch" },
     .{ "S", "stop the selected rule" },

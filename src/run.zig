@@ -3029,6 +3029,8 @@ const Engine = struct {
             self.setStatus(i, .failed);
             t.reason = "its inputs changed while the launch ran; run it again";
             self.events.emit("task_failed", .{ .rule = r.name, .attempt = t.attempts, .reason = t.reason });
+            self.log.text().writeAll("its inputs changed while the launch ran") catch {};
+            self.say(.failed, i, .{});
             _ = self.st.data.rules.map.swapRemove(r.name);
             self.dirty = true;
         }
@@ -4007,8 +4009,10 @@ const Launch = struct {
 
     fn conclude(self: *Launch, engine: *Engine) !Outcome {
         try engine.recheckInputs();
-        for (engine.tasks, 0..) |t, i| if (t.status == .pending or t.status == .ready)
+        for (engine.tasks, 0..) |*t, i| if (t.status == .pending or t.status == .ready) {
             engine.setStatus(i, if (engine.interrupted) .cancelled else .not_started);
+            if (engine.interrupted) t.reason = after_interrupt;
+        };
         engine.dirty = true;
         try engine.saveState(true);
         try records.Journal.reset(self.gpa, self.rec);

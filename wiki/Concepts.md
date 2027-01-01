@@ -72,7 +72,7 @@ stateDiagram-v2
     [*] --> pending
     pending --> reused: unchanged since its last run
     pending --> waiting: its producers completed
-    pending --> blocked: a producer failed
+    pending --> blocked: a producer failed or was stopped
     waiting --> running: the budget has room
     running --> completed: exit 0 and every output written
     running --> retrying: failed, retries left
@@ -81,15 +81,16 @@ stateDiagram-v2
     running --> stopping: stopped, or the launch stops
     stopping --> cancelled
     waiting --> cancelled: stopped before it started
+    pending --> cancelled: the launch was interrupted
     pending --> not_started: the launch ended first
     waiting --> not_started: the launch ended first
 ```
 
-A **waiting** rule is ready to run but does not fit yet; kanit records what it waited for, such as `threads`, `memory` or a resource group. A **stopping** rule has been sent `SIGTERM` and is given its grace period to end. A launch that stops after a failure leaves the rules it never started `not_started`; one that is interrupted or cancelled marks them `cancelled`. [Running workflows](Running-Workflows.md#failures) describes failures, retries and cancellation.
+A **waiting** rule is ready to run but does not fit yet; kanit records what it waited for, such as `threads`, `memory` or a resource group. A **stopping** rule has been sent `SIGTERM` and is given its grace period to end. A launch that stops after a failure leaves the rules it never started `not_started`. One that is interrupted or cancelled marks them `cancelled`, like the rules it stopped, except that every rule behind a stopped one is `blocked`. [Running workflows](Running-Workflows.md#failures) describes failures, retries and cancellation.
 
 ## Budget and requests
 
-A launch has a **budget**: a number of threads (`--max-threads`, default every online CPU), an amount of memory (`--max-memory`, default three quarters of the machine's memory) and a number of jobs (`--jobs`, default the thread budget). Each rule's **request** reserves threads and memory from the budget while it runs, and a rule starts only when its request fits in what is free.
+A launch has a **budget**: a number of threads (`--max-threads`, default every CPU that kanit may use), an amount of memory (`--max-memory`, default three quarters of the machine's memory, or of what its cgroup allows) and a number of jobs (`--jobs`, default the thread budget). Each rule's **request** reserves threads and memory from the budget while it runs, and a rule starts only when its request fits in what is free.
 
 The request is also a limit. With isolation, the default, each attempt runs in its own cgroup: its threads become a CPU quota, and its memory becomes a hard limit. An attempt that needs more memory than it requested is killed as out of memory, all of its processes together. [Resources and scheduling](Resources-and-Scheduling.md) explains admission, limits and the order in which ready rules start.
 

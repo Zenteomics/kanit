@@ -944,6 +944,7 @@ pub const Log = struct {
     pub fn emit(self: *Log, word: Word, who: Who, f: Figures) void {
         var t = self.now();
         const note = self.detail.written();
+        defer self.detail.clearRetainingCapacity();
         for (&self.sinks, 0..) |*slot, k| {
             self.showing[k] = false;
             const s = &(slot.* orelse continue);

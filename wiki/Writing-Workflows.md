@@ -95,7 +95,7 @@ wrote .../workflow.toml: 3 rules from 2 steps. Next: kanit graph --by step, then
 - In a step without `for_each`, a list element naming a sheet column becomes one element per sample: the report above reads every sample's file.
 - `[samples] defaults = { adapter = "CTGTC" }` gives a column a value for rows that leave it empty, and for every row when the sheet has no such column, so a sheet lists only what differs. An empty cell of a column without a default is refused.
 - Only those names are replaced. Other braces stay as written, so awk's `{print $1}` needs no escaping, and a brace after `$` is always the shell's: `${HOME}` and `${sample}` reach the shell as written; anywhere but `shell` and a service's `command`, an unknown `{name}` is an error, and so is a column used outside a `for_each` step.
-- The workflow is checked as `validate` would before it replaces `workflow.toml`; one that is not valid is left beside it to read, and `workflow.toml` is unchanged.
+- The workflow is checked as `validate` would before it replaces `workflow.toml`; one that is not valid is left beside it as `workflow.toml.prepare-tmp` to read, and `workflow.toml` is unchanged.
 - A pipeline kept apart from its runs: `kanit prepare /path/pipeline.toml --params run.toml` reads the run file's `[workflow]` keys (the run's name), `[params]` (its references and tools) and `[samples]` (its sheet, beside the run file) in place of the template's, and writes `workflow.toml` beside the run file. The template's steps stay one file for every run ([run files](Workflow-Reference.md#run-files)).
 - One template can hold two routes of a step, chosen by a param: give both `[[steps]]` the step's name and outputs, and `enabled = "{star_container}"` on one and `enabled = "{star_host}"` on the other. A run file sets one to `true` and the other to `false`; the step left out writes no rules, and a shared input only it names is left out too ([pipeline templates](Workflow-Reference.md#pipeline-templates)).
 - `kanit prepare --check` prints the rules an edit would add, remove and change, and exits 1 if any, without writing: review it before a long launch.
@@ -212,7 +212,7 @@ Some choices in this script are worth copying:
 
 Four commands read the workflow and run nothing:
 
-- `kanit validate` checks every key, value and path, and the graph, and lists every problem at once with its line. It also notes what is valid but likely a mistake: a shared input or resource group no selected rule uses, a rule without `sample` among rules of its step that have one, a command that reads a variable under its former `WORKZ_` name, or a command that names a file its rule does not declare.
+- `kanit validate` checks every key, value and path, and the graph, and lists every problem at once with its line. It also notes what is valid but likely a mistake: a shared input or resource group no selected rule uses, a rule without `sample` among rules of its step that have one, a command that reads a kanit variable under its former `WORKZ_` name, a command that names a file its rule does not declare, or a declared path that the shell would split or expand and that the command holds without quotes.
 - `kanit validate --inputs` also lists the inputs that no rule writes and that do not exist, and exits 1 if there are any.
 - `kanit graph` shows what the file declares, in layers.
 - `kanit plan --budget` says what would run and whether every rule fits the budget with its shared inputs; `run` refuses a launch in which one does not.
@@ -245,7 +245,7 @@ group disk  max 2
 Questions you can ask it:
 
 - Who writes and who uses a shared input: `kanit graph --users genome`.
-- Why one rule waits for another: `kanit graph --why s1__trim:report` prints the path and the file each rule reads.
+- Why one rule waits for another: `kanit graph --why s1__trim:report` prints the path and the file each rule reads, on a terminal or with `--format text`.
 - What a rule needs, or what needs it: `--focus +report`, `--focus index+`, or `--focus 1+report` for one level.
 - Every file between the rules: `--layer files`; everything at once: `--layer all`.
 
@@ -281,7 +281,7 @@ A request is both a reservation and a limit, so it pays to size it from measurem
 3. Ask kanit what each step used: `kanit report --suggest` prints the largest peak and a suggested request for each step, and `kanit report --bottlenecks` says which requests are far above their peaks ([Reports](Reports.md#request-sizing)).
 4. Apply the suggestions in the template or generator, and run again.
 
-The memory request is a hard limit that counts page cache, and the thread request a CPU quota ([Limits on each attempt](Resources-and-Scheduling.md#limits-on-each-attempt)): size memory for the largest input you expect, and pass `$KANIT_THREADS` to every multithreaded tool.
+The memory request is a hard limit, and the thread request a CPU quota ([Limits on each attempt](Resources-and-Scheduling.md#limits-on-each-attempt)). Page cache counts towards the limit too, but the kernel gives it back before it kills anything. Size memory for the largest input you expect, and pass `$KANIT_THREADS` to every multithreaded tool.
 
 `resources.threads` and `resources.memory` may also be written directly on the rule, and `[defaults]` gives both for rules that set neither. Every rule needs a memory request, from one of these places.
 
@@ -332,10 +332,10 @@ shell = "STAR --runThreadN 8 ..."
 ## Order, retries and time limits
 
 - `priority` (default 0) orders ready rules; higher starts first. Among equal priorities, the rule heading the longest chain of remaining work starts first ([Resources and scheduling](Resources-and-Scheduling.md#which-rule-starts-first)).
-- `retries` runs a failed attempt again, up to that many times. Use it for steps that fail for reasons outside the workflow, such as a busy network share; a deterministic failure fails again.
-- `timeout` (`90s`, `30m`, `2h`, `1h30m`) stops an attempt that runs longer and fails it with `timed out after <N> s`.
+- `retries` runs a failed attempt again, up to that many times. Use it for steps that fail for reasons outside the workflow, such as a busy network share; a deterministic failure fails again. `retry_on` limits the retries to the failures it names, such as `["memory", "timeout"]` ([Running workflows](Running-Workflows.md#failures)).
+- `timeout` (`90s`, `30m`, `2h`, `1h30m`, or plain seconds) stops an attempt that runs longer and fails it with `timed out after <N> s`.
 
-`kanit run --retry N` and `--timeout DURATION` apply to rules that set neither.
+`kanit run --retry N`, `--retry-on LIST` and `--timeout DURATION` apply to the rules that do not set their own.
 
 ## Reuse identical outputs
 

@@ -549,6 +549,7 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !
         if (!std.mem.eql(u8, e.request, k.request)) try w.print("    was: {s}\n    now: {s}\n", .{ e.request, k.request });
         if (!std.mem.eql(u8, e.engine, k.engine)) try w.print("    was: {s}\n    now: {s}\n", .{ e.engine, k.engine });
     }
+    var same_files = e.input_ids.len == r.input_abs.len;
     for (r.input_abs, 0..) |in, n| {
         const now = if (d.key) |k| k.input_ids[n].id else (try ctx.ids.get(in)) orelse {
             try w.print("  input missing: {s}\n", .{in});
@@ -557,6 +558,7 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !
         const was = for (e.input_ids) |x| {
             if (std.mem.eql(u8, x.path, in)) break x.id;
         } else if (e.input_ids.len == 0) ctx.st.data.files.map.get(in) orelse continue else {
+            same_files = false;
             try w.print("  input added: {s}\n", .{in});
             continue;
         };
@@ -566,8 +568,14 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !
         const still = for (r.input_abs) |in| {
             if (std.mem.eql(u8, in, x.path)) break true;
         } else false;
-        if (!still) try w.print("  input removed: {s}\n", .{x.path});
+        if (still) continue;
+        same_files = false;
+        try w.print("  input removed: {s}\n", .{x.path});
     }
+    if (same_files) for (e.input_ids, r.input_abs) |x, in| if (!std.mem.eql(u8, x.path, in)) {
+        try w.writeAll("  inputs in another order\n");
+        break;
+    };
     for (try commands.sinceRun(&ctx.folders, ctx.a, ctx.wf, ctx.g, i, e.attempt, e.finished)) |p|
         try w.print("  undeclared: {s}{s}\n", .{ p.path, if (p.changed) ", changed since it ran" else "" });
     for (ctx.g.parents[i]) |p| if (ds[p].run) try w.print("  producer runs: {s} ({s})\n", .{ ctx.wf.rules[p].name, ds[p].reason });

@@ -2,7 +2,7 @@ kanit compares recorded rule keys and output identities to decide what to reuse.
 
 ## Plan, explain, run
 
-`kanit plan` prints the decision for every selected rule; `kanit explain` shows one rule's key part by part, and takes a file the rule writes as well as its name; `kanit run` acts on the same decisions. A rule is reused only for one reason, `unchanged`. It runs for any of these:
+`kanit plan` prints the decision for every step, and with `--rules` for every rule; `kanit explain` shows one rule's key part by part, and takes a file the rule writes as well as its name; `kanit run` acts on the same decisions. A rule is reused only for one reason, `unchanged`. It runs for any of these:
 
 - `no completed record`: the rule has no retained successful record, for example because it never completed or the dispatch journal marks it unfinished after a crash. A failed rerun can retain an earlier successful record and restore its outputs.
 - `last attempt failed: REASON`: the same, and the rule failed in the newest launch that ran anything.
@@ -23,7 +23,7 @@ When a rule completes, kanit records its key, made of seven parts:
 2. **Environment**: the values of `LANG`, `LC_ALL` and `TZ`, and of every name given with `--pass-env`, and the programs that [`PATH`](#path) finds.
 3. **Request**: threads, memory, resource groups and shared inputs, as written.
 4. **Writes**: the declared outputs, log and benchmark paths, as written.
-5. **Inputs**: the identity of every input file, or its content digest where one is stored, under its path relative to the working directory when inside it ([Moving a project](#moving-a-project)).
+5. **Inputs**: the identity of every input file, or its content digest where one is stored, under its path relative to the working directory when inside it ([Moving a project](#moving-a-project)). The order of the `input` list counts too, so a reordered list runs the rule again.
 6. **Producers**: the key of every rule that produces one of the inputs.
 7. **Engine key**: a number raised only when a change to kanit can change what a rule produces.
 
@@ -44,7 +44,7 @@ rule gc_s1: runs (environment changed: LANG)
     LANG: was 'en_US.UTF-8', now 'C.UTF-8'
 ```
 
-For a list between colons, it names the entries added or removed, or says `same entries in another order`.
+For a list between colons, it names the entries added or removed, or says `same entries in another order`. For the inputs, it lists each file that was added, removed or changed, or says `inputs in another order`.
 
 No other variable is part of the key. Host rules also receive `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and `TERM`, but a change to one of them reruns nothing; name a variable with `--pass-env` to pass it and key it. Everything else stays out of rules ([Running workflows](Running-Workflows.md#what-a-command-sees)).
 
@@ -63,10 +63,10 @@ The engine key is 4. Rebuilding kanit reruns nothing: the executable's own diges
   ```
 
 - A script is a file that starts with `#!` or ends in `.sh`, `.bash`, `.py`, `.R`, `.r`, `.pl`, `.awk`, `.rb`, `.jl` or `.lua`. The command names it by a path, or as a program such as `zcat`, which calls `gzip`.
-- When no command or script of the reused rules names it, `plan` and `run` only note it. Look at that note when a script calls other scripts, because kanit does not read those.
+- When no command or script of the reused rules names a program that moved or is gone, `plan` and `run` only note it. Look at that note when a script calls other scripts, because kanit does not read those.
 - A container rule gets the `PATH` of its image, so yours does not count for it unless you hand it over with `--pass-env PATH`.
 
-A program is the same only in the same folder: the `python3` of a virtual environment is a link to the system's, but finds other packages. A program that is updated in its place is not noticed; declare it as an input if its version matters. An entry that is empty or relative, or a folder that cannot be listed, leaves kanit unable to compare. Then any other difference in `PATH` runs every host rule again.
+A program is the same only in the same folder: the `python3` of a virtual environment is a link to the system's, but finds other packages. What happens inside a folder that stays on `PATH` is not noticed: a program updated, replaced or deleted there reruns nothing. Declare it as an input if its version matters. An entry that is empty or relative, or a folder that cannot be listed, leaves kanit unable to compare. Then any other difference in `PATH` runs every host rule again.
 
 ## File identity
 
@@ -83,14 +83,14 @@ mv ~/runs/rnaseq ~/projects/rnaseq-2026
 kanit plan ~/projects/rnaseq-2026/workflow.toml
 ```
 
-- An absolute path inside the project changes with it: a rule's `shell` that names one, a `PATH` entry under it, or an input written through a symlinked spelling of the project's directory. Write paths inside the project relative to it.
+- An absolute path inside the project still names the old place. A `shell` that holds one has to be edited, and its rule then runs; programs that a `PATH` entry under the project finds are in another folder now; an input written through a symlinked spelling of the project's directory gets another key. Write paths inside the project relative to it.
 - A copy is not a move: `cp`, `rsync` or a move to another file system give every file a new identity. `kanit verify --copied` makes up for that ([Copied folders](#copied-folders)).
 - A shared service's `command` names absolute paths, since it runs in `/tmp`; after a move it must be rewritten, and the rules that join it run again.
 - Containers that a killed launch left behind carry the old path, so `kanit clean` in the new place does not find them; remove them with `podman rm`.
 
 ### Copied folders
 
-After `cp -a`, `rsync -a`, an archive, or a move to another disk, every file has another inode and change time, and kanit would run everything again. Tell it that the folder is a copy:
+After `cp -a`, `rsync -a`, an archive, or a move to another disk, every file has another inode and change time, and kanit would run everything again. `plan` and `run` say so when the files look like copies. Tell kanit that the folder is one:
 
 ```sh
 cp -a ~/runs/rnaseq /archive/rnaseq
@@ -182,7 +182,7 @@ If a digest is stored for the output (a cutoff rule, or `verify --content`) and 
 
 ## Force a rule to run
 
-- `--rerun-rule RULE` (repeatable) runs the named rules even when they are reusable. Their consumers follow when the new outputs differ; with `cutoff = true`, identical bytes keep them reused. Use it after fixing a tool the key cannot see, such as a binary updated in place.
+- `--rerun-rule RULE` (repeatable) runs the named rules even when they are reusable. Their consumers follow, even when the new outputs are the same bytes; only a rule with `cutoff = true` leaves them reused then. Use it after fixing a tool the key cannot see, such as a binary updated in place.
 - `--rerun` runs every selected rule.
 
 Both work with `plan` and `explain` too, so you can see the effect first. Combine them with `--target RULE` to limit the launch to a rule and the rules it depends on.
@@ -196,7 +196,7 @@ kanit plan --from ../v1
 kanit run --from ../v1
 ```
 
-Here the script of one step changed between the two folders (path shortened):
+Here the script of one step changed between the two folders (`plan --rules`, path shortened):
 
 ```text
 STEP    SAMPLE  DECISION  WHY
@@ -290,7 +290,7 @@ Restoration depends on successful filesystem operations; it is not an atomic rol
 4 outputs checked by content, 4 digests stored: all match
 ```
 
-Differences are listed as `missing`, `changed` or `content`, and the exit status is 1. Stored digests let a later launch accept an output whose identity changed but whose bytes did not.
+Differences are listed as `missing`, `changed`, `content` or `unrecorded`, for an output whose identity was never recorded, and the exit status is 1. A [removed intermediate](#removed-intermediates) is listed as `removed` and is no difference. Stored digests let a later launch accept an output whose identity changed but whose bytes did not.
 
 ## Resume after a crash
 

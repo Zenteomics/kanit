@@ -6,6 +6,15 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- **Sorting** (`watch`): pressing `s` a fourth time goes back to sorting by status. Since 0.3.0 it ended the view with an error.
+- **Notes in the run log** (`run`): the row of a completed rule no longer repeats the note of an earlier row, such as how long another rule waited or that another one failed. Only 0.9.5 did this.
+- **Rules that never started** (`watch`): once the launch has ended, they are shown and counted as not started. Before, they stayed on `WAIT`. `summary.json` gives those of an interrupted launch a reason.
+- **Inputs changed during a run** (`run`): the rule gets a `FAIL` row in the run log. Before, its last row said `DONE`, and only the summary named the failure.
+- **Reordered inputs** (`explain`): it says when only the order of a rule's `input` list changed. Before, it said that the inputs changed without naming anything.
+- **Newer records** (`report`): a record that a newer kanit wrote is named as such. Before, it was called invalid JSON.
+
 ## [0.9.5] - 2027-01-01
 
 Failed launches are easier to read: kanit quotes the errors of your tools as a terminal shows them, and a blocked rule names the failure behind it. Workflows and records of 0.9.0 to 0.9.4 work as they are, and no rule runs again because of the update.

@@ -775,6 +775,32 @@ test "[unit] - [plan]: a changed command reruns its rule and the consumers after
     try testing.expectEqualStrings("reuse a  (unchanged)\nrun   b  (command changed)\nrun   c  (producer b runs)\n2 to run, 1 to reuse\n", try planText(a, &changed, &gc, &st, env_plain, &.{}, false));
 }
 
+test "[unit] - [plan]: explain says when only the order of the inputs changed" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try writeFiles(&s, &.{ "x.txt", "y.txt", "a.txt" });
+    const rule = "[[rules]]\nname = \"a\"\ninput = [{s}]\noutput = [\"a.txt\"]\nshell = \"true\"\nmemory = \"1M\"\n";
+    var problem: workflow.Problem = .{};
+    var wf = try loadText(&s, head ++ std.fmt.comptimePrint(rule, .{"\"x.txt\", \"y.txt\""}), &problem);
+    defer wf.deinit();
+    var g = try kanit.graph.build(testing.allocator, &wf, &problem);
+    defer g.deinit();
+    var st = try state.load(testing.allocator, s.path);
+    defer st.deinit();
+    _ = try record(a, &wf, &g, &st, env_plain);
+    var swapped = try loadText(&s, head ++ std.fmt.comptimePrint(rule, .{"\"y.txt\", \"x.txt\""}), &problem);
+    defer swapped.deinit();
+    var gs = try kanit.graph.build(testing.allocator, &swapped, &problem);
+    defer gs.deinit();
+
+    const said = "  inputs in another order\n";
+    try testing.expect(std.mem.indexOf(u8, try explainText(a, &wf, &g, &st, env_plain, "a"), said) == null);
+    try testing.expect(std.mem.endsWith(u8, try explainText(a, &swapped, &gs, &st, env_plain, "a"), said));
+}
+
 test "[unit] - [plan]: a rerun request runs the rule and the consumers after it" {
     var s = try Scratch.init();
     defer s.deinit();

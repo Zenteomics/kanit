@@ -712,8 +712,8 @@ new failure
 rc=$?
 check "a failure stops the run with status 1, names the exit status under the column header even with -q, and keeps stderr" '[ $rc = 1 ] && [ "$(status_of s1.json failed)" = 1 ] && [ "$(status_of s1.json blocked)" = 1 ] && head -1 err1.txt | grep -q "^TIME  " && grep -qE "FAIL +bad .*  exit 3$" err1.txt && grep -q boom "$(last_launch)/attempts/bad/001/stderr.log"'
 check "the summary lists each failed and blocked rule with its reason" 'jq -e "[.failures[] | [.rule, .status, .reason]] == [[\"bad\", \"failed\", \"exited with status 3: boom\"], [\"child\", \"blocked\", \"it needs a rule that did not complete\"]] and (.failures[0].stderr | endswith(\"/attempts/bad/001/stderr.log\"))" s1.json > /dev/null'
-"$kanit" run wf.toml "${iso[@]}" -k -q --json > s2.json
-check "--keep-going completes independent rules" '[ "$(status_of s2.json completed)" = 1 ] && [ -f slow.txt ]'
+"$kanit" run wf.toml "${iso[@]}" -k --json > s2.json 2> err2.txt
+check "--keep-going completes independent rules, whose rows carry no note of the failure" '[ "$(status_of s2.json completed)" = 1 ] && [ -f slow.txt ] && grep -q "BLOCK .*after bad failed" err2.txt && grep -q "DONE .*slow" err2.txt && ! grep "DONE .*slow" err2.txt | grep -q after'
 
 new retry-on
 { header retry-on
@@ -1447,8 +1447,8 @@ echo x > in.txt
   rule reader '["in.txt"]' '["r.txt"]' '"cat in.txt > r.txt"' 'priority = 10'
   rule writer '[]' '["w.txt"]' '"sleep 0.2; echo y >> in.txt; touch w.txt"'
 } > wf.toml
-"$kanit" run wf.toml "${iso[@]}" -q --json > s.json 2> err.txt
-check "an input changed during the run fails the launch" 'jq -e ".error | test(\"changed during the run\")" s.json > /dev/null'
+"$kanit" run wf.toml "${iso[@]}" --json > s.json 2> err.txt
+check "an input changed during the run fails the launch, and the log has a row for the rule" 'jq -e ".error | test(\"changed during the run\")" s.json > /dev/null && grep -qE "1/2  FAIL +reader .*its inputs changed while the launch ran$" err.txt'
 
 new environment
 { header environment
@@ -1700,6 +1700,10 @@ check "run opens with its launch, plan, budget and records, and launch.log under
 "$kanit" plan wf.toml --json > plan.json
 "$kanit" status -d . --history 2 --json > history.json
 check "run and status print text wherever their output goes, and JSON only with --json" 'grep -qE "^ +failed +1 of 2 rules done in " text.txt && ! grep -q "{" text.txt && grep -qE "^ +failed +1 of 2 rules done in " status.txt && ! grep -q "{" status.txt && jq -e ".status == \"failed\"" status.json > /dev/null && jq -e ".rules | length == 2" plan.json > /dev/null && jq -e "length == 2 and .[0].failed == 1" history.json > /dev/null'
+sed -i 's/"v": *1,/"v": 99,/' .kanit/latest/attempts/bad/001/record.json
+"$kanit" report -d . > newer.tsv 2> newer.txt
+rc=$?
+check "report leaves out a record that a newer kanit wrote, and names it" '[ $rc = 1 ] && grep -q "/bad/001/record.json is not valid JSON or comes from a newer kanit" newer.txt && [ "$(wc -l < newer.tsv)" = 1 ]'
 fi
 
 # --- Terminal ---

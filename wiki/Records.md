@@ -48,7 +48,7 @@ A launch directory is named by its UTC start time to the millisecond and four ra
 
 `state.json` is the memory of the working directory: kanit reads it, with `state.log`, at the start of every launch to decide what to reuse, and rewrites it, atomically, when a launch ends. It is one line of JSON with a `format_version` and these fields:
 
-- `rules`: for each completed rule, its key and the seven parts it was made from, its outputs with their identities and digests (`path`, `id`, `sha256`), its attempt directory, finish time and wall time.
+- `rules`: for each completed rule, its key and the seven parts it was made from, its outputs with their identities and digests (`path`, `id`, `sha256`), the identities of its inputs (`input_ids`), its attempt directory, finish time and wall time.
 - `files`: the last recorded identity of every input and output path, which `explain` compares against.
 - `manifest`: the digests of input-manifest files, with the identity each was hashed at.
 - `envs`: the keyed environment of each recorded rule, for `explain` to name what changed.
@@ -207,14 +207,14 @@ Rule events:
 
 - `task_waiting`: `rule`, `reason`, `threads`, `memory_mib`.
 - `task_started`: `rule`, `attempt`, `pid`, `cgroup`, `directory`, `threads`, `memory_mib`, `waited_s`, `shared` (the shared inputs it holds).
-- `task_finished`: `rule`, `attempt`, `status`, `wall_s`; then `cpu_s`, `maxrss_kib` and `memory_peak` for a completed attempt, or `reason`, `exit_code` and `signal` for a failed or cancelled one. A rule cancelled before its attempt started has only `rule`, a null `attempt`, `status` `cancelled` and `reason`, and an attempt that could not start has `rule`, `attempt`, `status` `failed` and `reason`.
+- `task_finished`: `rule`, `attempt`, `status`, `wall_s`; then `cpu_s`, `maxrss_kib` and `memory_peak` for a completed attempt, or `reason`, `exit_code` and `signal` for a failed or cancelled one. A rule cancelled before its attempt started has only `rule`, a null `attempt`, `status` `cancelled` and `reason`, and an attempt that could not start has `rule`, `attempt`, `status` `failed` and `reason`. Rules that an interrupt or `kanit control cancel` keeps from starting get no event; `summary.json` counts them as `cancelled` and lists them with that reason.
 - `task_retry`: `rule`, `next_attempt`, `memory_mib` (the next attempt's memory, doubled after an out-of-memory kill).
 - `task_failed`: `rule`, `attempt` and `reason`, for a rule that failed outside a `task_finished`: before an attempt started (`attempt` null, such as a missing input), while its attempt was set up, or after its attempt completed when its inputs changed during the run. A command that fails is reported by `task_finished` alone.
 - `task_blocked`, `task_reused`, `task_cancelling`: `rule`. `task_reused` has `taken` `true` when the result came from another run folder in this launch.
 - `task_timeout`: `rule`, `attempt`.
 - `output_preserved`: `rule`, `path`, `moved_to`, `bytes`.
 - `output_restored`: `rule`, `path`, `moved_from`, `bytes`, for an earlier output put back after an attempt that did not complete, or that only checked an up-to-date rule's reads.
-- `undeclared_read`: `rule`, `path`, in a run with `--check-reads`: a file under the working directory the rule read without declaring it.
+- `undeclared_read`: `rule`, `path`, in a run with `--check-reads`: a file under the working directory the rule read without declaring it. A launch with such reads ends as `failed`, with exit status 1.
 - `output_failed`: `rule`, `path`, `moved_to`, `bytes`, for what an attempt that did not complete left at an output path, moved into its `failed/`.
 - `output_changed`, `output_identity_refreshed`: `rule`, `path`.
 - `undeclared_changed`: `rule`, `path`: a rule expected to be reused, and a file its command names that changed since it ran and that the rule does not declare.

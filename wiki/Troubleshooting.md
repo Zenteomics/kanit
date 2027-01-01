@@ -61,7 +61,7 @@ kanit: workflow.toml: 4 problems
 
 - `cannot read input DIR: DIR/LINK is a symlink to a directory; declare the directory it names as an input of its own`: A directory input holds a symlink to a directory, whose contents kanit would not see. Declare the linked directory as an input too, or name the inputs below the link explicitly.
 
-- `rule NAME must declare memory` and `rule NAME: invalid memory 'TEXT'`: Every rule needs a memory request, as a string such as `"512M"` or `"4G"`, on the rule, in its resources or in `[defaults]`. A size is digits and a unit, without a sign or `_`. `defaults: invalid memory 'TEXT'` is the same for the default, which is checked even when every rule sets its own.
+- `rule NAME must declare memory` and `rule NAME: invalid memory 'TEXT'`: Every rule needs a memory request, as a string such as `"512M"` or `"4G"`, on the rule, in its resources or in `[defaults]`. A size is digits and a unit, `K`, `M`, `G` or `T`, without a sign or `_`; digits alone count MiB. `defaults: invalid memory 'TEXT'` is the same for the default, which is checked even when every rule sets its own.
 
 - `rule NAME uses undeclared resource group 'G'`, `rule NAME uses undeclared shared input 'S'` (with `; did you mean 'X'?` when a declared one is close): Declare the group under `[resource_groups.G]` or the input under `[shared.S]`, or fix the name.
 
@@ -71,7 +71,7 @@ kanit: workflow.toml: 4 problems
 
 - `step NAME: input must be a list of paths` (or `output`): A template step writes `input` and `output` as lists, such as `input = ["in.txt"]`.
 
-- `PATH is not valid JSON`: A record in `.kanit/` is damaged, so the command leaves it out, names it, and exits 1. A `summary.json` that cannot be read leaves the launch's result unknown; its events and attempt records remain.
+- `PATH is not valid JSON or comes from a newer kanit`: A record in `.kanit/` is damaged, or a later version wrote it, so the command leaves it out, names it, and exits 1. Without a readable `summary.json`, `kanit status` still describes the launch from its events, but `kanit status --json` has nothing to print.
 
 - `rule NAME lists shared input 'S' twice`: A shared input is held and counted once for a rule. List it once.
 
@@ -101,7 +101,7 @@ A refused launch stops before any rule runs. It still leaves a launch directory 
 
 - `output of completed rule NAME changed since it was recorded: PATH`: A recorded output was changed outside kanit, and kanit will not overwrite it silently. Run the rule again with `--rerun-rule NAME`, which keeps the changed bytes in `previous/`, or restore the file ([Changed outputs](Reuse-and-Resume.md#changed-outputs)). The launch exits with status 1.
 
-- `input does not match its manifest digest: PATH` and `input manifest file is missing: PATH`: An input differs from the input manifest. Fix the input or the manifest. The launch exits with status 1.
+- `input does not match its manifest digest: PATH`, `input manifest file is missing: PATH` and `invalid input manifest entry PATH`, then `inputs do not match the input manifest`: An input differs from the input manifest, or an entry is not an absolute path with a `sha256:` digest. Fix the input or the manifest. The launch exits with status 1.
 
 - `cannot read input manifest PATH: ...` or `input manifest PATH must be a JSON object of absolute paths`, then `the input manifest cannot be used`: The file given with `--input-manifest` is missing or not a manifest. The launch exits with status 2.
 
@@ -109,7 +109,7 @@ A refused launch stops before any rule runs. It still leaves a launch directory 
 
 ## Rules that fail
 
-The run log names a failure's reason in a few words, quotes the last lines of its standard error, and names the `kanit logs` command that prints its output; the attempt's record, `kanit status` and the summary keep the reasons below. `kanit logs NAME` or `kanit logs STEP/SAMPLE` prints the attempt's output, and `kanit status` lists every failed rule of the newest launch.
+The run log names a failure's reason in a few words, quotes the last lines of its standard error, and names the `kanit logs` command that prints its output; the attempt's record, `kanit status` and the summary keep the reasons below. `kanit logs NAME` or `kanit logs STEP/SAMPLE` prints the attempt's output. `kanit status` lists the rules that failed in the newest launch, up to five; `kanit report` has a row for every attempt.
 
 - `exited with status N: LINE` (in the log, `exit N`, with the time under `TOOK`): The command failed, and LINE is the last line of its standard error, which usually says why; `kanit logs NAME` prints the rest. A tool that writes its errors to a log of its own, such as STAR's `Log.out`, can name that log in `diagnostics` ([Writing workflows](Writing-Workflows.md#diagnostics)); then its last line is quoted when standard error is empty, and its tail is kept with the attempt.
 
@@ -117,9 +117,9 @@ The run log names a failure's reason in a few words, quotes the last lines of it
 
 - `timed out after TIME`: The attempt ran longer than its `timeout` or `--timeout`. Raise the limit, or find out why the command hangs.
 
-- `exited 0 without output PATH`: The command succeeded but did not write a declared output; often a typo in the command or the declaration, or a tool that names its output differently. Paths are case-sensitive.
+- `exited 0 without output PATH`: The command succeeded but did not write a declared output; often a typo in the command or the declaration, or a tool that names its output differently. Paths are case-sensitive. `exited 0, but its output PATH is not a regular file` follows a command that left a folder, a link or a pipe there.
 
-- `killed by signal N` (in the log, the signal's name, such as `killed by SIGSEGV after TIME`): Something outside kanit killed the command, or, without isolation, the system's out-of-memory killer did.
+- `killed by signal N` (in the log, the signal's name, such as `killed by SIGSEGV`, with the time under `TOOK`): Something outside kanit killed the command, or, without isolation, the system's out-of-memory killer did.
 
 - `status 125: the container engine failed, or the command exited 125: ...`: Podman could not start the container, or the command itself exited 125. The quoted line says which.
 
@@ -131,7 +131,9 @@ The run log names a failure's reason in a few words, quotes the last lines of it
 
 - `it needs a rule that did not complete`: The rule is blocked because a rule it depends on failed. Fix that one; with `--keep-going`, the rest of the launch ran on.
 
-- `inputs of rule NAME changed during the run`: Something modified a rule's input while the launch ran, so the rule's result cannot be trusted and it is not recorded as completed. Find what writes into the inputs, and run again.
+- `stopped after NAME failed`, and rules counted as `not started`: Without `--keep-going`, the first failure stops the rules that still run and starts no more. Fix NAME and run again; what completed is reused.
+
+- `inputs of rule NAME changed during the run`, with the reason `its inputs changed while the launch ran; run it again` for the rule: Something modified a rule's input while the launch ran, so the rule's result cannot be trusted and it is not recorded as completed. Find what writes into the inputs, and run again.
 
 ## Rules that wait
 
@@ -144,6 +146,8 @@ When rules wait long but do start, `kanit report --bottlenecks` shows what they 
 `plan` gives the reason, and `explain` the detail.
 
 - `environment changed: NAME` or `PATH finds another NAME`: The shell differs from the one of the launch that recorded the rule, for example after activating another environment. `explain` shows what differs. Run kanit from a shell with the same environment, or let the rules run.
+
+- `note: PATH finds other programs than when the reused rules ran: ...`: The programs moved, but no reused rule names them, so nothing runs again. If a tool calls one of them by itself, run its rule with `--rerun-rule NAME`.
 
 - `inputs changed` when the bytes are the same: A file was touched, copied or rewritten with the same content, which changes its identity. Use `cutoff = true` on the rule that produces it, or an [input manifest](Reuse-and-Resume.md#input-manifests) for external files.
 

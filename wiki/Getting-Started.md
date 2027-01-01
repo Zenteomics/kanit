@@ -241,7 +241,16 @@ TIME      RULES  STATUS  STEP        TOOK             MEMORY      CPU  NOTE
 05:17:25    3/4  DONE    gc_s2       4 ms        - /  64 MiB    - / 1
 05:17:25    3/4  START   summary                 - /  64 MiB    - / 1
 05:17:25    4/4  DONE    summary     6 ms        - /  64 MiB    - / 1
+          completed    4 of 4 rules done in 0.5 s: 2 reused
+          steps        gc       ✓ 3 of 3 done
+                       summary  ✓ 1 of 1 done
+          slowest      summary 6 ms   gc_s2 4 ms
+          records      .kanit/latest/   log launch.log   page report.html
+          previous     33 B of earlier outputs; kanit clean --previous removes them
+          next         kanit report --bottlenecks   what limited this launch
 ```
+
+The two outputs that were written again replaced earlier ones, which kanit keeps in the attempt's `previous/` folder until you remove them.
 
 ## Look at what happened
 

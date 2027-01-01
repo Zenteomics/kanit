@@ -184,6 +184,10 @@ test "[unit] - [watch]: the list holds every selected rule, and searches and sor
     try testing.expect(!ui.typing);
     ui.key(.{ .char = 's' }, &rows, 10);
     try testing.expectEqual(tui.Sort.elapsed, ui.sort);
+    for ([_]tui.Sort{ .memory, .name, .status, .elapsed }) |next| {
+        ui.key(.{ .char = 's' }, &rows, 10);
+        try testing.expectEqual(next, ui.sort);
+    }
     ui.key(.down, &rows, 10);
     ui.key(.{ .char = 'S' }, &rows, 10);
     try testing.expectEqualStrings("stop", ui.action.?.cmd);
@@ -651,10 +655,10 @@ test "[failure] - [watch]: the text view of a running launch whose events cannot
     try testing.expect(std.mem.indexOf(u8, text, "1 line of events.jsonl could not be read and is left out") != null);
 }
 
-test "[unit] - [watch]: in an ended launch, the wait of a rule that never started stops at the launch's end" {
+test "[unit] - [watch]: an ended launch has rules not started, none waiting, and their wait stops at its end" {
     var s = try Scratch.init();
     defer s.deinit();
-    _ = try s.file("events.jsonl", event("00", "\"event\":\"launch_started\",\"selected\":1,\"rules\":[\"late\"]") ++
+    _ = try s.file("events.jsonl", event("00", "\"event\":\"launch_started\",\"selected\":2,\"rules\":[\"late\",\"later\"]") ++
         event("01", "\"event\":\"task_waiting\",\"rule\":\"late\",\"reason\":\"jobs\"") ++
         event("04", "\"event\":\"launch_finished\",\"status\":\"interrupted\""));
     var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
@@ -664,11 +668,13 @@ test "[unit] - [watch]: in an ended launch, the wait of a rule that never starte
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     try kanit.tui.snapshot(testing.allocator, &out.writer, &t, &.{}, 100, false, &kanit.log.ascii, hour_later);
-    try testing.expect(std.mem.endsWith(u8, out.written(), "for jobs, 3.0 s\n"));
+    try testing.expect(std.mem.indexOf(u8, out.written(), "not started, waited 3.0 s for jobs\n") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "0 of 2 done   2 not started\n") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "WAIT") == null);
     var ui: kanit.tui.Ui = .{};
     out.clearRetainingCapacity();
     try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 12, hour_later, false);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "for jobs, 3.0 s") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "waited 3.0 s for jobs") != null);
 }
 
 test "[unit] - [watch]: a blocked rule names the failure behind it, and an input that never started only when nothing failed" {
@@ -1026,6 +1032,18 @@ test "[unit] - [log]: a rule's event is one row of the table: a status tag, its 
     try expectText("03:18:59   1/10  DONE    fastp  trim   S1        3.9 s   1.0 GiB /  2.4 GiB  0.9 / 1\n", log.line, .{ plain_style, "03:18:59", 1, .completed, log.Who{ .step = "trim", .sample = "S1", .tool = "fastp" }, log.Figures{ .took_s = 3.9, .used_mib = 1024, .request_mib = 2500, .cores = 0.9, .threads = 1 }, "" });
     try expectText("03:19:00   3/10  DONE    awk    count  S1        12 ms         - /  256 MiB    - / 1\n", log.line, .{ plain_style, "03:19:00", 3, .completed, log.Who{ .step = "count", .sample = "S1", .tool = "awk" }, log.Figures{ .took_s = 0.012, .request_mib = 256, .threads = 1 }, "" });
     try expectText("03:19:04   4/10  FAIL    star   align  S2        0.5 s   261 MiB /  512 MiB  0.8 / 2  exit 2\n", log.line, .{ plain_style, "03:19:04", 4, .failed, log.Who{ .step = "align", .sample = "S2", .tool = "star" }, log.Figures{ .took_s = 0.5, .used_mib = 261, .request_mib = 512, .cores = 0.8, .threads = 2 }, "exit 2" });
+}
+
+test "[unit] - [log]: a row's note is gone with the row, so the next one starts without it" {
+    var l = log.Log.init(testing.allocator, .{});
+    defer l.deinit();
+    l.sinks[0] = .{ .fd = -1, .style = .{ .table = log.Table.of(2, .{ .step = 5, .sample = 0 }, &.{64}, 1) }, .level = .verbose, .terminal = false };
+    l.text().writeAll("after bad failed") catch unreachable;
+    l.emit(.blocked, .{ .step = "child" }, .{});
+    l.emit(.completed, .{ .step = "slow" }, .{});
+    const rows = l.sinks[0].?.pending.items;
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, rows, "after bad failed"));
+    try testing.expect(std.mem.indexOf(u8, rows, "slow").? > std.mem.indexOf(u8, rows, "after bad failed").?);
 }
 
 test "[unit] - [log]: a blocked rule leaves the figures blank and keeps the note in its column" {

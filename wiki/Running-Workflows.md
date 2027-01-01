@@ -80,12 +80,12 @@ TIME      RULES  STATUS  TOOL   STEP    SAMPLE     TOOK               MEMORY    
 | `DONE`  | `completed` | the rule completed      |
 | `RETRY` | `retrying`  | another attempt follows |
 | `FAIL`  | `failed`    | its last attempt failed |
-| `BLOCK` | `blocked`   | a rule it needs failed  |
+| `BLOCK` | `blocked`   | a rule it needs failed or was stopped |
 | `STOP`  | `cancelled` | stopped before it ended |
 | `INFO`  |             | a shared input, a command or the counts |
 | `WARN`  |             | a problem that does not stop the launch |
 
-- `kanit status`, `kanit watch`, `--json` and the records name a rule's statuses; the tags are for the log. The summary counts the rules done, reused, failed, blocked and stopped; `--json` and the records call stopped rules `cancelled`.
+- `kanit status`, `kanit watch`, `--json` and the records name a rule's statuses; the tags are for the log. The summary counts the rules done, reused, failed, blocked, stopped and not started; `--json` and the records call stopped rules `cancelled`, and after an interrupt those not started as well.
 - A `START` row shows the rule's request, and its note says how long the rule waited for room or which attempt it is.
 - A failure names its reason in its note (`exit 2`, `timed out after 2h 00m`, `out of memory`, `killed by SIGSEGV`), quotes the last lines of its standard error or kept diagnostics, and names the command that shows its whole output. Rules that a failure blocks are reported once for that failure.
 - An `INFO` row names a shared input in `STEP` when it loads, is ready, restarts or fails, the rule a `kanit control` command was for, or an interrupt. A `WARN` row names the rule it concerns, if any.
@@ -140,7 +140,7 @@ If the engine itself is killed, the process holding its network namespace detect
 
 ## Failures
 
-An attempt fails when its command exits with a non-zero status, is killed, runs out of memory, runs past its timeout, or exits 0 without writing a declared output. With `--keep-going`, four such failures look like this on a terminal:
+An attempt fails when its command exits with a non-zero status, is killed, runs out of memory, runs past its timeout, or exits 0 without writing a declared output. It also fails when it cannot be started, or when its log or benchmark file cannot be written. With `--keep-going`, four such failures look like this on a terminal:
 
 ```text
 kanit 0.9.5   failures   launch 20261108T121728.669-4d10cd11
@@ -194,7 +194,7 @@ A rule whose results were up to date gets its earlier outputs back after the che
 
 ## Interrupts
 
-`Ctrl-C` (or `SIGTERM`, or `SIGHUP`) stops the launch gracefully: running attempts get `SIGTERM` and the grace period, and no new rule starts. A second interrupt, at least a second after the first, kills them at once. After `kanit control cancel`, which stops the launch the same way, the first interrupt keeps the grace period and the second kills. The launch ends with status `interrupted` and exit status 130; rules that had not started are `cancelled`.
+`Ctrl-C` (or `SIGTERM`, or `SIGHUP`) stops the launch gracefully: running attempts get `SIGTERM` and the grace period, and no new rule starts. A second interrupt, at least a second after the first, kills them at once. After `kanit control cancel`, which stops the launch the same way, the first interrupt keeps the grace period and the second kills. The launch ends with status `interrupted` and exit status 130. Rules that had not started are `cancelled` in the records and `not started` in the printed summary; those behind a stopped rule are `blocked`.
 
 A launch started with `nohup kanit run ... &` goes on when its terminal closes: a `SIGHUP` that was ignored when kanit started stays ignored. Follow it with `kanit watch`, wait for its end with `kanit wait`, and stop it with `kanit control cancel`.
 

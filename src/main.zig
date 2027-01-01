@@ -46,6 +46,11 @@ fn stateFailed(c: Ctx, err: anyerror, root: []const u8) !Exit {
     return failed("{s}", .{why});
 }
 
+fn leftOut(paths: []const []const u8) Exit {
+    for (paths) |p| std.debug.print("kanit: {s} is not valid JSON or comes from a newer kanit; the report leaves it out\n", .{p});
+    return if (paths.len > 0) .failed else .ok;
+}
+
 fn unreadable(err: anyerror, ids: *const state.Identities) !Exit {
     if (err == error.Unreadable) return fail("{s}", .{ids.problem});
     return err;
@@ -1009,8 +1014,7 @@ fn cmdReport(c: Ctx, args: []const [:0]const u8) !Exit {
     if (kind == .html) if (output) |path| {
         var unread: std.ArrayList([]const u8) = .empty;
         kanit.html.writeFile(c.gpa, c.a, path, dir, &unread) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
-        for (unread.items) |p| std.debug.print("kanit: {s} is not valid JSON; the report leaves it out\n", .{p});
-        return if (unread.items.len > 0) .failed else .ok;
+        return leftOut(unread.items);
     };
     var text: std.Io.Writer.Allocating = .init(c.gpa);
     defer text.deinit();
@@ -1035,8 +1039,7 @@ fn cmdReport(c: Ctx, args: []const [:0]const u8) !Exit {
             if (rows.len == 0 and unread.items.len == 0) try noAttempts(c, rec, dir, launch == null);
         },
     }
-    for (unread.items) |p| std.debug.print("kanit: {s} is not valid JSON; the report leaves it out\n", .{p});
-    const done: Exit = if (unread.items.len > 0) .failed else .ok;
+    const done = leftOut(unread.items);
     if (output) |path| {
         sys.writeFileReplace(c.gpa, path, text.written()) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
         return done;

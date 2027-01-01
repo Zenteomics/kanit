@@ -107,7 +107,7 @@ shared = ["genome"]
 
 | Key   | Type    | Default  | Meaning                  |
 | ----- | ------- | -------- | ------------------------ |
-| `max` | integer | required | capacity, 1 to 1,000,000 |
+| `max` | integer | required | capacity, at least 1     |
 
 A rule takes units with `groups = { NAME = count }` in its resources; a count must be between 1 and the group's `max`. See [Resource groups](Resources-and-Scheduling.md#resource-groups).
 
@@ -170,7 +170,7 @@ An entry with `container` is a service:
 | `resources`    | table       | none                   | the request, below                   |
 
 - Every rule needs a memory request: `memory`, in `resources`, or in `[defaults]`.
-- `priority` is between -1,000,000 and 1,000,000.
+- `priority` is any integer; negative ones start after the default, 0.
 - `memory_max` cannot be below `memory`.
 - `output`, `log` and `benchmark` are relative paths inside the working directory, without `..` and outside `.kanit/`. Each names a file, not a directory. If an output already exists, it must be a regular file. `input` paths may lie anywhere.
 - A path one rule writes as a file cannot be a directory that another output, log, benchmark or workdir lies in, and two logs or benchmarks cannot be hard links to one file.
@@ -182,7 +182,7 @@ An entry with `container` is a service:
 - An input that reaches another rule's output, or a directory it writes into, through a symlink is an error: declare the output's own path, so the dependency is visible.
 - An input whose `..` follows a symlink, such as `link/../file` where `link` points into another directory, is an error: the program would read another file than the path spells. Write the path without `..`.
 - `workdir` is a directory below the working directory, made before each attempt. `links` needs a `workdir`, and each link points at one of the rule's inputs; link names are plain file names, and a link cannot stand where a rule writes its output, log or benchmark, since writing there would change the input.
-- `mounts` needs a `container`. Each source is also an input of the rule, a local path without `:` or `,`. Targets are absolute paths in the image other than `/`, without `..`, `:` or `,`.
+- `mounts` needs a `container`. Each source is also an input of the rule, a local path. Targets are absolute paths in the image other than `/`, without `..`.
 - `step`, `sample`, `category` and `tool` are UTF-8 labels of 1 to 200 characters without control characters. They are not part of the rule key, so changing one reruns nothing. [Concepts](Concepts.md#steps-samples-categories-and-tools) defines them and says how undeclared ones are derived.
 
 ## [rules.resources]
@@ -216,7 +216,7 @@ The file `kanit prepare` reads ([Writing workflows](Writing-Workflows.md#prepare
 | `[[steps]]`    | `enabled`  | bool   | `false`: the step writes no rules          |
 | `[[steps]]`    | rule keys  |        | as in `[[rules]]`                          |
 
-- `[samples]` takes `sheet` or `names`, not both. Either lists at least one sample. The sheet has a header line with a `sample` column; each row has every column filled, except a column `defaults` names (`defaults = { adapter = "CTGTC", umi = "" }`): its empty cells take the default, and a column the sheet lacks takes it on every row. A default is a string, may be empty, and cannot name `sample` or a placeholder. Empty lines and lines starting with `#` are skipped, and a UTF-8 byte order mark at the start is ignored. In a CSV sheet, a field in double quotes may hold commas, and `""` in it is one quote; a quoted field ends on its line. Sample names follow the [rules for names](#conventions).
+- `[samples]` takes `sheet` or `names`, not both. Either lists at least one sample. The sheet has a header line with a `sample` column; each row has every column filled, except a column `defaults` names (`defaults = { adapter = "CTGTC", umi = "" }`): its empty cells take the default, and a column the sheet lacks takes it on every row. A default is a string, taken as written, and may be empty; it cannot be given for `sample` or for a column named like a placeholder. Empty lines and lines starting with `#` are skipped, and a UTF-8 byte order mark at the start is ignored. In a CSV sheet, a field in double quotes may hold commas, and `""` in it is one quote; a quoted field ends on its line. Sample names follow the [rules for names](#conventions).
 - A step takes every `[[rules]]` key except `step` and `sample`, which `prepare` sets, and `name`, which names the step. A template has no `[[rules]]`: a step without `for_each` is one rule.
 - `{name}` takes, in order: the row's column (in a `for_each` step), a param, `{step}`, and in `shell` `{input}`, `{output}` and `{threads}`. The keys of a table, such as the names in `links`, are filled the same way. `{threads}` becomes `${KANIT_THREADS}`, which expands when the rule runs to the threads it gets, a `--threads` override included. In `shell`, `version` and a service's `command`, `{name:q}` is the value quoted as one shell word (in single quotes unless every character is a letter, digit or one of `_-./:=@%+,`), `{input:q}` and `{output:q}` quote each path, and `{threads:q}` is `${KANIT_THREADS}`; `:q` anywhere else is an error. A param may not share a column's name, and neither may be named `step`, `input`, `output` or `threads`, which `prepare` fills itself.
 - `enabled` is `true`, `false`, or a string that is one of them once its params are filled, such as `enabled = "{use_starz}"`; anything else is an error, and so is a sample-sheet column, since a step writes rules for every sample or none. A step without it is enabled. A step whose `enabled` is false writes no rules and its params need no values, so two steps, the routes of one step, may share a name and outputs while one of them is enabled. A `[shared.NAME]` that only such steps name is left out, and is not filled from params. The workflow's opening comment and `prepare`'s output name the steps left out.
@@ -241,6 +241,6 @@ The file `kanit prepare TEMPLATE --params FILE` reads beside a template, so one 
 `kanit validate` checks everything above and the graph: every key, every value, every name, unique outputs, and the absence of cycles. Some things are checked only when a launch starts, because they depend on the machine and the files, and only for the selected rules:
 
 - An input that no rule produces must exist; otherwise `kanit run` refuses with `missing input of rule NAME: PATH`, naming the directory input paths are relative to, and `kanit plan` shows `input missing: PATH`.
-- The path of every shared file input that no rule of the launch writes must exist and be readable; otherwise `kanit run` refuses with `shared input NAME (PATH): ...`.
+- The path of every shared file input that no rule of the launch writes is an input of its rules, so it must exist too. It may hold only files and folders; otherwise `kanit run` refuses with `shared input NAME (PATH): ...`.
 - Every container image must be available locally; otherwise `kanit run` refuses with `container image NAME is not available locally; kanit does not pull images`.
 - Every rule that runs must fit the budget of the launch, while a rule that is reused needs none; otherwise `kanit run` refuses with `rule NAME requests N threads; the run allows M`, or `rule NAME needs N MiB; the run allows M MiB`, which names what N includes beside the request: shared inputs, and the Podman client of a container rule.

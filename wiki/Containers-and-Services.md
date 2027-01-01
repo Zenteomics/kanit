@@ -149,7 +149,7 @@ Both alignments report `Found genome in shared memory` in their STAR logs. The g
 
 - Only container rules can join a service, and a rule can join one service.
 - `path` may hold files that rules of the same workflow produce, such as the index itself.
-- The service's image, command, path and mounts are part of its users' rule keys, and its `path` and the sources of its `mounts` are inputs of every rule that joins it: a rule that writes the index or a mounted file runs before them, and rebuilding or changing one reruns them. Listing them in `input` as well changes nothing.
+- The service's image, command, path and mounts are part of its users' rule keys, and its `path` and the sources of its `mounts` are inputs of every rule that joins it: a rule that writes the index or a mounted file runs before them, and rebuilding or changing one reruns them. There is no need to list them in `input` as well.
 - A rule that joins a service may not write inside its `path`: the service would load before the file exists.
 - `mounts` on a service places host files inside its image, as on a rule.
 

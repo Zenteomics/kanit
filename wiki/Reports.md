@@ -50,7 +50,7 @@ trim_S4   2        completed  3.013   2.991   512         1.7       8.022     th
 | `category`, `tool` | text    | the rule's category and tool, or `-`       |
 
 - Stalls come from the kernel's pressure counters for the attempt's cgroup: the share of time some of its processes waited for CPU, memory or I/O.
-- Times have three decimals, in seconds; ratios four; memory one, in MiB. `--format json` keeps full precision.
+- Times have three decimals, in seconds. CPU efficiency and the peak per request have four, and the stall shares three. Measured memory has one, in MiB, and the request none. `--format json` keeps full precision.
 - A missing number is `NA`, which R and pandas read as missing; a missing text is `-`. For launches run with `--no-isolation`, `peak_mib`, `peak_per_request` and the stall columns are `NA`, and `oom_kills` and `limit_events` are 0.
 - `--format json` prints the same attempts as a JSON array with the same field names, numbers unrounded and `null` for no value, and two more fields: `started_ns`, the start in nanoseconds since the Unix epoch, and `directory`, the attempt's record directory.
 - `-o FILE` writes any report to a file instead of standard output.
@@ -147,7 +147,7 @@ Read it from the top:
 - **Waiting for resources.** How many ready rules waited for each resource, on average over the launch, and the rule-seconds they waited added up, which can exceed the elapsed time.
 - **Resource groups.** For each group that held rules back, the share of the run samples, taken every 5 s while some rule waited for the group, in which the free threads and memory had room for one of the waiting rules; each sample counts once. With fewer than three samples it says they are too few to judge. From 25%, the report says a higher `max` would have started them earlier; below that, it says the budget was full and a higher `max` would not help much. Here the waits for `disk` held only one sample, too few to judge.
 - **Steps.** Each [step](Concepts.md#steps-samples-categories-and-tools) in the order of the workflow's graph: its runs, median wall time, CPU use (CPU time over wall time times threads, at most 100%), thread and memory request, memory used, cgroup peak, suggested memory request and character. `USED` is what the suggestion sizes. A `USED` marked `<=` is at most that much: a process started from the engine counts the engine's memory, and the command's own was smaller. `PEAK` can be smaller than `USED` for small commands: shared libraries already in memory count in a process's resident memory but are charged to the cgroup that loaded them. Notes after the character flag out-of-memory kills, a request more than twice the suggestion and at least 256 MiB above it, a step that reached its limit through page cache without being killed, and a step that uses under half the threads it reserves, or one that kept all of them busy.
-- **Time per category and per tool.** The steps, runs, wall time and CPU time of each category and each tool, most CPU time first, with its share of all CPU time. Here alignment took 84% of it: a faster aligner would save the most.
+- **Time per category and per tool.** The steps, runs, wall time and CPU time of each category and each tool, most CPU time first, with its share of all CPU time, or `-` when the runs used less than a second in all. Here alignment took 84% of it: a faster aligner would save the most.
 - **Samples.** Each sample's steps, runs, wall time and CPU time, most CPU time first, and the step it spent longest in. When that step took at least 1.5 times its median and 2 s more, the line says how many times the median: that sample is the one to look at. Here S5 and S2 aligned for 20.0 s against a median of 17.0 s, which is not enough to be marked.
 - **Shared inputs.** Each shared input's type, starts, the rules that used it, load time, time held from loading to release, declared memory and peak. Services get a suggested `memory` ([Sizing a service](Containers-and-Services.md#sizing-a-service)).
 - **Use of the budget.** The average threads and memory reserved, the CPU cores in use, and the run's peak memory in use, from the samples taken every 5 s while rules run.
@@ -164,7 +164,7 @@ The character names what a step spent its time on, judged from its stall shares 
 
 Without stall data, in launches run with `--no-isolation`, `mostly idle` and `mixed` read `-`, as stalls alone tell waiting from work. Runs adding up to less than a second show `-` for CPU use and character: too little to judge.
 
-An attempt that completed after at least half a second while using under a tenth of its CPU request, and less memory than a twentieth of its request or 64 MiB, whichever is larger, is counted as **idle**: its command waited (a sleep, the network, a lock) or handed the work to a process outside its cgroup, such as a systemd service. Either way its counters size nothing. A note counts the idle attempts, and when most runs of a step are idle, the steps section shows no memory for it and gives no sizing advice.
+An attempt that completed after at least half a second while using under a tenth of its CPU request, and less memory than a twentieth of its request or 64 MiB, whichever is larger, is counted as **idle**: its command waited (a sleep, the network, a lock) or handed the work to a process outside its cgroup, such as a systemd service. Either way its counters size nothing. A note counts the idle attempts, and when most runs of a step are idle, the steps section shows no memory for it, gives no sizing advice and says `idle` in place of the character.
 
 ## Request sizing
 
@@ -259,6 +259,7 @@ steps
 - **workflow**, **engine** and **launches** list each workflow file (its `[workflow]` name and version, and the digest of its bytes), engine and launch that made the results, with their rules when there are several.
 - **tools** groups rules by their `tool` label, image and version command. A container rule's tool names its image reference, the digests its registries know it by and the image ID it ran; a host rule's says `host`. Cite a digest, such as `quay.io/biocontainers/samtools@sha256:...`: anyone can pull that image by it, while a tag may move. An image that was built here and never pushed has only its ID. The version is the first line its rule's `version` command printed when it exited 0 ([Writing workflows](Writing-Workflows.md#tool-versions)); `(no version recorded)` follows a command that failed, did not run, or ran in a launch since removed.
 - **steps** lists each step in the order its rules first finished, with its requests and the command of its first rule by name; `request not recorded` marks a step whose attempt records are gone.
+- A last line counts the tools whose rules have no `version` command.
 - `--format json` gives the same as one JSON object, and `-o FILE` writes it to a file.
 
 ## The HTML report
@@ -277,7 +278,7 @@ The sheet holds, in order:
 6. **FIG. 4, Timeline.** One labelled row per attempt: the wait for resources as a thin bar, then the run in the color of its category, or red if it failed, with the critical path outlined. A dimension line gives the elapsed time.
 7. **FIG. 5, Use of the budget.** Threads reserved against CPU cores in use, and memory reserved against memory in use, over the launch, with the budget as a dashed line; the memory that shared inputs hold, once, is its own band at the bottom of the reserved memory.
 8. **FIG. 6, What limited the launch.** The bounds on the elapsed time against it, with the largest marked and a sentence on what limited the launch; the critical path rule by rule, with when each was held for producers off the path, waited for resources and ran; the ready rules that waited for each resource; and the resource groups.
-9. **TABLE 2, Failures.** Every failed or cancelled attempt with the last 40 lines of its standard error, marked when a later attempt completed.
+9. **TABLE 2, Failures.** Every failed or cancelled attempt with the last 40 lines of its standard error and of each [diagnostics file](Workflow-Reference.md#rules) it kept, marked when a later attempt completed.
 10. **TABLE 3, Attempts.** Every attempt with its step and sample, which scrolls under a fixed header.
 
 Figures 1 to 3 and Table 1 cover the pipeline, so a launch that reused rules still shows every sample and step, with each reused rule hatched; the rest cover the launch itself. Each category, or each step when no rule declares a category, keeps one color across the sheet, on the left edge of its pipeline box, its timeline bars and its matrix column. Up to eight get a color each, in pipeline order; with more, the first seven keep theirs and the rest share gray as "other". Hovering a cell, dot or bar gives its numbers.
