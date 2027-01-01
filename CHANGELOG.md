@@ -6,11 +6,19 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.9.5] - 2027-01-01
+
+Failed launches are easier to read: kanit quotes the errors of your tools as a terminal shows them, and a blocked rule names the failure behind it. Workflows and records of 0.9.0 to 0.9.4 work as they are, and no rule runs again because of the update.
+
+One change needs action, and only in programs that import the Zig module `kanit`:
+
+- **Use the modules that took over the small ones.** `clock` is part of `units`, `term` of `sys`, `flat` of `fields`, `find` and `hints` of `names`, `quotes` of `lint`, `schema` of `workflow`, `views` of `graph`, `copies` of `plan`, and `wait` and `logs` of `monitor`. `commands` holds `named`, `programs` and `reads`. Some functions have longer names there.
+
 ### Fixed
 
-- **Quoted error lines** (`run`, `status`, `watch`, `report`): kanit quotes the last line a failed command printed as a terminal shows it. Color codes no longer appear as `[31m`, and of a progress line that redraws itself, only the last state is left. The report page shows its log excerpts the same way.
-- **Blocked rules** (`status`): a blocked rule names the rule whose failure blocked it. When another of its inputs had not started either, `status` could name that one.
-- **Ended launches** (`watch --once`, `watch`): the waiting time of a rule that never started stops at the end of the launch.
+- **Quoted errors** (`run`, `status`, `watch`, `report`): color codes in the output of a tool no longer appear as `[31m` in the reason of a failure, in quoted lines and on the report page. Of a progress line that redraws itself, only the last state is quoted.
+- **Blocked rules** (`status`): a blocked rule names the rule whose failure blocked it. Before, `status` could name another input that had only not started.
+- **Ended launches** (`watch`): the waiting time of a rule that never started stops at the end of the launch.
 
 ## [0.9.4] - 2026-12-31
 
@@ -529,6 +537,7 @@ The first release: an engine for prepared graphs of file-producing rules on one 
   - Every attempt keeps its logs, request, result and cgroup counters.
   - `report` prints one row per attempt, and `report --bottlenecks` the critical path, waits and request sizing.
 
+[0.9.5]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.5
 [0.9.4]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.4
 [0.9.3]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.3
 [0.9.2]: https://github.com/Zenteomics/kanit/releases/tag/v0.9.2
