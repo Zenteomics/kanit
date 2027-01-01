@@ -1422,18 +1422,29 @@ const Page = struct {
 
     fn tail(self: Page, path: []const u8, none: []const u8) !void {
         const w = self.w;
+        const t = sys.readTail(self.a, path, 8192) catch "";
+        var start = t.len;
+        var lines: usize = 0;
+        while (start > 0 and lines < 41) : (start -= 1) {
+            if (t[start - 1] == '\n') lines += 1;
+        }
         try w.writeAll("<pre>");
-        const bytes = sys.readTail(self.l.gpa, path, 8192) catch null;
-        if (bytes) |t| {
-            defer self.l.gpa.free(t);
-            var start = t.len;
-            var lines: usize = 0;
-            while (start > 0 and lines < 41) : (start -= 1) {
-                if (t[start - 1] == '\n') lines += 1;
+        if (std.mem.trim(u8, t[start..], " \r\n").len == 0) try w.writeAll(none) else {
+            var it = std.mem.splitScalar(u8, t[start..], '\n');
+            while (it.next()) |line| {
+                try self.outputLine(line);
+                if (it.peek() != null) try w.writeAll("\n");
             }
-            if (std.mem.trim(u8, t[start..], " \r\n").len == 0) try w.writeAll(none) else try escape(w, t[start..]);
-        } else try w.writeAll(none);
+        }
         try w.writeAll("</pre>");
+    }
+
+    fn outputLine(self: Page, line: []const u8) !void {
+        var cells = std.mem.splitScalar(u8, sys.lineShown(line), '\t');
+        while (cells.next()) |cell| {
+            try escape(self.w, sys.blankControls(try self.a.dupe(u8, cell)));
+            if (cells.peek() != null) try self.w.writeAll("\t");
+        }
     }
 
     // --- TABLE 3: attempts ---

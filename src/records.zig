@@ -201,10 +201,9 @@ pub fn lastLines(gpa: Allocator, a: Allocator, path: []const u8, n: usize, max: 
     var it = std.mem.splitBackwardsScalar(u8, tail, '\n');
     while (it.next()) |raw| {
         if (found.items.len == n) break;
-        const line = std.mem.trimEnd(u8, raw, " \r");
-        if (line.len == 0) continue;
-        const out = sys.blankControls(a.dupe(u8, sys.utf8Text(a, sys.utf8Prefix(line, max)) catch break) catch break);
-        found.append(a, out) catch break;
+        const line = sys.blankControls(a.dupe(u8, sys.utf8Text(a, sys.lineShown(raw)) catch break) catch break);
+        if (std.mem.trim(u8, line, " ").len == 0) continue;
+        found.append(a, sys.utf8Prefix(line, max)) catch break;
     }
     std.mem.reverse([]const u8, found.items);
     return found.items;

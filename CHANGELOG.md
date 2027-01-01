@@ -6,6 +6,12 @@ All notable changes to kanit are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- **Quoted error lines** (`run`, `status`, `watch`, `report`): kanit quotes the last line a failed command printed as a terminal shows it. Color codes no longer appear as `[31m`, and of a progress line that redraws itself, only the last state is left. The report page shows its log excerpts the same way.
+- **Blocked rules** (`status`): a blocked rule names the rule whose failure blocked it. When another of its inputs had not started either, `status` could name that one.
+- **Ended launches** (`watch --once`, `watch`): the waiting time of a rule that never started stops at the end of the launch.
+
 ## [0.9.4] - 2026-12-31
 
 A run folder that was copied keeps its results, both in its new place and as a source for `--from`. kanit warns about paths that a command has to quote before a rule fails on them, and it can check the reads of one step without running the rest. Workflows and records of 0.9.0 to 0.9.3 work as they are, and no rule runs again because of the update.

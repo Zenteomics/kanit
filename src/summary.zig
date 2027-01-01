@@ -65,27 +65,21 @@ const ToolVersion = struct { tool: []const u8, command: []const u8, container: ?
 
 const Snapshot = struct {
     names: naming.Names,
-    parents: []const []const usize,
+    links: tracker.Links,
     tools: []const ToolVersion,
 };
 
-fn snapshot(gpa: Allocator, a: Allocator, launch_dir: []const u8, need_graph: bool) ?Snapshot {
-    const info = sys.readFile(gpa, std.fs.path.join(a, &.{ launch_dir, "launch.json" }) catch return null) catch return null;
-    defer gpa.free(info);
-    const v = std.json.parseFromSliceLeaky(std.json.Value, a, info, .{ .allocate = .alloc_always }) catch return null;
-    const workdir = str(v, "workdir") orelse return null;
-    var problem: workflow.Problem = .{};
-    defer if (problem.message.len > 0) gpa.free(problem.message);
-    var wf = workflow.loadRecorded(gpa, std.fs.path.join(a, &.{ launch_dir, "workflow" }) catch return null, workdir, &problem) catch return null;
+fn snapshot(gpa: Allocator, a: Allocator, launch_dir: []const u8, need_links: bool) ?Snapshot {
+    var wf = naming.workflowOf(gpa, a, launch_dir) orelse return null;
     defer wf.deinit();
     const n = naming.Names.init(a, wf.rules) catch return null;
-    var parents: []const []const usize = &.{};
-    if (need_graph) if (graph.build(gpa, &wf, &problem)) |g| {
-        var gg = g;
-        defer gg.deinit();
-        const copy = a.alloc([]const usize, wf.rules.len) catch return null;
-        for (copy, gg.parents) |*dst, src| dst.* = a.dupe(usize, src) catch return null;
-        parents = copy;
+    var problem: workflow.Problem = .{};
+    defer if (problem.message.len > 0) gpa.free(problem.message);
+    var links: tracker.Links = .{};
+    if (need_links) if (graph.build(gpa, &wf, &problem)) |built| {
+        var g = built;
+        defer g.deinit();
+        links = tracker.Links.of(a, &wf, &g) catch return null;
     } else |_| {};
     var tools: std.ArrayList(ToolVersion) = .empty;
     for (wf.rules, n.tool) |r, tool| {
@@ -95,7 +89,7 @@ fn snapshot(gpa: Allocator, a: Allocator, launch_dir: []const u8, need_graph: bo
             if (std.mem.eql(u8, t.tool, tool)) break;
         } else tools.append(a, .{ .tool = tool, .command = a.dupe(u8, command) catch return null, .container = if (r.container) |c| a.dupe(u8, c) catch return null else null }) catch return null;
     }
-    return .{ .names = n, .parents = parents, .tools = tools.items };
+    return .{ .names = n, .links = links, .tools = tools.items };
 }
 
 const Suggest = struct { dir: []const u8, run: []const u8 };
@@ -122,6 +116,7 @@ fn nameWidth(s: logging.Style, longest: usize, most: usize) usize {
 }
 
 const Row = struct {
+    name: []const u8,
     step: []const u8,
     sample: []const u8,
     word: []const u8,
@@ -159,6 +154,7 @@ pub const Source = struct {
         var blocked_n: usize = 0;
         for (self.tr.rules.items) |r| blocked_n += @intFromBool(r.status == .blocked);
         self.snap = snapshot(gpa, a, launch_dir, blocked_n > 0);
+        if (self.snap) |*sn| self.tr.applyNames(&sn.names);
     }
 
     pub fn deinit(self: *Source) void {
@@ -515,8 +511,9 @@ const Summary = struct {
             if (r.status != .blocked) continue;
             if (shown == blocked_max) break;
             try s.writeName(if (shown == 0) "blocked" else "", r);
-            if (cause(&s.src.tr, s.src.snap, r)) |root|
-                try s.w.print("after {s} {s}\n", .{ root.word, root.what })
+            const cause = if (s.src.snap) |*sn| s.src.tr.cause(&sn.links, r.name) else null;
+            if (cause) |c|
+                try s.w.print("after {s} {s}\n", .{ c.word, c.what })
             else
                 try s.w.writeAll("after a rule it needs did not complete\n");
             shown += 1;
@@ -637,47 +634,16 @@ const Summary = struct {
 
 fn rowOf(snap: ?Snapshot, r: tracker.RuleView) Row {
     const ran = r.started_ns > 0 and r.finished_ns > r.started_ns;
-    var row: Row = .{
-        .step = r.name,
-        .sample = "",
-        .word = r.name,
+    return .{
+        .name = r.name,
+        .step = r.step,
+        .sample = r.sample,
+        .word = r.shown,
         .status = r.status,
         .reason = r.reason,
         .wall_s = r.wall_s orelse if (ran) units.seconds(r.finished_ns - r.started_ns) else 0,
-        .index = null,
+        .index = if (snap) |sn| sn.names.find(r.name) else null,
     };
-    const names = (snap orelse return row).names;
-    const k = names.find(r.name) orelse return row;
-    row.step = names.step[k];
-    row.sample = names.sample[k];
-    row.word = names.word[k];
-    row.index = k;
-    return row;
-}
-
-const Root = struct { word: []const u8, what: []const u8 };
-
-fn cause(tr: *const tracker.Tracker, snap: ?Snapshot, r: Row) ?Root {
-    const sn = snap orelse return null;
-    if (sn.parents.len == 0) return null;
-    var at = r.index orelse return null;
-    for (0..sn.parents.len) |_| {
-        var next: ?usize = null;
-        for (sn.parents[at]) |p| {
-            const ti = tr.index.get(sn.names.rule[p]) orelse continue;
-            switch (tr.rules.items[ti].status) {
-                .failed => return .{ .word = sn.names.word[p], .what = "failed" },
-                .cancelled => return .{ .word = sn.names.word[p], .what = "was stopped" },
-                .pending, .waiting => return .{ .word = sn.names.word[p], .what = "did not start" },
-                .blocked => if (next == null) {
-                    next = p;
-                },
-                else => {},
-            }
-        }
-        at = next orelse return null;
-    }
-    return null;
 }
 
 fn toolsLine(gpa: Allocator, a: Allocator, w: *Writer, style: logging.Style, launch_dir: []const u8, tools: []const ToolVersion) !void {

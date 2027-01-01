@@ -694,6 +694,10 @@ pub fn blankControls(s: []u8) []u8 {
     var i: usize = 0;
     while (i < s.len) : (i += 1) {
         var c = s[i];
+        if (c == 0x1b) {
+            i = escapeEnd(s, i) - 1;
+            continue;
+        }
         if (c == 0xc2 and i + 1 < s.len and s[i + 1] >= 0x80 and s[i + 1] <= 0x9f) {
             c = ' ';
             i += 1;
@@ -702,4 +706,24 @@ pub fn blankControls(s: []u8) []u8 {
         w += 1;
     }
     return s[0..w];
+}
+
+fn escapeEnd(s: []const u8, start: usize) usize {
+    var i = start + 1;
+    if (i == s.len) return i;
+    if (s[i] == ']') {
+        const bell = std.mem.indexOfScalarPos(u8, s, i, 0x07) orelse s.len;
+        const end = std.mem.indexOfPos(u8, s, i, "\x1b\\") orelse s.len;
+        if (bell == s.len and end == s.len) return i + 1;
+        return if (bell < end) bell + 1 else end + 2;
+    }
+    const control = s[i] == '[';
+    if (control) i += 1;
+    while (i < s.len and s[i] >= 0x20 and s[i] < @as(u8, if (control) 0x40 else 0x30)) i += 1;
+    return if (i < s.len and s[i] >= 0x30 and s[i] < 0x7f) i + 1 else i;
+}
+
+pub fn lineShown(raw: []const u8) []const u8 {
+    const line = std.mem.trimEnd(u8, raw, " \r");
+    return if (std.mem.lastIndexOfScalar(u8, line, '\r')) |i| line[i + 1 ..] else line;
 }

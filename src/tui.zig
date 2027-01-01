@@ -22,6 +22,7 @@ const Allocator = std.mem.Allocator;
 const Tracker = tracker.Tracker;
 const Status = tracker.Status;
 const RuleView = tracker.RuleView;
+const Links = tracker.Links;
 
 pub const Key = union(enum) {
     char: u8,
@@ -366,10 +367,9 @@ const Line = struct {
     }
 
     fn text(self: *Line, s: []const u8) void {
-        const cut = units.cut(s, self.cols -| self.used);
         const start = self.len;
-        self.raw(cut);
-        const shown = sys.blankControls(self.buf[start..self.len]);
+        self.raw(s);
+        const shown = units.cut(sys.blankControls(self.buf[start..self.len]), self.cols -| self.used);
         self.len = start + shown.len;
         self.used += units.columns(shown);
     }
@@ -878,7 +878,7 @@ fn note(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, link
             try w.print("{s}after {s}{s}", .{ s.on(dim), p, s.off() });
         },
         .blocked => {
-            if (cause(t, links, r.name)) |c| try w.print("after {s} {s}", .{ c.word, c.what }) else try w.writeAll("after a rule it needs did not complete");
+            if (t.cause(links, r.name)) |c| try w.print("after {s} {s}", .{ c.word, c.what }) else try w.writeAll("after a rule it needs did not complete");
         },
         .failed, .retrying => try w.print("{s}{s}{s}", .{ s.on(red), r.reason, s.off() }),
         .cancelled => try w.writeAll(if (std.mem.startsWith(u8, r.reason, "cancelled: ")) r.reason["cancelled: ".len..] else r.reason),
@@ -895,26 +895,6 @@ fn firstUnfinished(t: *const Tracker, links: *const Links, name: []const u8) ?[]
     return null;
 }
 
-const Cause = struct { word: []const u8, what: []const u8 };
-
-fn cause(t: *const Tracker, links: *const Links, name: []const u8) ?Cause {
-    var at = name;
-    for (0..t.rules.items.len) |_| {
-        var next: ?[]const u8 = null;
-        for (links.after.get(at) orelse return null) |p| {
-            const pr = &t.rules.items[t.index.get(p) orelse continue];
-            switch (pr.status) {
-                .failed => return .{ .word = pr.shown, .what = "failed" },
-                .cancelled => return .{ .word = pr.shown, .what = "was stopped" },
-                .blocked => next = next orelse p,
-                else => {},
-            }
-        }
-        at = next orelse return null;
-    }
-    return null;
-}
-
 pub fn draw(gpa: Allocator, w: *std.Io.Writer, t: *const Tracker, ui: *Ui, cols: usize, rows: usize, now_ns: i128, live: bool) !void {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -926,10 +906,10 @@ pub fn draw(gpa: Allocator, w: *std.Io.Writer, t: *const Tracker, ui: *Ui, cols:
     if (rows >= 24) try f.blank();
     const s = styleOf(t, ui, cols);
     if (ui.mode == .table and rows >= 16) {
-        if (try drawSteps(a, &f, t, s, @max(rows / 3, 4), now_ns) > 0 and rows >= 24) try f.blank();
+        if (try drawSteps(a, &f, t, s, @max(rows / 3, 4), end_ns) > 0 and rows >= 24) try f.blank();
     }
 
-    const list = try visible(a, t, ui.filter, ui.sort, ui.queryText(), now_ns);
+    const list = try visible(a, t, ui.filter, ui.sort, ui.queryText(), end_ns);
     const footer = 1;
     const head = f.line + 1;
     const page = rows -| (head + footer);
@@ -937,10 +917,10 @@ pub fn draw(gpa: Allocator, w: *std.Io.Writer, t: *const Tracker, ui: *Ui, cols:
     ui.settle(list, page);
     const space = rows -| (f.line + footer);
     switch (ui.mode) {
-        .table => try drawTable(gpa, a, &f, t, ui, s, list, page, now_ns, live),
+        .table => try drawTable(gpa, a, &f, t, ui, s, list, page, end_ns, live),
         .timeline => try drawTimeline(&f, t, ui, list, page, end_ns),
         .log => try drawLog(gpa, a, &f, t, ui, space, live),
-        .details => try drawDetails(gpa, a, &f, t, ui, space, now_ns, live),
+        .details => try drawDetails(gpa, a, &f, t, ui, space, end_ns, live),
         .help => try drawHelp(&f, space),
     }
     while (f.line < rows -| footer) try f.blank();
@@ -960,9 +940,9 @@ pub fn snapshot(gpa: Allocator, w: *std.Io.Writer, t: *Tracker, links: *const Li
     try drawHeader(&f, t, &ui, end_ns);
     try f.blank();
     const s = styleOf(t, &ui, cols);
-    if (try drawSteps(a, &f, t, s, std.math.maxInt(usize), now_ns) > 0) try f.blank();
-    const list = try visible(a, t, .all, .status, "", now_ns);
-    try drawTable(gpa, a, &f, t, &ui, s, list, list.len, now_ns, true);
+    if (try drawSteps(a, &f, t, s, std.math.maxInt(usize), end_ns) > 0) try f.blank();
+    const list = try visible(a, t, .all, .status, "", end_ns);
+    try drawTable(gpa, a, &f, t, &ui, s, list, list.len, end_ns, true);
 }
 
 fn columnAt(ns: i128, start: i128, span: i128, width: usize) usize {
@@ -1210,7 +1190,8 @@ fn drawLastOutput(gpa: Allocator, a: Allocator, f: *Frame, dir: []const u8, stde
     }
 }
 
-fn logLine(l: *Line, line: []const u8) void {
+fn logLine(l: *Line, raw: []const u8) void {
+    const line = sys.lineShown(raw);
     var low: [256]u8 = undefined;
     const lowered = std.ascii.lowerString(&low, line[0..@min(line.len, low.len)]);
     const failing = std.mem.indexOf(u8, lowered, "error") != null or std.mem.indexOf(u8, lowered, "fatal") != null;
@@ -1544,11 +1525,6 @@ pub const Late = struct {
     }
 };
 
-pub const Links = struct {
-    after: std.StringHashMapUnmanaged([]const []const u8) = .empty,
-    before: std.StringHashMapUnmanaged([]const []const u8) = .empty,
-};
-
 pub fn loadLinks(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Links {
     return (try loadLaunch(gpa, a, launch_dir)).links;
 }
@@ -1556,27 +1532,13 @@ pub fn loadLinks(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Links {
 pub const Loaded = struct { names: ?naming.Names = null, links: Links = .{} };
 
 fn loadLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) !Loaded {
-    var out: Loaded = .{};
-    var links: Links = .{};
-    const info = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "launch.json" })) catch return out;
-    defer gpa.free(info);
-    const v = std.json.parseFromSliceLeaky(std.json.Value, a, info, .{}) catch return out;
-    const workdir = if (v == .object) (if (v.object.get("workdir")) |w| (if (w == .string) w.string else return out) else return out) else return out;
+    var wf = naming.workflowOf(gpa, a, launch_dir) orelse return .{};
+    defer wf.deinit();
+    var out: Loaded = .{ .names = naming.Names.init(a, wf.rules) catch null };
     var problem: workflow.Problem = .{};
     defer if (problem.message.len > 0) gpa.free(problem.message);
-    var wf = workflow.loadRecorded(gpa, try std.fs.path.join(a, &.{ launch_dir, "workflow" }), workdir, &problem) catch return out;
-    defer wf.deinit();
-    out.names = naming.Names.init(a, wf.rules) catch null;
     var g = graph.build(gpa, &wf, &problem) catch return out;
     defer g.deinit();
-    for (wf.rules, 0..) |r, i| {
-        const name = try a.dupe(u8, r.name);
-        for ([_]struct { []const usize, *std.StringHashMapUnmanaged([]const []const u8) }{ .{ g.parents[i], &links.after }, .{ g.children[i], &links.before } }) |pair| {
-            const names = try a.alloc([]const u8, pair[0].len);
-            for (pair[0], names) |j, *n| n.* = try a.dupe(u8, wf.rules[j].name);
-            try pair[1].put(a, name, names);
-        }
-    }
-    out.links = links;
+    out.links = try .of(a, &wf, &g);
     return out;
 }

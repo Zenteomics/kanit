@@ -69,7 +69,7 @@ test "[unit] - [report]: the html page labels every attempt, escapes its records
         \\{"rule":"bad","attempt":1,"status":"failed","reason":"exited with status 4","wall_s":0.5,"cpu_s":0.0,
         \\"started":"2026-01-01T00:00:01.000Z","request":{"threads":1,"memory_mib":64}}
     );
-    _ = try s.file("launch/attempts/bad/001/stderr.log", "<boom & stuff>\n");
+    _ = try s.file("launch/attempts/bad/001/stderr.log", "10%\r99%\n\x1b[31m<boom & stuff>\x1b[0m\n");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -86,7 +86,7 @@ test "[unit] - [report]: the html page labels every attempt, escapes its records
     try testing.expect(has(page, "<span class=\"k\">started</span>2026-01-01 00:00:00 UTC</div>") and has(page, "<span class=\"k\">engine</span>kanit 9.9.9</div>"));
     try testing.expect(has(page, ">align_sample_...3_paired_end</text>"));
     try testing.expect(has(page, "<td class=\"name\"><i class=\"g1\"></i>" ++ long ++ "</td><td>align</td><td>s42</td>"));
-    try testing.expect(has(page, "&lt;boom &amp; stuff&gt;"));
+    try testing.expect(has(page, "<pre>99%\n&lt;boom &amp; stuff&gt;\n</pre>"));
     try testing.expect(has(page, "Failures (1)") and has(page, "Attempts (2)"));
     try testing.expect(has(page, "id=\"pipeline\"") and has(page, "class=\"st-failed\""));
     try testing.expect(has(page, "<div class=\"big\">1 &times; 2</div><div class=\"sub\">samples by steps, 2 categories</div>"));

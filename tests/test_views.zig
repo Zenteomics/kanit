@@ -600,6 +600,26 @@ test "[unit] - [run]: status --history --json keeps a launch's whole error, and 
     try testing.expect(std.mem.endsWith(u8, out.written(), "  " ++ "x" ** 100 ++ "\n"));
 }
 
+test "[edge] - [run]: a quoted line reads as on a terminal, without color codes, window titles or overwritten progress" {
+    for ([_][2][]const u8{
+        .{ "\x1b[1;31mError:\x1b[0m no\tindex\x1b[K", "Error: no index" },
+        .{ "\x1b]0;title\x07done\x1b]8;;http://x\x1b\\", "done" },
+        .{ "\x1b(Bplain\x1b", "plain" },
+        .{ "\x1b]no end", "no end" },
+        .{ "\x1b[3\xc3\xa9", "\u{e9}" },
+    }) |case| {
+        const line = try testing.allocator.dupe(u8, case[0]);
+        defer testing.allocator.free(line);
+        try testing.expectEqualStrings(case[1], sys.blankControls(line));
+    }
+    var s = try Scratch.init();
+    defer s.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const log_file = try s.file("stderr.log", "first\n10%\r99% no space\r\n\x1b[0m\n");
+    try testing.expectEqualStrings("99% no space", kanit.records.lastLine(testing.allocator, arena.allocator(), log_file, 200));
+}
+
 test "[edge] - [run]: program output becomes valid UTF-8 and cuts never split a character" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -629,6 +649,47 @@ test "[failure] - [watch]: the text view of a running launch whose events cannot
     const text = out.written();
     try testing.expect(std.mem.endsWith(u8, text[0..std.mem.indexOfScalar(u8, text, '\n').?], " running  -"));
     try testing.expect(std.mem.indexOf(u8, text, "1 line of events.jsonl could not be read and is left out") != null);
+}
+
+test "[unit] - [watch]: in an ended launch, the wait of a rule that never started stops at the launch's end" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    _ = try s.file("events.jsonl", event("00", "\"event\":\"launch_started\",\"selected\":1,\"rules\":[\"late\"]") ++
+        event("01", "\"event\":\"task_waiting\",\"rule\":\"late\",\"reason\":\"jobs\"") ++
+        event("04", "\"event\":\"launch_finished\",\"status\":\"interrupted\""));
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
+    defer t.deinit();
+    _ = try t.update();
+    const hour_later = kanit.tracker.parseTime("2026-01-01T01:00:00.000Z").?;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try kanit.tui.snapshot(testing.allocator, &out.writer, &t, &.{}, 100, false, &kanit.log.ascii, hour_later);
+    try testing.expect(std.mem.endsWith(u8, out.written(), "for jobs, 3.0 s\n"));
+    var ui: kanit.tui.Ui = .{};
+    out.clearRetainingCapacity();
+    try kanit.tui.draw(testing.allocator, &out.writer, &t, &ui, 100, 12, hour_later, false);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "for jobs, 3.0 s") != null);
+}
+
+test "[unit] - [watch]: a blocked rule names the failure behind it, and an input that never started only when nothing failed" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    _ = try s.file("events.jsonl", event("00", "\"event\":\"launch_started\",\"selected\":4,\"rules\":[\"idle\",\"bad\",\"next\",\"last\"]") ++
+        event("01", "\"event\":\"task_blocked\",\"rule\":\"next\"") ++ event("01", "\"event\":\"task_blocked\",\"rule\":\"last\""));
+    var t = try kanit.tracker.Tracker.init(testing.allocator, s.path);
+    defer t.deinit();
+    _ = try t.update();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var links: kanit.tracker.Links = .{};
+    try links.after.put(arena.allocator(), "next", &.{"bad"});
+    try links.after.put(arena.allocator(), "last", &.{ "idle", "next" });
+    const idle = t.cause(&links, "last").?;
+    try testing.expectEqualStrings("idle did not start", try std.fmt.allocPrint(arena.allocator(), "{s} {s}", .{ idle.word, idle.what }));
+    try t.apply(event("02", "\"event\":\"task_failed\",\"rule\":\"bad\",\"reason\":\"exit 1\""));
+    const failed = t.cause(&links, "last").?;
+    try testing.expectEqualStrings("bad failed", try std.fmt.allocPrint(arena.allocator(), "{s} {s}", .{ failed.word, failed.what }));
+    try testing.expectEqual(null, t.cause(&links, "idle"));
 }
 
 test "[unit] - [watch]: a launch whose engine died reads as unfinished in the interactive view, ended at its last event" {

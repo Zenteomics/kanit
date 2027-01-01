@@ -12,6 +12,8 @@ const fields = @import("fields.zig");
 const records = @import("records.zig");
 const naming = @import("names.zig");
 const units = @import("units.zig");
+const workflow = @import("workflow.zig");
+const graph = @import("graph.zig");
 const event_version = records.event_version;
 const Allocator = std.mem.Allocator;
 const str = fields.str;
@@ -178,6 +180,29 @@ pub const Sample = struct {
 
 pub const GroupWait = struct { rule: usize, group: []const u8, from_ns: i128, to_ns: i128 = 0 };
 
+pub const Links = struct {
+    after: std.StringHashMapUnmanaged([]const []const u8) = .empty,
+    before: std.StringHashMapUnmanaged([]const []const u8) = .empty,
+
+    pub fn of(a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph) !Links {
+        var links: Links = .{};
+        for (wf.rules, g.parents, g.children) |r, parents, children| {
+            const name = try a.dupe(u8, r.name);
+            try links.after.put(a, name, try namesOf(a, wf, parents));
+            try links.before.put(a, name, try namesOf(a, wf, children));
+        }
+        return links;
+    }
+
+    fn namesOf(a: Allocator, wf: *const workflow.Workflow, rules: []const usize) ![]const []const u8 {
+        const names = try a.alloc([]const u8, rules.len);
+        for (rules, names) |i, *n| n.* = try a.dupe(u8, wf.rules[i].name);
+        return names;
+    }
+};
+
+pub const Cause = struct { word: []const u8, what: []const u8 };
+
 pub const Tracker = struct {
     arena: std.heap.ArenaAllocator,
     gpa: Allocator,
@@ -259,6 +284,26 @@ pub const Tracker = struct {
     pub fn deinit(self: *Tracker) void {
         self.partial.deinit(self.gpa);
         self.arena.deinit();
+    }
+
+    pub fn cause(self: *const Tracker, links: *const Links, blocked: []const u8) ?Cause {
+        var at = blocked;
+        var idle: ?Cause = null;
+        for (0..self.rules.items.len) |_| {
+            var next: ?[]const u8 = null;
+            for (links.after.get(at) orelse break) |name| {
+                const r = &self.rules.items[self.index.get(name) orelse continue];
+                switch (r.status) {
+                    .failed => return .{ .word = r.shown, .what = "failed" },
+                    .cancelled => return .{ .word = r.shown, .what = "was stopped" },
+                    .blocked => next = next orelse name,
+                    .pending, .waiting => idle = idle orelse .{ .word = r.shown, .what = "did not start" },
+                    else => {},
+                }
+            }
+            at = next orelse break;
+        }
+        return idle;
     }
 
     pub fn markUnfinished(self: *Tracker) void {
