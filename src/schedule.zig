@@ -1,11 +1,15 @@
 //! The scheduler's decisions, apart from the processes they start: whether a
-//! rule's parents let it run, whether it fits the budget, the order of ready
-//! rules, why an attempt failed and whether it runs again, and what a timer
-//! or an interrupt does. Every function takes plain data, and the time as a
-//! number of nanoseconds on the monotonic clock, so the same inputs always
-//! give the same decision. The engine in `run.zig` applies the decisions.
+//! rule's parents let it run, what it needs and whether that fits the budget, the
+//! order of ready rules, why an attempt failed and whether it runs again, and what
+//! a timer or an interrupt does. The engine in `run.zig` applies them.
+//!
+//! Decisions take plain data, and the time as nanoseconds on the monotonic clock,
+//! so the same inputs give the same decision. Only the size of a shared input is
+//! read from its files.
 const std = @import("std");
 const model = @import("model.zig");
+const state = @import("state.zig");
+const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
 const Allocator = std.mem.Allocator;
 
@@ -207,4 +211,62 @@ pub fn diskFloor(total_mib: u64) u64 {
 
 pub fn diskBlocks(free_mib: u64, reserved_mib: u64, floor_mib: u64, need_mib: u64) bool {
     return free_mib -| reserved_mib < floor_mib + need_mib;
+}
+
+// --- Memory a rule needs ---
+
+pub const container_client_mib: u64 = 32;
+
+pub fn reservedMib(r: *const workflow.Rule) u64 {
+    return r.memory_mib + if (r.container != null) container_client_mib else 0;
+}
+
+pub const SharedSize = struct { bytes: u64, mib: u64, reserve_mib: u64, written_by: ?usize = null };
+
+pub fn sharedSizes(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, users: []const bool, runs: []const bool, why_not: *[]const u8) ![]?SharedSize {
+    const out = try a.alloc(?SharedSize, wf.shared.len);
+    @memset(out, null);
+    for (wf.rules, users) |r, uses| {
+        if (!uses) continue;
+        for (r.shared_index) |hi| {
+            if (out[hi] != null) continue;
+            const s = wf.shared[hi];
+            if (s.memory_mib) |mib| {
+                out[hi] = .{ .bytes = mib * 1024 * 1024, .mib = mib, .reserve_mib = mib + container_client_mib };
+                continue;
+            }
+            const writer = for (runs, 0..) |run_it, w| {
+                if (run_it and wf.writesShared(w, hi)) break w;
+            } else null;
+            if (writer) |w| {
+                out[hi] = .{ .bytes = 0, .mib = 0, .reserve_mib = 0, .written_by = w };
+                continue;
+            }
+            out[hi] = try mappedSize(gpa, a, s, why_not);
+        }
+    }
+    return out;
+}
+
+pub fn mappedSize(gpa: Allocator, a: Allocator, s: workflow.Shared, why_not: *[]const u8) !SharedSize {
+    var failed: ?[]u8 = null;
+    defer if (failed) |f| gpa.free(f);
+    const bytes = state.pageBytes(gpa, s.path_abs.?, &failed) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => {
+            const why = if (err == error.NotRegularFile)
+                try std.fmt.allocPrint(a, "{s} is not a regular file, and a shared input maps every file it holds", .{failed.?})
+            else if (failed) |f| try std.fmt.allocPrint(a, "{s}: {s}", .{ f, sys.errorText(err) }) else sys.errorText(err);
+            why_not.* = try std.fmt.allocPrint(a, "shared input {s} ({s}): {s}", .{ s.name, s.path.?, why });
+            return error.Unmeasurable;
+        },
+    };
+    const mib = std.math.divCeil(u64, bytes, 1024 * 1024) catch unreachable;
+    return .{ .bytes = bytes, .mib = mib, .reserve_mib = mib };
+}
+
+pub fn neededMib(r: *const workflow.Rule, sizes: []const ?SharedSize) u64 {
+    var need = reservedMib(r);
+    for (r.shared_index) |hi| need += if (sizes[hi]) |z| z.reserve_mib else 0;
+    return need;
 }

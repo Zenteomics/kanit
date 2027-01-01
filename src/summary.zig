@@ -12,12 +12,11 @@ const sys = @import("sys.zig");
 const records = @import("records.zig");
 const fields = @import("fields.zig");
 const units = @import("units.zig");
-const names = @import("names.zig");
+const naming = @import("names.zig");
 const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
 const tracker = @import("tracker.zig");
 const logging = @import("log.zig");
-const commands = @import("hints.zig");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const Status = tracker.Status;
@@ -65,7 +64,7 @@ fn worse(x: Cell, y: Cell) Cell {
 const ToolVersion = struct { tool: []const u8, command: []const u8, container: ?[]const u8 };
 
 const Snapshot = struct {
-    names: names.Names,
+    names: naming.Names,
     parents: []const []const usize,
     tools: []const ToolVersion,
 };
@@ -79,7 +78,7 @@ fn snapshot(gpa: Allocator, a: Allocator, launch_dir: []const u8, need_graph: bo
     defer if (problem.message.len > 0) gpa.free(problem.message);
     var wf = workflow.loadRecorded(gpa, std.fs.path.join(a, &.{ launch_dir, "workflow" }) catch return null, workdir, &problem) catch return null;
     defer wf.deinit();
-    const n = names.Names.init(a, wf.rules) catch return null;
+    const n = naming.Names.init(a, wf.rules) catch return null;
     var parents: []const []const usize = &.{};
     if (need_graph) if (graph.build(gpa, &wf, &problem)) |g| {
         var gg = g;
@@ -104,9 +103,9 @@ const Suggest = struct { dir: []const u8, run: []const u8 };
 fn suggest(gpa: Allocator, a: Allocator, here: []const u8, launch_dir: []const u8) !Suggest {
     const rec = std.fs.path.dirname(std.fs.path.dirname(launch_dir) orelse launch_dir) orelse launch_dir;
     const root = std.fs.path.dirname(rec) orelse rec;
-    const dir = try commands.dirOption(a, here, root);
+    const dir = try naming.dirOption(a, here, root);
     const path = recordedWorkflow(gpa, a, launch_dir, root) orelse return .{ .dir = dir, .run = dir };
-    return .{ .dir = dir, .run = try commands.runArguments(a, here, root, path) };
+    return .{ .dir = dir, .run = try naming.runArguments(a, here, root, path) };
 }
 
 fn recordedWorkflow(gpa: Allocator, a: Allocator, launch_dir: []const u8, root: []const u8) ?[]const u8 {
@@ -114,21 +113,21 @@ fn recordedWorkflow(gpa: Allocator, a: Allocator, launch_dir: []const u8, root: 
     defer gpa.free(text);
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{ .allocate = .alloc_always }) catch return null;
     const path = str(v, "workflow") orelse return null;
-    const inside = commands.shownFrom(str(v, "workdir") orelse root, path);
+    const inside = naming.shownFrom(str(v, "workdir") orelse root, path);
     return if (std.fs.path.isAbsolute(inside)) path else std.fs.path.join(a, &.{ root, inside }) catch null;
 }
 
 fn label(w: *Writer, s: logging.Style, name: []const u8) !void {
     try w.splatByteAll(' ', label_column);
     try w.print("{s}{s}{s}", .{ if (s.color) "\x1b[2m" else "", name, if (s.color) "\x1b[0m" else "" });
-    try w.splatByteAll(' ', word_width + 2 -| names.columns(name));
+    try w.splatByteAll(' ', word_width + 2 -| units.columns(name));
 }
 
 fn nameCell(w: *Writer, s: logging.Style, text: []const u8, width: usize) !void {
-    if (names.columns(text) <= width or width == 0) return logging.pad(w, text, width);
+    if (units.columns(text) <= width or width == 0) return logging.pad(w, text, width);
     const head = logging.cut(text, width - 1);
     try w.print("{s}{s}", .{ head, s.marks.more });
-    try w.splatByteAll(' ', width - 1 - names.columns(head));
+    try w.splatByteAll(' ', width - 1 - units.columns(head));
 }
 
 fn nameWidth(s: logging.Style, longest: usize, most: usize) usize {
@@ -234,13 +233,13 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
             .index = idx,
         };
     }
-    var widths: names.Widths = .{ .step = 0, .sample = 0 };
+    var widths: naming.Widths = .{ .step = 0, .sample = 0 };
     for (rows) |r| if (r.status == .failed or r.status == .blocked) {
-        widths.step = @max(widths.step, names.columns(r.step));
-        widths.sample = @max(widths.sample, names.columns(r.sample));
+        widths.step = @max(widths.step, units.columns(r.step));
+        widths.sample = @max(widths.sample, units.columns(r.sample));
     };
-    widths.step = nameWidth(style, widths.step, names.step_max);
-    widths.sample = nameWidth(style, widths.sample, names.sample_max);
+    widths.step = nameWidth(style, widths.step, naming.step_max);
+    widths.sample = nameWidth(style, widths.sample, naming.sample_max);
 
     var count: [@typeInfo(Status).@"enum".fields.len]usize = @splat(0);
     for (rows) |r| count[@intFromEnum(r.status)] += 1;
@@ -288,7 +287,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
             if (tr.taken > 0 and std.mem.eql(u8, p.what, "reused")) {
                 try w.writeAll(" (");
                 try logging.thousands(w, tr.taken);
-                try w.print(" taken from {s})", .{commands.shownFrom(src.here, tr.taken_from)});
+                try w.print(" taken from {s})", .{naming.shownFrom(src.here, tr.taken_from)});
             }
         };
         try w.writeAll("\n");
@@ -376,7 +375,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     const target = sys.readlink(a, latest) catch "";
     const is_latest = std.mem.endsWith(u8, target, std.fs.path.basename(launch_dir));
     try label(w, style, "records");
-    try w.print("{s}/", .{commands.shownFrom(src.here, if (is_latest) latest else launch_dir)});
+    try w.print("{s}/", .{naming.shownFrom(src.here, if (is_latest) latest else launch_dir)});
     if (sys.exists(gpa, try std.fs.path.join(a, &.{ launch_dir, "launch.log" }))) try w.writeAll("   log launch.log");
     if (sys.exists(gpa, try std.fs.path.join(a, &.{ launch_dir, "report.html" }))) try w.writeAll("   page report.html");
     try w.writeAll("\n");
@@ -389,7 +388,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
     var hints: std.ArrayList([2][]const u8) = .empty;
     if (live) {
         try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit watch{s}", .{next.dir}), "follow the launch" });
-        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try commands.word(a, r.word) }), "the output of the failed attempt" });
+        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try naming.quoted(a, r.word) }), "the output of the failed attempt" });
     } else if (std.mem.eql(u8, outcome, "completed")) {
         try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit report{s} --bottlenecks", .{next.dir}), "what limited this launch" });
     } else if (std.mem.eql(u8, outcome, "refused")) {
@@ -398,18 +397,18 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
         if (sum) |v| if (get(v, "changed_outputs")) |cs| if (cs == .array) for (cs.array.items) |item| {
             const rule = str(item, "rule") orelse continue;
             if ((try seen.getOrPut(a, rule)).found_existing) continue;
-            try reruns.print(a, " --rerun-rule {s}", .{try commands.word(a, if (snap) |sn| (if (sn.names.find(rule)) |k| sn.names.word[k] else rule) else rule)});
+            try reruns.print(a, " --rerun-rule {s}", .{try naming.quoted(a, if (snap) |sn| (if (sn.names.find(rule)) |k| sn.names.word[k] else rule) else rule)});
         };
         if (reruns.items.len > 0) {
             try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit run{s}{s}", .{ next.run, reruns.items }), if (seen.count() == 1) "run it again; the changed bytes go to previous/" else "run them again; the changed bytes go to previous/" });
         } else try hints.append(a, .{ "", "fix the cause above and run the same command again" });
     } else {
-        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try commands.word(a, r.word) }), "the output of the failed attempt" });
+        if (first_failed) |r| try hints.append(a, .{ try std.fmt.allocPrint(a, "kanit logs{s} {s}", .{ next.dir, try naming.quoted(a, r.word) }), "the output of the failed attempt" });
         const again = try std.fmt.allocPrint(a, "kanit run{s}", .{next.run});
         try hints.append(a, .{ again, if (done == 0) "run again" else "run again; finished rules are reused" });
     }
     var cmd_w: usize = 0;
-    for (hints.items) |h| cmd_w = @max(cmd_w, names.columns(h[0]));
+    for (hints.items) |h| cmd_w = @max(cmd_w, units.columns(h[0]));
     for (hints.items, 0..) |h, k| {
         try label(w, style, if (k == 0) "next" else "");
         if (h[0].len == 0) {
@@ -417,7 +416,7 @@ pub fn render(src: *Source, w: *Writer, style: logging.Style) !void {
             continue;
         }
         try w.print("{s}{s}{s}", .{ on(style, "\x1b[36m"), h[0], off(style) });
-        try w.splatByteAll(' ', cmd_w - names.columns(h[0]) + 3);
+        try w.splatByteAll(' ', cmd_w - units.columns(h[0]) + 3);
         try w.print("{s}\n", .{h[1]});
     }
 }
@@ -447,7 +446,7 @@ fn cause(tr: *const tracker.Tracker, snap: ?Snapshot, r: Row) ?Root {
     return null;
 }
 
-fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: []const Row, live: bool) !void {
+fn shape(a: Allocator, w: *Writer, style: logging.Style, n: naming.Names, rows: []const Row, live: bool) !void {
     const nsteps = n.steps.len;
     const step_rules = try a.alloc(u32, nsteps);
     @memset(step_rules, 0);
@@ -492,11 +491,11 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
     if (steps.items.len >= rows.len and samples.items.len == 0) return;
 
     var longest: usize = word_width;
-    for (samples.items) |sm| longest = @max(longest, names.columns(n.samples[sm]));
+    for (samples.items) |sm| longest = @max(longest, units.columns(n.samples[sm]));
     var total: usize = label_column + 2;
-    for (steps.items) |st| total += names.columns(n.steps[st].name) + 2;
+    for (steps.items) |st| total += units.columns(n.steps[st].name) + 2;
     const width = if (style.cols > 0) style.cols - 1 else 120;
-    const name_w = @min(longest, @max(names.sample_max, width -| total));
+    const name_w = @min(longest, @max(naming.sample_max, width -| total));
     total += name_w;
     if (samples.items.len >= 2 and samples.items.len <= matrix_rows_max and total <= width) {
         const sample_index = try a.alloc(?usize, n.samples.len);
@@ -521,7 +520,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
         try w.print("{s}", .{on(style, "\x1b[2m")});
         try logging.pad(w, "samples", name_w + 2);
         for (steps.items, 0..) |st, col| {
-            if (col + 1 < steps.items.len) try logging.pad(w, n.steps[st].name, names.columns(n.steps[st].name) + 2) else try w.writeAll(n.steps[st].name);
+            if (col + 1 < steps.items.len) try logging.pad(w, n.steps[st].name, units.columns(n.steps[st].name) + 2) else try w.writeAll(n.steps[st].name);
         }
         try w.print("{s}\n", .{off(style)});
         for (0..height) |row| {
@@ -532,7 +531,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
             try w.splatByteAll(' ', label_column);
             const name = if (row < samples.items.len) n.samples[samples.items[row]] else "all";
             if (last == 0) {
-                try nameCell(w, style, name, @min(names.columns(name), name_w));
+                try nameCell(w, style, name, @min(units.columns(name), name_w));
                 try w.writeAll("\n");
                 continue;
             }
@@ -541,7 +540,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
             for (steps.items[0..last], 0..) |st, col| {
                 const cell = cells[row * steps.items.len + col];
                 try mark(w, style, cell);
-                if (col + 1 < last) try w.splatByteAll(' ', names.columns(n.steps[st].name) + 1);
+                if (col + 1 < last) try w.splatByteAll(' ', units.columns(n.steps[st].name) + 1);
             }
             try w.writeAll("\n");
         }
@@ -580,11 +579,11 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
     var step_w: usize = 0;
     var tool_w: usize = 0;
     for (steps.items) |st| {
-        step_w = @max(step_w, names.columns(n.steps[st].name));
-        tool_w = @max(tool_w, names.columns(n.steps[st].tool orelse ""));
+        step_w = @max(step_w, units.columns(n.steps[st].name));
+        tool_w = @max(tool_w, units.columns(n.steps[st].tool orelse ""));
     }
-    step_w = nameWidth(style, step_w, names.step_max);
-    tool_w = nameWidth(style, tool_w, names.tool_max);
+    step_w = nameWidth(style, step_w, naming.step_max);
+    tool_w = nameWidth(style, tool_w, naming.tool_max);
     for (steps.items, 0..) |st, k| {
         if (k == steps_max) {
             try label(w, style, "");
@@ -615,7 +614,7 @@ fn shape(a: Allocator, w: *Writer, style: logging.Style, n: names.Names, rows: [
             var sw: Writer = .fixed(&sb);
             sw.print("slowest {s} ", .{if (r.sample.len > 0) r.sample else r.word}) catch {};
             units.duration(&sw, r.wall_s) catch {};
-            if (style.cols == 0 or at + names.columns(sw.buffered()) < style.cols) {
+            if (style.cols == 0 or at + units.columns(sw.buffered()) < style.cols) {
                 try logging.pad(w, bw.buffered(), 32);
                 try w.writeAll(sw.buffered());
             } else try w.writeAll(bw.buffered());
@@ -657,9 +656,9 @@ const Flow = struct {
         const width = if (f.style.cols > 0) f.style.cols - 1 else 120;
         const start = label_column + word_width + 2;
         const room = width -| start;
-        const shown = if (names.columns(text) > room and room > 1) logging.cut(text, room - 1) else text;
+        const shown = if (units.columns(text) > room and room > 1) logging.cut(text, room - 1) else text;
         const more = shown.len < text.len;
-        const n = names.columns(shown) + @intFromBool(more);
+        const n = units.columns(shown) + @intFromBool(more);
         if (f.at == 0) {
             try label(f.w, f.style, f.name);
             f.at = start;

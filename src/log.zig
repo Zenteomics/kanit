@@ -15,8 +15,7 @@
 const std = @import("std");
 const sys = @import("sys.zig");
 const units = @import("units.zig");
-const names = @import("names.zig");
-const clock = @import("clock.zig");
+const naming = @import("names.zig");
 const schedule = @import("schedule.zig");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
@@ -103,7 +102,7 @@ pub const Table = struct {
     threads: usize = 1,
     figures: bool = true,
 
-    pub fn of(total: usize, widths: names.Widths, requests: []const u64, max_threads: u32) Table {
+    pub fn of(total: usize, widths: naming.Widths, requests: []const u64, max_threads: u32) Table {
         var t: Table = .{ .total = total };
         t.done = @max(5, 2 * digits(total) + 1);
         t.step = @max(4, widths.step);
@@ -187,30 +186,30 @@ pub const Style = struct {
     }
 };
 
-pub fn timeText(buf: *[8]u8, c: clock.Civil) []const u8 {
+pub fn timeText(buf: *[8]u8, c: units.Civil) []const u8 {
     return std.fmt.bufPrint(buf, "{d:0>2}:{d:0>2}:{d:0>2}", .{ c.hour, c.minute, c.second }) catch unreachable;
 }
 
 pub fn pad(w: *Writer, text: []const u8, width: usize) !void {
     try w.writeAll(text);
-    try w.splatByteAll(' ', width -| names.columns(text));
+    try w.splatByteAll(' ', width -| units.columns(text));
 }
 
 fn fit(w: *Writer, s: Style, text: []const u8, width: usize) !void {
-    const n = names.columns(text);
+    const n = units.columns(text);
     if (n <= width) return pad(w, text, width);
     if (width == 0) return;
     const head = cut(text, width - 1);
     try w.print("{s}{s}", .{ head, s.marks.more });
-    try w.splatByteAll(' ', width - 1 - names.columns(head));
+    try w.splatByteAll(' ', width - 1 - units.columns(head));
 }
 
 pub fn cut(text: []const u8, cols: usize) []const u8 {
     var n: usize = 0;
     var i: usize = 0;
     while (i < text.len) {
-        const c = names.codepoint(text, i);
-        n += names.width(c.value);
+        const c = units.codepoint(text, i);
+        n += units.columnsOf(c.value);
         if (n > cols) return text[0..i];
         i += c.len;
     }
@@ -266,8 +265,8 @@ pub fn visible(text: []const u8) usize {
             i = (std.mem.indexOfScalarPos(u8, text, i, 'm') orelse text.len - 1) + 1;
             continue;
         }
-        const c = names.codepoint(text, i);
-        n += names.width(c.value);
+        const c = units.codepoint(text, i);
+        n += units.columnsOf(c.value);
         i += c.len;
     }
     return n;
@@ -281,7 +280,7 @@ fn lead(w: *Writer, s: Style, time: []const u8, done: usize) !void {
 }
 
 pub fn right(w: *Writer, text: []const u8, width: usize) !void {
-    try w.splatByteAll(' ', width -| names.columns(text));
+    try w.splatByteAll(' ', width -| units.columns(text));
     try w.writeAll(text);
 }
 
@@ -402,7 +401,7 @@ pub fn hint(w: *Writer, s: Style, command: []const u8, where: []const u8) !void 
     try w.writeAll("\n");
 }
 
-pub fn divider(w: *Writer, s: Style, c: clock.Civil) !void {
+pub fn divider(w: *Writer, s: Style, c: units.Civil) !void {
     try w.print("{s}--- {d}-{d:0>2}-{d:0>2} ---{s}\n", .{ s.on("\x1b[2m"), @as(u32, @intCast(c.year)), c.month, c.day, s.off() });
 }
 
@@ -523,9 +522,9 @@ pub fn header(w: *Writer, s: Style, h: Header) !void {
     var version_w: usize = 7;
     var rules_w: usize = 5;
     for (h.steps[0..@min(h.steps.len, header_steps_max)]) |st| {
-        step_w = @max(step_w, names.columns(st.name));
-        tool_w = @max(tool_w, names.columns(st.tool orelse "-"));
-        version_w = @max(version_w, names.columns(st.version));
+        step_w = @max(step_w, units.columns(st.name));
+        tool_w = @max(tool_w, units.columns(st.tool orelse "-"));
+        version_w = @max(version_w, units.columns(st.version));
         var cb: [24]u8 = undefined;
         var cw: Writer = .fixed(&cb);
         thousands(&cw, st.rules) catch {};
@@ -707,8 +706,8 @@ pub fn clipped(w: *Writer, s: Style, text: []const u8, cols: usize) !void {
             i = end + 1;
             continue;
         }
-        const c = names.codepoint(text, i);
-        n += names.width(c.value);
+        const c = units.codepoint(text, i);
+        n += units.columnsOf(c.value);
         if (n > cols) {
             try w.writeAll(s.off());
             return;
@@ -758,7 +757,7 @@ fn runningItems(w: *Writer, s: Style, list: []const Running, total: usize, room:
         var buf: [96]u8 = undefined;
         var iw: Writer = .fixed(&buf);
         units.duration(&iw, r.seconds) catch {};
-        const need = 3 + names.columns(r.word) + 1 + iw.buffered().len;
+        const need = 3 + units.columns(r.word) + 1 + iw.buffered().len;
         if (used + need + 6 > room) break;
         try w.print("   {s}{s}{s} {s}", .{ s.on("\x1b[33m"), r.word, s.off(), iw.buffered() });
         used += need;
@@ -787,7 +786,7 @@ pub fn footer(w: *Writer, s: Style, p: Progress) !usize {
         lw.writeAll("  ") catch {};
     }
     counts(&lw, s, p) catch {};
-    const used = names.columns(lw.buffered());
+    const used = units.columns(lw.buffered());
     if (p.running > 0 and width > used + 12) runningItems(&lw, s, p.running_list, p.running, width - used) catch {};
     try clipped(w, s, lw.buffered(), width);
     return lines + 1;
@@ -890,18 +889,18 @@ pub const heartbeat_ns: i128 = 5 * 60 * std.time.ns_per_s;
 
 pub const Log = struct {
     gpa: Allocator,
-    zone: clock.Zone,
+    zone: units.Zone,
     sinks: [2]?Sink = .{ null, null },
     detail: std.Io.Writer.Allocating,
     showing: [2]bool = .{ false, false },
-    day: ?clock.Civil = null,
+    day: ?units.Civil = null,
     footer_lines: usize = 0,
     footer_widths: std.ArrayList(usize) = .empty,
     footer_ns: i128 = 0,
     footer_dirty: bool = true,
     done: usize = 0,
 
-    pub fn init(gpa: Allocator, zone: clock.Zone) Log {
+    pub fn init(gpa: Allocator, zone: units.Zone) Log {
         return .{ .gpa = gpa, .zone = zone, .detail = .init(gpa) };
     }
 
@@ -928,7 +927,7 @@ pub const Log = struct {
         const c = self.zone.local(sys.realNs());
         var out: [8]u8 = undefined;
         _ = timeText(&out, c);
-        if (self.day) |d| if (!clock.Civil.sameDay(d, c)) for (&self.sinks) |*slot| if (slot.*) |*s| {
+        if (self.day) |d| if (!units.Civil.sameDay(d, c)) for (&self.sinks) |*slot| if (slot.*) |*s| {
             var aw: std.Io.Writer.Allocating = .fromArrayList(self.gpa, &s.pending);
             divider(&aw.writer, s.style, c) catch {};
             s.pending = aw.toArrayList();

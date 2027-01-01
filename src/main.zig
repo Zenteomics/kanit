@@ -11,11 +11,10 @@ const take = kanit.take;
 const state = kanit.state;
 const monitor = kanit.monitor;
 const report = kanit.report;
-const term = kanit.term;
 const cli = kanit.cli;
 
 fn cmdHelp(c: Ctx, args: []const []const u8) !Exit {
-    const s: term.Style = .{ .on = term.colorOn(1, c.env) };
+    const s: sys.Style = .{ .on = sys.colorOn(1, c.env) };
     var buf: [8192]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
     if (args.len == 0) {
@@ -259,11 +258,11 @@ fn cmdGraph(c: Ctx, args: []const [:0]const u8) !Exit {
     var opts = ga.opts;
     var l = (try load(c, &ga.common)) orelse return .usage;
     defer l.deinit();
-    if (ga.focus) |text| opts.focus = kanit.views.Focus.parse(text, &l.wf);
-    const kind = ga.format orelse if (term.isTerminal(1)) kanit.views.Format.text else .dot;
+    if (ga.focus) |text| opts.focus = kanit.graph.Focus.parse(text, &l.wf);
+    const kind = ga.format orelse if (sys.isTerminal(1)) kanit.graph.ViewFormat.text else .dot;
     var text: std.Io.Writer.Allocating = .init(c.gpa);
     defer text.deinit();
-    const v = kanit.views.build(c.a, &l.wf, &l.g, l.mask, opts) catch |err| switch (err) {
+    const v = kanit.graph.buildView(c.a, &l.wf, &l.g, l.mask, opts) catch |err| switch (err) {
         error.UnknownRule => return fail("no rule named {s} in {s}", .{ if (opts.focus) |f| f.rule else if (opts.why) |p| if (l.wf.findRule(p[0]) == null) p[0] else p[1] else "?", l.wf.path }),
         error.UnknownShared => return fail("no shared input named {s} in {s}", .{ opts.users.?, l.wf.path }),
         error.NoPath => return failed("{s} does not lead to {s}: no rule between them reads what the one before writes", .{ opts.why.?[0], opts.why.?[1] }),
@@ -271,12 +270,12 @@ fn cmdGraph(c: Ctx, args: []const [:0]const u8) !Exit {
         else => return err,
     };
     switch (kind) {
-        .dot => try kanit.views.writeDot(c.a, &text.writer, l.wf.name, v),
-        .json => try kanit.views.writeJson(&text.writer, v),
+        .dot => try kanit.graph.writeDot(c.a, &text.writer, l.wf.name, v),
+        .json => try kanit.graph.writeJson(&text.writer, v),
         .text => if (opts.why) |p|
-            try kanit.views.writeWhy(&text.writer, &l.wf, &l.g, try kanit.views.whyPath(c.a, &l.wf, &l.g, l.mask, p[0], p[1]))
+            try kanit.graph.writeWhy(&text.writer, &l.wf, &l.g, try kanit.graph.whyPath(c.a, &l.wf, &l.g, l.mask, p[0], p[1]))
         else
-            try kanit.views.writeText(c.a, &text.writer, v),
+            try kanit.graph.writeText(c.a, &text.writer, v),
     }
     try sys.writeAll(1, text.written());
     return .ok;
@@ -320,7 +319,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
     const ds = ctx.decideAll(l.mask) catch |err| return unreadable(err, &ids);
     var changed_since = try ctx.stale(ds, l.mask);
-    var elsewhere: ?kanit.programs.Unnamed = null;
+    var elsewhere: ?kanit.commands.Unnamed = null;
     if (pa.from) |given| {
         const from = (try workdirOf(c, try sys.cwd(c.a), given)) orelse return .usage;
         var why: []const u8 = "";
@@ -329,7 +328,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
         const lookalikes = try src.copied(c.a, pa.copied, l.mask);
         if (lookalikes > 0) {
             var note: std.Io.Writer.Allocating = .init(c.a);
-            try kanit.copies.writeNote(&note.writer, lookalikes, from);
+            try kanit.plan.writeCopiesNote(&note.writer, lookalikes, from);
             std.debug.print("kanit: {s}", .{note.written()});
         }
         if (kanit.records.running(c.gpa, try kanit.records.recordsDir(c.a, from))) std.debug.print("kanit: a launch is running in {s}; run --from would refuse until it has ended\n", .{from});
@@ -341,7 +340,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
         elsewhere = try choice.there.env.unnamed(&src.st, src.wf.rules, choice.take);
     }
     try (if (pa.json) plan.printJson(&w.interface, &ctx, ds, l.mask, changed_since) else if (pa.summary) plan.printSummary(&w.interface, &ctx, ds, l.mask) else if (pa.rules) plan.printRules(&w.interface, &ctx, ds, l.mask) else plan.printPlan(&w.interface, &ctx, ds, l.mask));
-    var copied = try kanit.copies.count(c.a, &st, &ids, &l.wf, l.mask);
+    var copied = try kanit.plan.countCopies(c.a, &st, &ids, &l.wf, l.mask);
     var refused: usize = 0;
     var missing: usize = 0;
     var changed: usize = 0;
@@ -358,7 +357,7 @@ fn cmdPlan(c: Ctx, args: []const [:0]const u8) !Exit {
     } else copied = 0;
     if (copied > 0) {
         var text: std.Io.Writer.Allocating = .init(c.a);
-        try kanit.copies.writeNote(&text.writer, copied, null);
+        try kanit.plan.writeCopiesNote(&text.writer, copied, null);
         std.debug.print("kanit: {s}", .{text.written()});
     }
     try noteStale(c, &ctx, changed_since);
@@ -413,7 +412,7 @@ fn cmdExplain(c: Ctx, args: []const [:0]const u8) !Exit {
     ctx.rerun_rules = pa.reruns.items;
     if (try c.parser().knownRules(&l.wf, pa.reruns.items)) |e| return e;
     const here = try sys.cwd(c.a);
-    const asked = (try kanit.find.rule(c.a, &l.wf, here, pa.rule)) orelse return fail("{s}", .{try kanit.find.unknown(c.a, &l.wf, here, pa.rule)});
+    const asked = (try kanit.names.findRule(c.a, &l.wf, here, pa.rule)) orelse return fail("{s}", .{try kanit.names.unknownRule(c.a, &l.wf, here, pa.rule)});
     if (!((try checkPlanManifest(c, &st, &ids, pa.manifest)) orelse return .usage)) std.debug.print("kanit: run would refuse this launch: inputs do not match the input manifest\n", .{});
     var buf: [16384]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
@@ -480,13 +479,13 @@ fn cmdInit(c: Ctx, args: []const [:0]const u8) !Exit {
         for ([_][]const u8{ path, sheet }) |p| if (sys.exists(c.gpa, p)) return fail("{s} exists; init does not overwrite", .{p});
         sys.writeFile(c.gpa, path, starter_pipeline) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
         sys.writeFile(c.gpa, sheet, "sample\treads\nS1\tdata/S1.txt\nS2\tdata/S2.txt\n") catch |err| return failed("cannot write {s}: {s}", .{ sheet, sys.errorText(err) });
-        try out(c.io, "wrote {s} and {s}; its steps read data/S1.txt and data/S2.txt, which it does not create. Edit them, then: kanit prepare{s}\n", .{ path, sheet, if (std.mem.eql(u8, path, "pipeline.toml")) "" else try std.fmt.allocPrint(c.a, " {s}", .{try kanit.hints.pathWord(c.a, "", path)}) });
+        try out(c.io, "wrote {s} and {s}; its steps read data/S1.txt and data/S2.txt, which it does not create. Edit them, then: kanit prepare{s}\n", .{ path, sheet, if (std.mem.eql(u8, path, "pipeline.toml")) "" else try std.fmt.allocPrint(c.a, " {s}", .{try kanit.names.quotedPath(c.a, "", path)}) });
         return .ok;
     }
     const path = file orelse default_workflow;
     if (sys.exists(c.gpa, path)) return fail("{s} exists; init does not overwrite", .{path});
     sys.writeFile(c.gpa, path, starter_workflow) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
-    try out(c.io, "wrote {s}; its example rules read data/S1.txt, which it does not create. Edit it, then: kanit validate {s}\n", .{ path, try kanit.hints.pathWord(c.a, "", path) });
+    try out(c.io, "wrote {s}; its example rules read data/S1.txt, which it does not create. Edit it, then: kanit validate {s}\n", .{ path, try kanit.names.quotedPath(c.a, "", path) });
     return .ok;
 }
 
@@ -569,7 +568,7 @@ fn cmdPrepare(c: Ctx, args: []const [:0]const u8) !Exit {
     var left_out: std.ArrayList(u8) = .empty;
     for (problem.left_out.items, 0..) |name, k| try left_out.print(c.a, "{s}{s}{s}", .{ if (k == 0) ", leaving out " else ", ", if (steps.contains(name)) "another route of " else "", name });
     if (left_out.items.len > 0) try left_out.appendSlice(c.a, ", whose enabled is false");
-    const file = try kanit.hints.fileArgument(c.a, cwd, out_path);
+    const file = try kanit.names.fileArgument(c.a, cwd, out_path);
     try out(c.io, "wrote {s}: {d} {s} from {d} {s}{s}. Next: kanit graph{s} --by step, then kanit plan{s}\n", .{ out_path, wf.rules.len, if (wf.rules.len == 1) "rule" else "rules", steps.count(), if (steps.count() == 1) "step" else "steps", left_out.items, file, file });
     return .ok;
 }
@@ -589,7 +588,7 @@ fn cmdSchema(c: Ctx, args: []const [:0]const u8) !Exit {
     if (try cli.noArguments(c.parser(), args)) |e| return e;
     var text: std.Io.Writer.Allocating = .init(c.gpa);
     defer text.deinit();
-    try kanit.schema.write(&text.writer);
+    try kanit.workflow.writeSchema(&text.writer);
     try sys.writeAll(1, text.written());
     return .ok;
 }
@@ -628,7 +627,7 @@ fn cmdLogs(c: Ctx, args: []const [:0]const u8) !Exit {
     const rec = try kanit.records.recordsDir(c.a, root);
     if (opts.launch) |id| if (!sys.exists(c.gpa, try std.fs.path.join(c.a, &.{ rec, "launches", id }))) return failed("no launch {s} recorded in {s}", .{ id, rec });
     const named = if (opts.launch) |id| try std.fs.path.join(c.a, &.{ rec, "launches", id }) else if (try kanit.records.lastThatRan(c.gpa, c.a, rec)) |ran| ran.dir else null;
-    const heading: kanit.logs.Heading = .{ .word = la.rule, .color = term.colorOn(1, c.env) };
+    const heading: kanit.monitor.Heading = .{ .word = la.rule, .color = sys.colorOn(1, c.env) };
     if (la.rule.len == 0) {
         const launch_dir = named orelse return failed("no launch recorded in {s}; kanit run starts one", .{rec});
         var tr = try kanit.tracker.Tracker.init(c.gpa, launch_dir);
@@ -645,7 +644,7 @@ fn cmdLogs(c: Ctx, args: []const [:0]const u8) !Exit {
             var h = heading;
             h.always = true;
             h.word = if (shown) |n| (if (n.find(r.name)) |k| n.word[k] else r.name) else r.name;
-            try kanit.logs.show(c.gpa, c.a, &w.interface, r.dir, opts, h);
+            try kanit.monitor.showAttempt(c.gpa, c.a, &w.interface, r.dir, opts, h);
         }
         try w.interface.flush();
         if (!any) return failed("no rule failed in launch {s}; kanit logs RULE prints any rule's output", .{std.fs.path.basename(launch_dir)});
@@ -658,21 +657,21 @@ fn cmdLogs(c: Ctx, args: []const [:0]const u8) !Exit {
         var wf = read;
         defer wf.deinit();
         const here = try sys.cwd(c.a);
-        if (try kanit.find.rule(c.a, &wf, here, la.rule)) |i| {
+        if (try kanit.names.findRule(c.a, &wf, here, la.rule)) |i| {
             rule = try c.a.dupe(u8, wf.rules[i].name);
             h.word = (try kanit.names.Names.init(c.a, wf.rules)).word[i];
-        } else if (std.mem.indexOfScalar(u8, la.rule, '/') != null or try kanit.logs.find(c.gpa, c.a, root, la.rule, opts) == null)
-            return failed("{s} (in launch {s})", .{ try kanit.find.unknown(c.a, &wf, here, la.rule), std.fs.path.basename(launch_dir) });
+        } else if (std.mem.indexOfScalar(u8, la.rule, '/') != null or try kanit.monitor.findAttempt(c.gpa, c.a, root, la.rule, opts) == null)
+            return failed("{s} (in launch {s})", .{ try kanit.names.unknownRule(c.a, &wf, here, la.rule), std.fs.path.basename(launch_dir) });
     } else if (std.mem.indexOfScalar(u8, la.rule, '/') != null) return failed("the workflow of launch {s} cannot be read, so {s} names no rule; give the rule's name", .{ std.fs.path.basename(launch_dir), la.rule });
-    const fresh = if (opts.follow and opts.launch == null and opts.attempt == null) try kanit.logs.awaitAttempt(c.gpa, c.a, root, rule) else null;
-    const dir = fresh orelse (try kanit.logs.find(c.gpa, c.a, root, rule, opts)) orelse {
+    const fresh = if (opts.follow and opts.launch == null and opts.attempt == null) try kanit.monitor.awaitAttempt(c.gpa, c.a, root, rule) else null;
+    const dir = fresh orelse (try kanit.monitor.findAttempt(c.gpa, c.a, root, rule, opts)) orelse {
         if (opts.attempt) |n| return failed("no attempt {d} of rule {s} recorded in {s}", .{ n, rule, rec });
         if (opts.launch) |id| return failed("rule {s} did not run in launch {s}", .{ rule, id });
         return failed("no attempt of rule {s} recorded in {s}", .{ rule, rec });
     };
     var buf: [65536]u8 = undefined;
     var w = std.Io.File.stdout().writerStreaming(c.io, &buf);
-    try kanit.logs.show(c.gpa, c.a, &w.interface, dir, opts, h);
+    try kanit.monitor.showAttempt(c.gpa, c.a, &w.interface, dir, opts, h);
     try w.interface.flush();
     return .ok;
 }
@@ -747,7 +746,7 @@ fn cmdWatch(c: Ctx, args: []const [:0]const u8, summary: bool) !Exit {
     const once = wa.once;
     const interval = wa.interval_ms;
     const launch = wa.launch;
-    const color = wa.color and term.colorOn(1, c.env);
+    const color = wa.color and sys.colorOn(1, c.env);
     const common = &wa.common;
     if (history != null and common.workdir == null) if (common.workflow) |w| if (!sys.exists(c.gpa, w))
         return fail("--history takes a whole number of launches, and no workflow file {s} exists", .{w});
@@ -762,7 +761,7 @@ fn cmdWatch(c: Ctx, args: []const [:0]const u8, summary: bool) !Exit {
         return .ok;
     }
     const newest = (try monitor.findLaunch(c.gpa, c.a, root, launch)) orelse return .failed;
-    const style: kanit.log.Style = .{ .color = color, .marks = kanit.log.marksFor(c.env), .cols = if (term.isTerminal(1)) term.size(1).cols else 0 };
+    const style: kanit.log.Style = .{ .color = color, .marks = kanit.log.marksFor(c.env), .cols = if (sys.isTerminal(1)) sys.terminalSize(1).cols else 0 };
     var dir = newest;
     if (launch == null and !json) if (try kanit.records.lastThatRan(c.gpa, c.a, try kanit.records.recordsDir(c.a, root))) |ran| if (ran.refused) |refused| {
         dir = ran.dir;
@@ -781,18 +780,18 @@ fn cmdWait(c: Ctx, args: []const [:0]const u8) !Exit {
     const root = (try rootOf(c, &wa.common)) orelse return .usage;
     const rec = try kanit.records.recordsDir(c.a, root);
     const named = if (wa.launch == null) null else (try monitor.findLaunch(c.gpa, c.a, root, wa.launch)) orelse return .failed;
-    const dir = switch (try kanit.wait.launch(c.gpa, c.a, rec, named, wa.timeout_s)) {
+    const dir = switch (try kanit.monitor.awaitEnd(c.gpa, c.a, rec, named, wa.timeout_s)) {
         .none => return failed("no launch recorded in {s}; kanit run starts one", .{rec}),
         .running => |dir| {
             const after = if (wa.timeout_s.? == 0) "" else try std.fmt.allocPrint(c.a, " after {s}{s}", .{ wa.timeout, if (std.ascii.isDigit(wa.timeout[wa.timeout.len - 1])) " s" else "" });
             if (dir) |d| std.debug.print("kanit: launch {s} is still running{s}\n", .{ std.fs.path.basename(d), after }) else std.debug.print("kanit: a kanit command is still at work in {s}{s}, and its launch has not started\n", .{ root, after });
-            return @enumFromInt(kanit.wait.out_of_time);
+            return @enumFromInt(kanit.monitor.out_of_time);
         },
         .ended => |dir| dir,
     };
-    const style: kanit.log.Style = .{ .color = wa.color and term.colorOn(1, c.env), .marks = kanit.log.marksFor(c.env), .cols = if (term.isTerminal(1)) term.size(1).cols else 0 };
+    const style: kanit.log.Style = .{ .color = wa.color and sys.colorOn(1, c.env), .marks = kanit.log.marksFor(c.env), .cols = if (sys.isTerminal(1)) sys.terminalSize(1).cols else 0 };
     if (!try monitor.status(c.gpa, c.io, dir, !wa.json, style)) return .failed;
-    return @enumFromInt((try kanit.wait.exitStatus(c.gpa, dir)) orelse @intFromEnum(Exit.failed));
+    return @enumFromInt((try kanit.monitor.exitStatus(c.gpa, dir)) orelse @intFromEnum(Exit.failed));
 }
 
 fn resolveLaunch(c: Ctx, rec: []const u8, name: []const u8) !?[]const u8 {
@@ -806,7 +805,7 @@ fn resolveLaunch(c: Ctx, rec: []const u8, name: []const u8) !?[]const u8 {
 }
 
 fn cmdReport(c: Ctx, args: []const [:0]const u8) !Exit {
-    var ra: cli.Report = .{ .stdout_terminal = term.isTerminal(1) };
+    var ra: cli.Report = .{ .stdout_terminal = sys.isTerminal(1) };
     if (try ra.parse(c.parser(), args)) |e| return e;
     const launch = ra.launch;
     const format = ra.format;
@@ -820,14 +819,14 @@ fn cmdReport(c: Ctx, args: []const [:0]const u8) !Exit {
     const rec = try kanit.records.recordsDir(c.a, root);
     if (methods) {
         if (!sys.exists(c.gpa, rec)) return failed("no launch recorded in {s}; kanit run starts one", .{rec});
-        const m = kanit.methods.collect(c.gpa, c.a, root) catch |err| switch (err) {
+        const m = kanit.report.collectMethods(c.gpa, c.a, root) catch |err| switch (err) {
             error.CorruptState, error.UnsupportedState, error.CorruptLog, error.UnsupportedLog => return stateFailed(c, err, root),
             else => return err,
         };
         if (m.rules == 0) return failed("no rule has completed in {s}; there are no results to describe", .{root});
         var text: std.Io.Writer.Allocating = .init(c.gpa);
         defer text.deinit();
-        if (format != null and format.? == .json) try kanit.methods.writeJson(&text.writer, m) else try kanit.methods.writeText(&text.writer, m);
+        if (format != null and format.? == .json) try kanit.report.writeMethodsJson(&text.writer, m) else try kanit.report.writeMethods(&text.writer, m);
         if (output) |path| {
             sys.writeFileReplace(c.gpa, path, text.written()) catch |err| return failed("cannot write {s}: {s}", .{ path, sys.errorText(err) });
         } else try sys.writeAll(1, text.written());
@@ -851,7 +850,7 @@ fn cmdReport(c: Ctx, args: []const [:0]const u8) !Exit {
         var l = try kanit.model.load(c.gpa, c.a, dir);
         defer l.deinit();
         unread = l.unreadable;
-        const table = kind == .tsv and output == null and term.isTerminal(1);
+        const table = kind == .tsv and output == null and sys.isTerminal(1);
         try report.writeSuggestions(w, &l, if (kind == .json) .json else if (table) .table else .tsv);
     } else if (compare) |other| {
         const base = (try resolveLaunch(c, rec, other)) orelse return failed("no launch found for {s}", .{other});
@@ -1073,7 +1072,7 @@ fn noAttempts(c: Ctx, rec: []const u8, dir: []const u8, newest: bool) !void {
         const attempts = try std.fs.path.join(c.a, &.{ rec, "launches", names[k], "attempts" });
         const inside = (try sys.dirNames(c.gpa, c.a, attempts)) orelse continue;
         if (inside.len == 0) continue;
-        std.debug.print("kanit: the newest launch that ran attempts is {s}: kanit report{s} --launch {s}\n", .{ names[k], try kanit.hints.dirOption(c.a, sys.cwd(c.a) catch "", std.fs.path.dirname(rec) orelse rec), names[k] });
+        std.debug.print("kanit: the newest launch that ran attempts is {s}: kanit report{s} --launch {s}\n", .{ names[k], try kanit.names.dirOption(c.a, sys.cwd(c.a) catch "", std.fs.path.dirname(rec) orelse rec), names[k] });
         return;
     }
 }

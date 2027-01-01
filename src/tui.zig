@@ -11,15 +11,13 @@ const linux = std.os.linux;
 const sys = @import("sys.zig");
 const process = @import("process.zig");
 const cgroup = @import("cgroup.zig");
-const monitor = @import("monitor.zig");
+const records = @import("records.zig");
 const tracker = @import("tracker.zig");
 const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
-const term = @import("term.zig");
 const log = @import("log.zig");
 const naming = @import("names.zig");
 const units = @import("units.zig");
-const hints = @import("hints.zig");
 const Allocator = std.mem.Allocator;
 const Tracker = tracker.Tracker;
 const Status = tracker.Status;
@@ -342,8 +340,8 @@ pub fn fit(s: []const u8, cols: usize) usize {
     var n: usize = 0;
     var i: usize = 0;
     while (i < s.len) {
-        const c = naming.codepoint(s, i);
-        const w = naming.width(c.value);
+        const c = units.codepoint(s, i);
+        const w = units.columnsOf(c.value);
         if (n + w > cols) return i;
         n += w;
         i += c.len;
@@ -384,9 +382,9 @@ const Line = struct {
         const cut = s[0..fit(s, self.cols -| self.used)];
         const start = self.len;
         self.raw(cut);
-        const shown = term.blankControls(self.buf[start..self.len]);
+        const shown = sys.blankControls(self.buf[start..self.len]);
         self.len = start + shown.len;
-        self.used += naming.columns(shown);
+        self.used += units.columns(shown);
     }
 
     fn clipped(self: *Line, s: []const u8) void {
@@ -417,7 +415,7 @@ const Line = struct {
 
     fn field(self: *Line, s: []const u8, width: usize, right: bool) void {
         const cut = s[0..fit(s, width)];
-        const shown = naming.columns(cut);
+        const shown = units.columns(cut);
         if (right) self.spaces(width - shown);
         self.text(cut);
         if (!right) self.spaces(width - shown);
@@ -563,9 +561,9 @@ fn wordOf(t: *const Tracker, name: []const u8) []const u8 {
 fn styleOf(t: *const Tracker, ui: *const Ui, cols: usize) log.Style {
     var w: naming.Widths = .{ .step = 0, .sample = 0 };
     for (t.rules.items) |r| {
-        w.step = @max(w.step, naming.columns(r.step));
-        w.sample = @max(w.sample, naming.columns(r.sample));
-        w.tool = @max(w.tool, naming.columns(r.tool));
+        w.step = @max(w.step, units.columns(r.step));
+        w.sample = @max(w.sample, units.columns(r.sample));
+        w.tool = @max(w.tool, units.columns(r.tool));
     }
     const largest = if (t.names) |n| (if (n.max_request_mib > 0) n.max_request_mib else t.max_memory_mib) else t.max_memory_mib;
     const budget = [_]u64{largest};
@@ -892,7 +890,7 @@ fn note(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, link
     var buf: [32]u8 = undefined;
     switch (r.status) {
         .running => {
-            const last = if (live) monitor.lastOutput(gpa, a, r.dir, 200) else "";
+            const last = if (live) records.lastOutput(gpa, a, r.dir, 200) else "";
             if (r.attempt > 1) try w.print("attempt {d}{s}", .{ r.attempt, if (last.len > 0) ": " else "" });
             try w.print("{s}{s}{s}", .{ s.on(dim), last, s.off() });
         },
@@ -1208,7 +1206,7 @@ fn drawDetails(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *
     if (r.dir.len > 0) {
         l = f.begin();
         Row.label(&l, "files");
-        l.text(hints.shownPath(a, r.dir));
+        l.text(naming.shownPath(a, r.dir));
         try f.put(&l);
     }
     if (r.cg) |cg| if (r.status.active()) {
@@ -1490,7 +1488,7 @@ pub fn run(gpa: Allocator, t: *Tracker, late: *Late, interval_ms: u64, color: bo
             sampler.sample(gpa, t, now);
             next_ns = now + @as(i128, interval_ms) * std.time.ns_per_ms;
         }
-        const sz = term.size(1);
+        const sz = sys.terminalSize(1);
         frame.clearRetainingCapacity();
         try draw(gpa, &frame.writer, t, &ui, sz.cols, sz.rows, sys.realNs(), true);
         try sys.writeAll(1, frame.written());

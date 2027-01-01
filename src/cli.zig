@@ -6,13 +6,13 @@
 //! the workflow file or the filesystem stay with the command that runs them.
 const std = @import("std");
 const workflow = @import("workflow.zig");
-const views = @import("views.zig");
-const logs = @import("logs.zig");
-const find = @import("find.zig");
+const graph = @import("graph.zig");
+const monitor = @import("monitor.zig");
+const naming = @import("names.zig");
 const clean = @import("clean.zig");
 const run = @import("run.zig");
-const term = @import("term.zig");
-const version = @import("root.zig").version;
+const sys = @import("sys.zig");
+const version = @import("package").version;
 const Allocator = std.mem.Allocator;
 
 pub const default_workflow = "workflow.toml";
@@ -523,7 +523,7 @@ pub fn optionNames(a: std.mem.Allocator, c: *const Command) ![]const []const u8 
     return names.items;
 }
 
-pub fn writeOverview(w: *std.Io.Writer, s: term.Style) !void {
+pub fn writeOverview(w: *std.Io.Writer, s: sys.Style) !void {
     try w.print("{s}kanit {s}{s} runs a prepared graph of file-producing rules on one Linux\nworkstation.\n\n", .{ s.bold(), version, s.reset() });
     try w.print("{s}usage:{s} kanit <command> [options]\n", .{ s.bold(), s.reset() });
     for (group_titles, 0..) |title, gi| {
@@ -537,13 +537,13 @@ pub fn writeOverview(w: *std.Io.Writer, s: term.Style) !void {
     try w.print("Run '{s}kanit help COMMAND{s}', or '{s}kanit COMMAND -h{s}', for a command's usage, options\nand examples.\n", .{ s.bold(), s.reset(), s.bold(), s.reset() });
 }
 
-fn writeOptions(w: *std.Io.Writer, title: []const u8, list: []const Opt, s: term.Style) !void {
+fn writeOptions(w: *std.Io.Writer, title: []const u8, list: []const Opt, s: sys.Style) !void {
     if (list.len == 0) return;
     try w.print("\n{s}{s}:{s}\n", .{ s.bold(), title, s.reset() });
     for (list) |o| try w.print("  {s}{s:<23}{s}{s}\n", .{ s.cyan(), o.flag, s.reset(), o.desc });
 }
 
-pub fn writeCommandHelp(w: *std.Io.Writer, c: *const Command, s: term.Style) !void {
+pub fn writeCommandHelp(w: *std.Io.Writer, c: *const Command, s: sys.Style) !void {
     try w.print("{s}usage:{s} kanit {s}{s}{s}\n\n{s}\n", .{ s.bold(), s.reset(), c.name, if (c.args.len > 0) " " else "", c.args, c.about });
     try writeOptions(w, "options", c.options, s);
     try writeOptions(w, "common options", switch (c.common) {
@@ -683,7 +683,7 @@ pub const Parser = struct {
     }
 
     pub fn unknownRule(p: Parser, wf: *const workflow.Workflow, prefix: []const u8, name: []const u8) !Exit {
-        if (try find.closest(p.a, wf, name)) |hint| return p.fail("{s}{s}: no such rule; did you mean '{s}'?", .{ prefix, name, hint });
+        if (try naming.closestRule(p.a, wf, name)) |hint| return p.fail("{s}{s}: no such rule; did you mean '{s}'?", .{ prefix, name, hint });
         return p.fail("{s}{s}: no such rule", .{ prefix, name });
     }
 
@@ -804,8 +804,8 @@ pub const Verify = struct {
 
 pub const Graph = struct {
     common: Common = .{},
-    opts: views.Options = .{},
-    format: ?views.Format = null,
+    opts: graph.ViewOptions = .{},
+    format: ?graph.ViewFormat = null,
     focus: ?[]const u8 = null,
 
     pub fn parse(self: *Graph, p: Parser, args: Args) !?Exit {
@@ -827,17 +827,17 @@ pub const Graph = struct {
         }
         if (eq(u8, arg, "--layer")) {
             const v = value orelse return p.missing(arg);
-            self.opts.layer = std.meta.stringToEnum(views.Layer, v) orelse return p.invalid(arg, v, "use rules, files, resources or all");
+            self.opts.layer = std.meta.stringToEnum(graph.Layer, v) orelse return p.invalid(arg, v, "use rules, files, resources or all");
             return 2;
         }
         if (eq(u8, arg, "--format")) {
             const v = value orelse return p.missing(arg);
-            self.format = std.meta.stringToEnum(views.Format, v) orelse return p.invalid(arg, v, "use dot, json or text");
+            self.format = std.meta.stringToEnum(graph.ViewFormat, v) orelse return p.invalid(arg, v, "use dot, json or text");
             return 2;
         }
         if (eq(u8, arg, "--focus")) {
             const v = value orelse return p.missing(arg);
-            self.opts.focus = views.Focus.parse(v, null) orelse return p.invalid(arg, v, "use +RULE, RULE+, +RULE+, or a depth such as 2+RULE");
+            self.opts.focus = graph.Focus.parse(v, null) orelse return p.invalid(arg, v, "use +RULE, RULE+, +RULE+, or a depth such as 2+RULE");
             self.focus = v;
             return 2;
         }
@@ -1221,7 +1221,7 @@ pub const Report = struct {
 
 pub const Logs = struct {
     common: Common = .{},
-    opts: logs.Options = .{},
+    opts: monitor.LogOptions = .{},
     rule: []const u8 = "",
 
     pub fn parse(self: *Logs, p: Parser, args: Args) !?Exit {

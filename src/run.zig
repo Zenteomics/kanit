@@ -22,14 +22,11 @@ const state = @import("state.zig");
 const records = @import("records.zig");
 const process = @import("process.zig");
 const lint = @import("lint.zig");
-const named = @import("named.zig");
-const copies = @import("copies.zig");
-const programs = @import("programs.zig");
+const commands = @import("commands.zig");
 const cgroup = @import("cgroup.zig");
 const naming = @import("names.zig");
 const fields = @import("fields.zig");
 const logging = @import("log.zig");
-const clock = @import("clock.zig");
 const summary_text = @import("summary.zig");
 const container = @import("container.zig");
 const plan = @import("plan.zig");
@@ -37,14 +34,11 @@ const taking = @import("take.zig");
 const model = @import("model.zig");
 const html = @import("html.zig");
 const monitor = @import("monitor.zig");
-const reads = @import("reads.zig");
 const units = @import("units.zig");
-const term = @import("term.zig");
 const schedule = @import("schedule.zig");
-const hints = @import("hints.zig");
 const Allocator = std.mem.Allocator;
 
-pub const version = @import("root.zig").version;
+const version = @import("package").version;
 
 pub const Options = struct {
     jobs: ?u32 = null,
@@ -149,7 +143,7 @@ const Task = struct {
     spawned: bool = false,
     unchanged: []bool = &.{},
     check: bool = false,
-    undeclared: []const named.Seen = &.{},
+    undeclared: []const commands.Seen = &.{},
     reason: []const u8 = "",
     diagnostics: []const []const u8 = &.{},
     ready_ns: i128 = 0,
@@ -329,7 +323,7 @@ const Engine = struct {
     disk_floor_mib: ?u64 = null,
     disk_free_mib: u64 = 0,
     disk_reserved_mib: u64 = 0,
-    reads: ?reads.Watch = null,
+    reads: ?commands.ReadWatch = null,
     reading: ?usize = null,
     read_seen: std.StringHashMapUnmanaged(void) = .empty,
     undeclared: u32 = 0,
@@ -361,7 +355,7 @@ const Engine = struct {
     launch_id: []const u8,
     engine_id: []const u8,
     env_text: []const u8,
-    env: *programs.Environment,
+    env: *commands.Environment,
     envp: process.Vec,
     bash: [:0]const u8,
     devnull: sys.Fd,
@@ -404,7 +398,7 @@ const Engine = struct {
     helpers: std.ArrayList(linux.pid_t) = .empty,
     protects: std.ArrayList(struct { pid: linux.pid_t, mib: u64 }) = .empty,
     path_env: []const u8,
-    folders: named.Folders,
+    folders: commands.Folders,
     came: []const bool = &.{},
     taken: usize = 0,
     finished: usize = 0,
@@ -452,7 +446,7 @@ const Engine = struct {
         var scratch: std.heap.ArenaAllocator = .init(self.gpa);
         defer scratch.deinit();
         const sa = scratch.allocator();
-        const lines = monitor.lastLines(self.gpa, sa, std.fs.path.join(sa, &.{ dir, "stderr.log" }) catch return false, n, 1000);
+        const lines = records.lastLines(self.gpa, sa, std.fs.path.join(sa, &.{ dir, "stderr.log" }) catch return false, n, 1000);
         for (lines) |l| self.log.quoteLine(l);
         return lines.len > 0;
     }
@@ -463,7 +457,7 @@ const Engine = struct {
         const sa = scratch.allocator();
         var any = false;
         for (kept) |d| {
-            const lines = monitor.lastLines(self.gpa, sa, std.fs.path.join(sa, &.{ dir, "diagnostics", d }) catch continue, 3, 1000);
+            const lines = records.lastLines(self.gpa, sa, std.fs.path.join(sa, &.{ dir, "diagnostics", d }) catch continue, 3, 1000);
             if (lines.len == 0) continue;
             self.log.quoteLine(std.fmt.allocPrint(sa, "{s}:", .{d}) catch continue);
             for (lines) |l| self.log.quoteLine(l);
@@ -473,10 +467,10 @@ const Engine = struct {
     }
 
     fn hintLogs(self: *Engine, i: usize, dir: []const u8) void {
-        const command = std.fmt.allocPrint(self.a, "kanit logs{s} {s}", .{ self.dir_option, hints.word(self.a, self.names.word[i]) catch return }) catch return;
+        const command = std.fmt.allocPrint(self.a, "kanit logs{s} {s}", .{ self.dir_option, naming.quoted(self.a, self.names.word[i]) catch return }) catch return;
         var where: [4096]u8 = undefined;
         var latest: [4096]u8 = undefined;
-        const real = std.fmt.bufPrint(&where, "{s}/", .{hints.shownPath(self.a, dir)}) catch "";
+        const real = std.fmt.bufPrint(&where, "{s}/", .{naming.shownPath(self.a, dir)}) catch "";
         const short = std.fmt.bufPrint(&latest, "{s}{s}/", .{ self.latest_shown, dir[self.launch_dir.len..] }) catch real;
         self.log.hintLine(command, real, short);
     }
@@ -558,7 +552,7 @@ const Engine = struct {
         var footer: ?[]const u8 = null;
         var lines: usize = 0;
         if (self.log.terminal()) |s| if (!self.ended_log and (force or self.log.footerDue(now) or s.pending.items.len > 0)) {
-            const size = term.size(2);
+            const size = sys.terminalSize(2);
             s.style.cols = size.cols;
             s.style.rows = size.rows;
             self.footer_text.clearRetainingCapacity();
@@ -710,7 +704,7 @@ const Engine = struct {
             self.settled(i);
             self.events.emit("task_failed", .{ .rule = r.name, .attempt = @as(?u32, null), .reason = t.reason });
             const w = self.log.text();
-            if (unreadable) w.writeAll(t.reason) catch {} else w.print("missing input {s}", .{hints.shownPath(self.a, missing.?)}) catch {};
+            if (unreadable) w.writeAll(t.reason) catch {} else w.print("missing input {s}", .{naming.shownPath(self.a, missing.?)}) catch {};
             self.say(.failed, i, .{});
             self.stopAfter(i);
             return;
@@ -719,7 +713,7 @@ const Engine = struct {
         const rebuilds = self.rebuild.len > 0 and self.rebuild[i];
         if (!rebuilds and (self.opts.check_reads or !self.opts.forced(r.name))) if (self.st.data.rules.map.get(r.name)) |e| {
             if (try state.reuseCheck(self.gpa, self.ids, &e, &key.?) == .reuse and !try self.neededAgain(i)) if (self.opts.forced(r.name)) {
-                t.check = !try named.touched(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished);
+                t.check = !try commands.anyChanged(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished);
             } else {
                 if (!self.st.data.envs.map.contains(e.env)) {
                     const sa = self.st.allocator();
@@ -748,7 +742,7 @@ const Engine = struct {
     // --- Admission ---
 
     fn reservedOf(self: *Engine, i: usize) u64 {
-        return self.tasks[i].memory_mib + if (self.rule(i).container != null) container_client_mib else 0;
+        return self.tasks[i].memory_mib + if (self.rule(i).container != null) schedule.container_client_mib else 0;
     }
 
     fn need(self: *Engine, i: usize) schedule.Need {
@@ -994,7 +988,7 @@ const Engine = struct {
         }
 
         if (r.workdir_abs) |d| if (try self.prepareWorkdir(r, d)) |why| return self.failToStart(i, why);
-        t.undeclared = try named.see(&self.folders, self.a, self.wf, self.g, i);
+        t.undeclared = try commands.undeclaredNow(&self.folders, self.a, self.wf, self.g, i);
 
         const out_fd = try sys.openWrite(self.gpa, try std.fmt.allocPrint(sa, "{s}/stdout.log", .{t.dir}), .truncate);
         defer sys.close(out_fd);
@@ -1141,7 +1135,7 @@ const Engine = struct {
             if (first == null) first = err;
         };
         const err = first orelse return;
-        self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ hints.shownPath(self.a, self.tasks[i].dir), sys.errorText(err) }) catch {};
+        self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ naming.shownPath(self.a, self.tasks[i].dir), sys.errorText(err) }) catch {};
         self.say(.warning, i, .{});
     }
 
@@ -1277,7 +1271,7 @@ const Engine = struct {
             const h = &self.holders[hi];
             if (h.measured or h.held) continue;
             var why: []const u8 = "";
-            const size = mappedSize(self.gpa, self.a, self.wf.shared[hi], &why) catch |err| switch (err) {
+            const size = schedule.mappedSize(self.gpa, self.a, self.wf.shared[hi], &why) catch |err| switch (err) {
                 error.Unmeasurable => {
                     if (grew) self.protectShared();
                     return why;
@@ -1757,7 +1751,7 @@ const Engine = struct {
             .diagnostics = t.diagnostics,
             .queue = .{ .waited_s = t.queued_s, .reasons = t.waits.items },
             .key = if (t.key) |k| k.key else null,
-            .undeclared = if (ok) try named.untouched(&self.folders, self.a, self.wf.root, t.undeclared) else &.{},
+            .undeclared = if (ok) try commands.untouched(&self.folders, self.a, self.wf.root, t.undeclared) else &.{},
         });
 
         if (ok) {
@@ -1825,7 +1819,7 @@ const Engine = struct {
         var covered = schedule.covers(r.retry_on orelse self.opts.retry_on, kind);
         var grown: ?u64 = null;
         if (covered and if (kind) |k| k == .memory else false) {
-            grown = schedule.grownMemory(t.memory_mib, r.memory_max_mib, self.budget.memory_mib -| if (r.container != null) container_client_mib else 0);
+            grown = schedule.grownMemory(t.memory_mib, r.memory_max_mib, self.budget.memory_mib -| if (r.container != null) schedule.container_client_mib else 0);
             covered = grown != null;
         }
         if (schedule.retried(t.attempts, t.max_attempts, t.cancelled, self.stopping, t.lost_service != null, covered)) {
@@ -1974,13 +1968,13 @@ const Engine = struct {
         const i = self.reading orelse return;
         const r = self.rule(i);
         for (read.items) |path| {
-            if (reads.declared(r, path, self.tasks[i].dir)) continue;
+            if (commands.isDeclared(r, path, self.tasks[i].dir)) continue;
             const key = try std.fmt.allocPrint(scratch.allocator(), "{s}\x00{s}", .{ r.name, path });
             const seen = try self.read_seen.getOrPut(self.gpa, key);
             if (seen.found_existing) continue;
             seen.key_ptr.* = try self.a.dupe(u8, key);
             self.undeclared += 1;
-            const shown = if (reads.within(path, self.wf.root) and path.len > self.wf.root.len) path[self.wf.root.len + 1 ..] else path;
+            const shown = if (workflow.within(self.wf.root, path) and path.len > self.wf.root.len) path[self.wf.root.len + 1 ..] else path;
             self.events.emit("undeclared_read", .{ .rule = r.name, .path = shown });
             self.log.text().print("reads {s} without declaring it", .{shown}) catch {};
             self.say(.warning, i, .{});
@@ -2259,7 +2253,7 @@ const Engine = struct {
         const path = self.page_path orelse return;
         const t0 = sys.monoNs();
         writePage(self.gpa, path, self.launch_dir, .{ .wf = self.wf, .g = self.g }) catch |err| {
-            self.log.text().print("cannot write {s} ({s}); the page stops updating", .{ hints.shownPath(self.a, path), sys.errorText(err) }) catch {};
+            self.log.text().print("cannot write {s} ({s}); the page stops updating", .{ naming.shownPath(self.a, path), sys.errorText(err) }) catch {};
             self.log.emit(.warning, .{}, .{});
             self.page_path = null;
             return;
@@ -2698,12 +2692,6 @@ fn overridden(overrides: []const []const u8, step: []const u8) bool {
     return false;
 }
 
-pub const container_client_mib: u64 = 32;
-
-pub fn reservedMib(r: *const workflow.Rule) u64 {
-    return r.memory_mib + if (r.container != null) container_client_mib else 0;
-}
-
 fn putBack(gpa: Allocator, kept: []const u8, path: []const u8) !void {
     if (std.fs.path.dirname(path)) |d| try sys.mkdirAll(gpa, d);
     try sys.rename(gpa, kept, path);
@@ -2750,7 +2738,7 @@ fn takeResults(decide: *plan.Context, mask: []const bool, from: []const u8, laun
     const lookalikes = try src.copied(a, opts.copied, mask);
     if (lookalikes > 0) {
         var note: std.Io.Writer.Allocating = .init(a);
-        try copies.writeNote(&note.writer, lookalikes, from);
+        try plan.writeCopiesNote(&note.writer, lookalikes, from);
         std.debug.print("kanit: {s}", .{note.written()});
     }
     var choice = taking.choose(decide, src, mask, here, true) catch |err| {
@@ -2771,7 +2759,7 @@ fn takeResults(decide: *plan.Context, mask: []const bool, from: []const u8, laun
     for (came, 0..) |*c, i| c.* = choice.comes(i);
     if (opts.quiet) return came;
     if (t.rules + t.waiting == 0) {
-        std.debug.print("kanit: nothing to take from {s}; kanit plan --from {s} --rules says why\n", .{ from, try hints.word(a, from) });
+        std.debug.print("kanit: nothing to take from {s}; kanit plan --from {s} --rules says why\n", .{ from, try naming.quoted(a, from) });
         return came;
     }
     std.debug.print("kanit: took {d} {s} from {s}", .{ t.rules, units.plural(t.rules, "result", "results"), from });
@@ -2780,56 +2768,6 @@ fn takeResults(decide: *plan.Context, mask: []const bool, from: []const u8, laun
     if (t.waiting > 0) std.debug.print("kanit: {d} more came along and {s} if the rules before {s} write the same bytes again\n", .{ t.waiting, units.plural(t.waiting, "counts", "count"), units.plural(t.waiting, "it", "them") });
     if (t.unreadable > 0) std.debug.print("kanit: {d} undeclared {s} beside them could not be read, and stayed there\n", .{ t.unreadable, units.plural(t.unreadable, "file or folder", "files or folders") });
     return came;
-}
-
-pub const SharedSize = struct { bytes: u64, mib: u64, reserve_mib: u64, written_by: ?usize = null };
-
-pub fn sharedSizes(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, users: []const bool, runs: []const bool, failure: *[]const u8) ![]?SharedSize {
-    const out = try a.alloc(?SharedSize, wf.shared.len);
-    @memset(out, null);
-    for (wf.rules, users) |r, uses| {
-        if (!uses) continue;
-        for (r.shared_index) |hi| {
-            if (out[hi] != null) continue;
-            const s = wf.shared[hi];
-            if (s.memory_mib) |mib| {
-                out[hi] = .{ .bytes = mib * 1024 * 1024, .mib = mib, .reserve_mib = mib + container_client_mib };
-                continue;
-            }
-            const writer = for (runs, 0..) |run_it, w| {
-                if (run_it and wf.writesShared(w, hi)) break w;
-            } else null;
-            if (writer) |w| {
-                out[hi] = .{ .bytes = 0, .mib = 0, .reserve_mib = 0, .written_by = w };
-                continue;
-            }
-            out[hi] = try mappedSize(gpa, a, s, failure);
-        }
-    }
-    return out;
-}
-
-fn mappedSize(gpa: Allocator, a: Allocator, s: workflow.Shared, failure: *[]const u8) !SharedSize {
-    var failed: ?[]u8 = null;
-    defer if (failed) |f| gpa.free(f);
-    const bytes = state.pageBytes(gpa, s.path_abs.?, &failed) catch |err| switch (err) {
-        error.OutOfMemory => return err,
-        else => {
-            const why = if (err == error.NotRegularFile)
-                try std.fmt.allocPrint(a, "{s} is not a regular file, and a shared input maps every file it holds", .{failed.?})
-            else if (failed) |f| try std.fmt.allocPrint(a, "{s}: {s}", .{ f, sys.errorText(err) }) else sys.errorText(err);
-            failure.* = try std.fmt.allocPrint(a, "shared input {s} ({s}): {s}", .{ s.name, s.path.?, why });
-            return error.Unmeasurable;
-        },
-    };
-    const mib = std.math.divCeil(u64, bytes, 1024 * 1024) catch unreachable;
-    return .{ .bytes = bytes, .mib = mib, .reserve_mib = mib };
-}
-
-pub fn neededMib(r: *const workflow.Rule, sizes: []const ?SharedSize) u64 {
-    var need = reservedMib(r);
-    for (r.shared_index) |hi| need += if (sizes[hi]) |z| z.reserve_mib else 0;
-    return need;
 }
 
 fn budgetReason(reason: []const u8) bool {
@@ -2993,7 +2931,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
 
     records.migrate(gpa, a, wf.root) catch |err| switch (err) {
         error.Busy => {
-            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ wf.root, try hints.dirOption(a, here, wf.root) });
+            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ wf.root, try naming.dirOption(a, here, wf.root) });
             return .failed;
         },
         error.TwoRecordDirs => {
@@ -3006,7 +2944,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     try records.makeRecordsDir(gpa, rec);
     const lock_fd = records.lock(gpa, rec) catch |err| switch (err) {
         error.Busy => {
-            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ wf.root, try hints.dirOption(a, here, wf.root) });
+            std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ wf.root, try naming.dirOption(a, here, wf.root) });
             return .failed;
         },
         else => return err,
@@ -3073,7 +3011,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     }
 
     ids.removed = &st.data.removed;
-    const copied = try copies.count(a, &st, &ids, wf, mask);
+    const copied = try plan.countCopies(a, &st, &ids, wf, mask);
     recoverPrevious(gpa, a, wf, rec, launch.id, &ids, &events) catch |err| switch (err) {
         error.OutOfMemory => return err,
         else => std.debug.print("kanit: cannot put back the earlier outputs a killed launch moved aside: {s}\n", .{sys.errorText(err)}),
@@ -3103,7 +3041,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             if (first_changed.len == 0) first_changed = o.path;
             try changed_outputs.append(a, .{ .rule = r.name, .path = o.path });
             events.emit("output_changed", .{ .rule = r.name, .path = o.path });
-            if (try copies.isCopy(&ids, o.path, o.id)) changed_copies += 1 else std.debug.print("kanit: output of completed rule {s} changed since it was recorded: {s}\n", .{ r.name, o.path });
+            if (try plan.isCopy(&ids, o.path, o.id)) changed_copies += 1 else std.debug.print("kanit: output of completed rule {s} changed since it was recorded: {s}\n", .{ r.name, o.path });
         }
     }
     if (changed > 0) {
@@ -3124,7 +3062,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             try opts_text.writer.print("{s}--rerun-rule {s}", .{ if (shown == 1) "" else " ", c.rule });
         }
         if (rules_n > shown) try opts_text.writer.print(" (and {d} more {s})", .{ rules_n - shown, units.plural(rules_n - shown, "rule", "rules") });
-        if (changed_copies == changed) return refused.refuse(.failed, try std.fmt.allocPrint(a, "{d} recorded {s}, with the recorded size and modification time; if this folder was copied, kanit verify{s} --copied lets its results be reused, and --rerun runs every rule again", .{ changed, if (changed == 1) "output looks like a copy" else "outputs look like copies", try hints.dirOption(a, here, wf.root) }));
+        if (changed_copies == changed) return refused.refuse(.failed, try std.fmt.allocPrint(a, "{d} recorded {s}, with the recorded size and modification time; if this folder was copied, kanit verify{s} --copied lets its results be reused, and --rerun runs every rule again", .{ changed, if (changed == 1) "output looks like a copy" else "outputs look like copies", try naming.dirOption(a, here, wf.root) }));
         return refused.refuse(.failed, try std.fmt.allocPrint(a, "{s} changed outside kanit ({s}{s}); to run {s} again, keeping the earlier bytes in previous/, run with {s}, or with --rerun for every rule", .{ which, if (changed == 1) "" else "first ", first_changed, if (changed == 1) "the rule that wrote it" else "the rules that wrote them", opts_text.written() }));
     }
 
@@ -3197,11 +3135,11 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     var rebuilt = decide.rebuild.keyIterator();
     while (rebuilt.next()) |i| rebuild[i.*] = true;
     var failure: []const u8 = "";
-    const strict = sharedSizes(gpa, a, wf, runs, runs, &failure) catch |err| switch (err) {
+    const strict = schedule.sharedSizes(gpa, a, wf, runs, runs, &failure) catch |err| switch (err) {
         error.Unmeasurable => return refusal.refuse(.invalid, failure),
         else => return err,
     };
-    const sizes = sharedSizes(gpa, a, wf, mask, runs, &failure) catch |err| switch (err) {
+    const sizes = schedule.sharedSizes(gpa, a, wf, mask, runs, &failure) catch |err| switch (err) {
         error.Unmeasurable => strict,
         else => return err,
     };
@@ -3209,7 +3147,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         if (!run_it) continue;
         if (r.threads > max_threads)
             return refusal.refuse(.invalid, try std.fmt.allocPrint(a, "rule {s} requests {d} threads; the run allows {d}: raise --max-threads, or lower {s}", .{ r.name, r.threads, max_threads, if (overridden(opts.thread_overrides, r.labels.step)) try std.fmt.allocPrint(a, "--threads {s}", .{r.labels.step}) else "the rule's threads" }));
-        const need = neededMib(&r, sizes);
+        const need = schedule.neededMib(&r, sizes);
         if (need > max_memory) {
             const with: []const u8 = if (r.shared_index.len > 0 and r.container != null)
                 " with its shared inputs and its Podman client"
@@ -3225,7 +3163,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     var notes: std.Io.Writer.Allocating = .init(a);
     try lint.earlierNames(a, &notes.writer, wf, runs);
     try lint.unquoted(a, &notes.writer, wf, runs);
-    if (copied > 0 and std.mem.indexOfScalar(bool, runs, true) != null) try copies.writeNote(&notes.writer, copied, null);
+    if (copied > 0 and std.mem.indexOfScalar(bool, runs, true) != null) try plan.writeCopiesNote(&notes.writer, copied, null);
     const changed_since = try decide.stale(decisions, mask);
     try plan.writeStale(&notes.writer, &decide, changed_since);
     for (changed_since) |s| events.emit("undeclared_changed", .{ .rule = wf.rules[s.rule].name, .path = s.path });
@@ -3357,7 +3295,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         .sigfd = sigfd,
         .selected = selected,
         .names = try naming.Names.init(a, wf.rules),
-        .log = logging.Log.init(gpa, clock.Zone.load(gpa, a, environ.get("TZ"))),
+        .log = logging.Log.init(gpa, units.Zone.load(gpa, a, environ.get("TZ"))),
         .tally = .{},
         .blocked_by = blk: {
             const roots = try a.alloc(usize, wf.rules.len);
@@ -3438,7 +3376,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         }
     }
     defer if (engine.control_watch >= 0) sys.close(engine.control_watch);
-    if (opts.check_reads) engine.reads = reads.Watch.init(gpa, wf.root) catch |err| blk: {
+    if (opts.check_reads) engine.reads = commands.ReadWatch.init(gpa, wf.root) catch |err| blk: {
         std.debug.print("kanit: cannot watch the working directory for --check-reads ({s}); it reports nothing\n", .{sys.errorText(err)});
         break :blk null;
     };
@@ -3450,7 +3388,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     {
         const marks = logging.marksFor(environ);
         var widths = engine.names.widths(mask);
-        for (wf.shared) |sh| widths.step = @max(widths.step, naming.columns(sh.name));
+        for (wf.shared) |sh| widths.step = @max(widths.step, units.columns(sh.name));
         const requests = try a.alloc(u64, wf.rules.len + wf.shared.len);
         var max_threads_rule: u32 = 1;
         var nreq: usize = 0;
@@ -3465,8 +3403,8 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         };
         var table = logging.Table.of(selected, widths, requests[0..nreq], max_threads_rule);
         if (!opts.isolation) table = table.unbounded();
-        const tty = term.isTerminal(2);
-        const cols = if (tty) term.size(2).cols else 0;
+        const tty = sys.isTerminal(2);
+        const cols = if (tty) sys.terminalSize(2).cols else 0;
         var narrow = table;
         if (cols > 0 and cols < table.width() + 24) {
             narrow = logging.Table.of(selected, widths.capped(), requests[0..nreq], max_threads_rule);
@@ -3475,7 +3413,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         narrow.figures = cols == 0 or cols >= narrow.width() + 24;
         if (cols > 0) narrow = narrow.fitted(cols);
         const level: logging.Level = if (opts.quiet) .quiet else if (opts.verbose) .verbose else .normal;
-        engine.log.sinks[0] = .{ .fd = 2, .style = .{ .color = opts.color and term.colorOn(2, environ), .marks = marks, .table = narrow, .cols = cols }, .level = level, .terminal = tty and level != .quiet };
+        engine.log.sinks[0] = .{ .fd = 2, .style = .{ .color = opts.color and sys.colorOn(2, environ), .marks = marks, .table = narrow, .cols = cols }, .level = level, .terminal = tty and level != .quiet };
         if (sys.openWrite(gpa, try std.fs.path.join(a, &.{ launch.dir, "launch.log" }), .append)) |fd| {
             engine.log.sinks[1] = .{ .fd = fd, .owned = true, .style = .{ .marks = marks, .table = table }, .level = .verbose, .terminal = false };
         } else |err| std.debug.print("kanit: cannot create {s}/launch.log ({s}); the launch keeps no text log\n", .{ launch.dir, sys.errorText(err) });
@@ -3508,8 +3446,8 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
         };
         var samples: usize = 0;
         for (engine.tally.samples) |grp| samples += @intFromBool(grp.selected > 0);
-        engine.dir_option = try hints.dirOption(a, here, wf.root);
-        engine.latest_shown = hints.shownPath(a, try std.fs.path.join(a, &.{ rec, "latest" }));
+        engine.dir_option = try naming.dirOption(a, here, wf.root);
+        engine.latest_shown = naming.shownPath(a, try std.fs.path.join(a, &.{ rec, "latest" }));
         engine.log.opening(.{
             .version = version,
             .workflow = wf.name,
@@ -3521,7 +3459,7 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
             .isolated = opts.isolation,
             .records = try std.fmt.allocPrint(a, "{s}/", .{engine.latest_shown}),
             .page = engine.page_path != null,
-            .arguments = try hints.runArguments(a, here, wf.root, wf.path),
+            .arguments = try naming.runArguments(a, here, wf.root, wf.path),
         });
         engine.next_beat_ns = sys.monoNs() + logging.heartbeat_ns;
     }
@@ -3653,11 +3591,11 @@ pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *c
     engine.endLog();
     if (!opts.json) {
         try read;
-        const tty = term.isTerminal(1);
+        const tty = sys.isTerminal(1);
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
         if (tty and engine.finished > 0 and !opts.quiet) try out.writer.writeAll("\n");
-        try summary_text.render(&source, &out.writer, .{ .color = opts.color and term.colorOn(1, environ), .marks = logging.marksFor(environ), .cols = if (tty) term.size(1).cols else 0 });
+        try summary_text.render(&source, &out.writer, .{ .color = opts.color and sys.colorOn(1, environ), .marks = logging.marksFor(environ), .cols = if (tty) sys.terminalSize(1).cols else 0 });
         try sys.writeAll(1, out.written());
         return outcome;
     }

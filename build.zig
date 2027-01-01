@@ -1,5 +1,6 @@
 //! Builds the kanit executable and its unit tests.
 const std = @import("std");
+const package = @import("build.zig.zon");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -14,6 +15,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     kanit.addImport("toml", toml);
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", package.version);
+    kanit.addOptions("package", options);
 
     const exe = b.addExecutable(.{
         .name = "kanit",

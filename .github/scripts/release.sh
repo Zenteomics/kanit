@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Release checks and the release package of kanit, the same on a workstation and in CI.
 #
-#   release.sh version          print the version build.zig.zon declares, after checking that
-#                               src/root.zig declares the same
+#   release.sh version          print the version build.zig.zon declares
 #   release.sh notes TAG        print the CHANGELOG.md section of TAG's version, which must be dated:
 #                               the release notes, unchanged
 #   release.sh package OUT_DIR  build the ReleaseSafe binary for generic x86-64 Linux, write
@@ -23,9 +22,6 @@ die() {
 version=$(sed -n 's/^    \.version = "\([^"]*\)",$/\1/p' build.zig.zon)
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
     die "build.zig.zon must declare one MAJOR.MINOR.PATCH version"
-source_version=$(sed -n 's/^pub const version = "\([^"]*\)";$/\1/p' src/root.zig)
-[[ "$source_version" == "$version" ]] ||
-    die "src/root.zig declares version '$source_version', build.zig.zon '$version'"
 
 notes() {
     local tag="$1"

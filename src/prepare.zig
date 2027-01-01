@@ -16,7 +16,7 @@ const std = @import("std");
 const toml = @import("toml");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
-const hints = @import("hints.zig");
+const naming = @import("names.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -174,13 +174,13 @@ const Scope = struct {
             var out: std.ArrayList(u8) = .empty;
             for (list, 0..) |p, k| {
                 if (k > 0) try out.append(a, ' ');
-                try hints.shellWord(a, &out, p);
+                try naming.shellWord(a, &out, p);
             }
             return out.items;
         }
         const v = (try self.get(a, name)) orelse return null;
         var out: std.ArrayList(u8) = .empty;
-        try hints.shellWord(a, &out, v);
+        try naming.shellWord(a, &out, v);
         return out.items;
     }
 };

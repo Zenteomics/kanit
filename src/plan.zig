@@ -1,6 +1,15 @@
-//! `plan`, `explain` and `verify`: the run's reuse decision, without running.
-//! A removed output that a running rule reads is rebuilt first: its producer
-//! runs again before the reader.
+//! The run's reuse decision, without running: `plan`, `explain` and `verify`. A
+//! removed output that a running rule reads is rebuilt first: its producer runs
+//! again before the reader.
+//!
+//! `verify --copied` takes the files of a copied run folder for the recorded
+//! ones. A copy has the size and modification time of its original, whole seconds
+//! included, and another inode or change time. Its present identity is entered in
+//! the state's `restored`, where it stands for the recorded one, so no key
+//! changes. Where a digest is known, the bytes decide instead. A folder stands for
+//! the recorded one when nothing in it is newer than the rule that read it; files
+//! come first, because they are part of the digest of their folder. Equal size and
+//! time are no proof of equal bytes, so this happens on request only.
 const std = @import("std");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
@@ -10,13 +19,13 @@ const records = @import("records.zig");
 const container = @import("container.zig");
 const process = @import("process.zig");
 const naming = @import("names.zig");
-const named = @import("named.zig");
-const programs = @import("programs.zig");
-const take = @import("take.zig");
-const copies = @import("copies.zig");
+const commands = @import("commands.zig");
+const schedule = @import("schedule.zig");
 const logging = @import("log.zig");
 const units = @import("units.zig");
 const Allocator = std.mem.Allocator;
+const tracker = @import("tracker.zig");
+const eql = std.mem.eql;
 
 pub const Decision = struct {
     run: bool,
@@ -34,7 +43,7 @@ pub const Context = struct {
     st: *state.State,
     ids: *state.Identities,
     env_text: []const u8,
-    env: programs.Environment,
+    env: commands.Environment,
     engine_id: []const u8,
     rerun: bool = false,
     rerun_rules: []const []const u8 = &.{},
@@ -46,7 +55,7 @@ pub const Context = struct {
     extras: []const []const u8 = &.{},
     names: naming.Names,
     rebuild: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
-    folders: named.Folders,
+    folders: commands.Folders,
     from: ?[]const u8 = null,
     looked: bool = false,
     latest: ?[]const u8 = null,
@@ -89,7 +98,7 @@ pub const Context = struct {
         for (self.g.order) |i| {
             if (!mask[i] or ds[i].run) continue;
             const e = self.st.data.rules.map.get(self.wf.rules[i].name) orelse continue;
-            for (try named.sinceRun(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished)) |p|
+            for (try commands.sinceRun(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished)) |p|
                 if (p.changed) try out.append(self.a, .{ .rule = i, .path = workflow.keyPath(self.wf.root, p.path) });
         }
         return out.items;
@@ -159,7 +168,7 @@ pub const Context = struct {
 
     fn current(self: *Context, i: usize, e: *const state.Entry, k: *const state.Key) !bool {
         if (self.rebuild.contains(i) or try state.reuseCheck(self.gpa, self.ids, e, k) != .reuse) return false;
-        return !try named.touched(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished);
+        return !try commands.anyChanged(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished);
     }
 
     fn decide(self: *Context, i: usize, prior: []const Decision) !Decision {
@@ -228,9 +237,9 @@ pub fn writeStale(w: *std.Io.Writer, ctx: *const Context, list: []const Stale) !
     }
 }
 
-pub fn writePrograms(w: *std.Io.Writer, u: programs.Unnamed) !void {
+pub fn writePrograms(w: *std.Io.Writer, u: commands.Unnamed) !void {
     try w.writeAll("note: PATH finds other programs than when the reused rules ran: ");
-    try programs.writeMoved(w, u.first);
+    try commands.writeMoved(w, u.first);
     if (u.count > 1) try w.print(", and {d} more", .{u.count - 1});
     try w.print("; no command or script of theirs names {s}, so none runs again\n", .{if (u.count > 1) "one" else "it"});
 }
@@ -246,10 +255,20 @@ const last_failed = "last attempt failed";
 
 pub const if_repeated = "; reused if its outputs repeat";
 
+pub const taken_reasons = [_]struct { end: []const u8, class: []const u8 }{
+    .{ .end = " exists here", .class = "an output exists here" },
+    .{ .end = " was made here", .class = "a producer was made here" },
+    .{ .end = " holds other files here", .class = "a folder it reads holds other files here" },
+    .{ .end = ", which its command names, differs here", .class = "a file its command names differs here" },
+    .{ .end = " differs here", .class = "an input differs here" },
+};
+
+pub const changed_there = "changed since it was made";
+
 pub fn reasonClass(reason: []const u8) []const u8 {
-    for (take.reasons) |r| if (std.mem.endsWith(u8, reason, r.end)) return r.class;
+    for (taken_reasons) |r| if (std.mem.endsWith(u8, reason, r.end)) return r.class;
     if (std.mem.startsWith(u8, reason, "producer ")) return if (std.mem.endsWith(u8, reason, if_repeated)) "a cutoff producer runs" ++ if_repeated else "a producer runs";
-    for ([_][]const u8{ last_failed, "input missing", "output missing", "output changed", "removed output needed", take.changed_there }) |p| if (std.mem.startsWith(u8, reason, p)) return p;
+    for ([_][]const u8{ last_failed, "input missing", "output missing", "output changed", "removed output needed", changed_there }) |p| if (std.mem.startsWith(u8, reason, p)) return p;
     return reason;
 }
 
@@ -332,8 +351,8 @@ pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
     var step_w: usize = 4;
     var tool_w: usize = 0;
     for (rows, n.steps) |r, st| if (r.rules > 0) {
-        step_w = @max(step_w, naming.columns(st.name));
-        tool_w = @max(tool_w, naming.columns(st.tool orelse ""));
+        step_w = @max(step_w, units.columns(st.name));
+        tool_w = @max(tool_w, units.columns(st.tool orelse ""));
     };
     if (tool_w > 0) tool_w = @max(tool_w, 4);
     try logging.pad(w, "STEP", step_w + 2);
@@ -416,13 +435,13 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !
     else
         try w.print("{s} (rule {s}): {s} ({s})\n", .{ ctx.names.word[i], name, if (d.run) "runs" else "is reused", d.reason });
     const e = ctx.st.data.rules.map.get(name) orelse {
-        for (try named.find(ctx.gpa, ctx.a, ctx.wf, ctx.g, i)) |p| if (p.exists) try w.print("  undeclared: {s}\n", .{p.path});
+        for (try commands.undeclared(ctx.gpa, ctx.a, ctx.wf, ctx.g, i)) |p| if (p.exists) try w.print("  undeclared: {s}\n", .{p.path});
         return;
     };
     const here = sys.cwd(ctx.a) catch "";
     const attempt = if (here.len > 1 and e.attempt.len > here.len + 1 and std.mem.startsWith(u8, e.attempt, here) and e.attempt[here.len] == '/') e.attempt[here.len + 1 ..] else e.attempt;
     try w.print("  recorded: {s}, attempt {s}\n", .{ e.finished, attempt });
-    if (try take.origin(ctx.gpa, ctx.a, e.attempt)) |from| try w.print("  taken from: {s}\n", .{from});
+    if (try records.takenFrom(ctx.gpa, ctx.a, e.attempt)) |from| try w.print("  taken from: {s}\n", .{from});
     if (d.key) |k| {
         const parts = [_]struct { []const u8, []const u8, []const u8 }{
             .{ "command", e.command, k.command },
@@ -443,7 +462,7 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !
                 try w.writeAll("\n");
                 if (path) if (try ctx.env.moved(ctx.st, r)) |m| {
                     try w.writeAll("    ");
-                    try programs.writeMoved(w, m);
+                    try commands.writeMoved(w, m);
                     try w.writeAll("\n");
                 };
             }
@@ -470,7 +489,7 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !
         } else false;
         if (!still) try w.print("  input removed: {s}\n", .{x.path});
     }
-    for (try named.sinceRun(&ctx.folders, ctx.a, ctx.wf, ctx.g, i, e.attempt, e.finished)) |p|
+    for (try commands.sinceRun(&ctx.folders, ctx.a, ctx.wf, ctx.g, i, e.attempt, e.finished)) |p|
         try w.print("  undeclared: {s}{s}\n", .{ p.path, if (p.changed) ", changed since it ran" else "" });
     for (ctx.g.parents[i]) |p| if (ds[p].run) try w.print("  producer runs: {s} ({s})\n", .{ ctx.wf.rules[p].name, ds[p].reason });
 }
@@ -484,7 +503,7 @@ pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.I
     defer arena.deinit();
     const a = arena.allocator();
     const content = checks.content;
-    const copied: copies.Taken = if (checks.copied) try copies.take(gpa, a, st, ids, wf, g, mask) else .{};
+    const copied: CopiesTaken = if (checks.copied) try takeCopies(gpa, a, st, ids, wf, g, mask) else .{};
     var found: std.ArrayList(Finding) = .empty;
     var ok = true;
     var checked: usize = 0;
@@ -598,7 +617,6 @@ pub const Budget = struct {
 };
 
 pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, runs: []const bool, reused: usize, b: Budget) !usize {
-    const run = @import("run.zig");
     try w.print("\nbudget: {d} {s}, ", .{ b.threads, if (b.threads == 1) "thread" else "threads" });
     try units.size(w, @floatFromInt(b.memory_mib));
     try w.writeAll(if (b.defaults) " (the defaults; give --max-threads and --max-memory as for run)\n" else "\n");
@@ -608,7 +626,7 @@ pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const w
     }
 
     var failure: []const u8 = "";
-    const shared = run.sharedSizes(gpa, a, wf, runs, runs, &failure) catch |err| switch (err) {
+    const shared = schedule.sharedSizes(gpa, a, wf, runs, runs, &failure) catch |err| switch (err) {
         error.Unmeasurable => {
             try w.print("cannot measure {s}: run would refuse the launch\n", .{failure});
             return 1;
@@ -633,7 +651,7 @@ pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const w
     var refused: usize = 0;
     for (wf.rules, 0..) |r, i| {
         if (!runs[i]) continue;
-        const need = run.neededMib(&r, shared);
+        const need = schedule.neededMib(&r, shared);
         if (need > largest_need) {
             largest_need = need;
             largest = i;
@@ -656,4 +674,151 @@ pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const w
         try w.writeAll(" not fit: run would refuse the launch\n");
     } else try w.writeAll(if (unwritten > 0) "every rule fits, not counting what is yet to be written\n" else "every rule fits\n");
     return refused;
+}
+
+// --- Copied folders ---
+
+pub const CopiesTaken = struct { files: usize = 0, folders: usize = 0, entered: usize = 0, compared: usize = 0, inputs_changed: usize = 0 };
+
+const leeway_ns = std.time.ns_per_ms;
+
+const SizeAndTime = struct { size: u64, mtime_ns: i128 };
+
+const Digest = struct { sha256: []const u8, same: ?bool = null };
+
+pub fn takeCopies(gpa: Allocator, a: Allocator, st: *state.State, ids: *state.Identities, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool) !CopiesTaken {
+    var t: CopiesTaken = .{};
+    var digests: std.StringHashMapUnmanaged(Digest) = .empty;
+    for (st.data.manifest.map.keys(), st.data.manifest.map.values()) |p, m| try digests.put(a, p, .{ .sha256 = m.sha256 });
+    for (st.data.rules.map.values()) |e| for (e.outputs) |o| if (o.sha256) |d| try digests.put(a, o.path, .{ .sha256 = d });
+    for (wf.rules, mask) |r, m| if (m) if (st.data.rules.map.get(r.name)) |e| for (e.outputs) |o|
+        try stand(gpa, a, st, ids, &t, &digests, o.path, o.id);
+    for (wf.rules, mask) |r, m| if (m) if (st.data.rules.map.get(r.name)) |e| for (e.input_ids) |in|
+        try stand(gpa, a, st, ids, &t, &digests, in.path, in.id);
+    try standUndeclared(gpa, a, st, ids, &t, &digests, wf, g, mask, .files);
+    ids.forgetAll();
+    for (wf.rules, mask) |r, m| if (m) if (st.data.rules.map.get(r.name)) |e| for (e.input_ids) |in| {
+        if (!std.mem.startsWith(u8, in.id, "dir:")) continue;
+        const now = (ids.get(in.path) catch continue) orelse continue;
+        if (eql(u8, now, in.id) or ids.restoredAs(in.path, now) != null or !try untouchedSince(gpa, in.path, endOf(&e) orelse continue)) continue;
+        try standFor(st, ids, in.path, now, in.id);
+        t.folders += 1;
+        t.entered += 1;
+    };
+    try standUndeclared(gpa, a, st, ids, &t, &digests, wf, g, mask, .folders);
+    ids.forgetAll();
+    var changed: std.StringHashMapUnmanaged(void) = .empty;
+    for (wf.rules, mask) |r, m| if (m) if (st.data.rules.map.get(r.name)) |e| for (e.input_ids) |in| {
+        if (std.mem.startsWith(u8, in.id, "sha256:")) continue;
+        const now = ids.get(in.path) catch null;
+        if (now == null or !eql(u8, now.?, in.id)) try changed.put(a, in.path, {});
+    };
+    t.inputs_changed = changed.count();
+    return t;
+}
+
+pub fn countCopies(a: Allocator, st: *const state.State, ids: *state.Identities, wf: *const workflow.Workflow, mask: []const bool) !usize {
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (wf.rules, mask) |r, m| if (m) if (st.data.rules.map.get(r.name)) |e| {
+        for (e.outputs) |o| if (try isCopy(ids, o.path, o.id)) try seen.put(a, o.path, {});
+        for (e.input_ids) |in| if (try isCopy(ids, in.path, in.id)) try seen.put(a, in.path, {});
+    };
+    return seen.count();
+}
+
+pub fn isCopy(ids: *state.Identities, path: []const u8, was: []const u8) !bool {
+    const now = (ids.get(path) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else false) orelse return false;
+    return !eql(u8, now, was) and copyOf(now, was);
+}
+
+pub fn writeCopiesNote(w: *std.Io.Writer, n: usize, other: ?[]const u8) !void {
+    try w.print("note: {d} {s}{s}{s} {s}, with the recorded size and modification time; ", .{ n, if (n == 1) "file" else "files", if (other != null) " in " else "", other orelse "", if (n == 1) "looks like a copy of a recorded one" else "look like copies of recorded ones" });
+    try w.writeAll(if (other == null) "if this folder was copied, kanit verify --copied lets its results be reused\n" else "if that folder was copied, --copied lets its results be taken\n");
+}
+
+fn standUndeclared(gpa: Allocator, a: Allocator, st: *state.State, ids: *state.Identities, t: *CopiesTaken, digests: *std.StringHashMapUnmanaged(Digest), wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, which: enum { files, folders }) !void {
+    var folders: commands.Folders = .init(gpa, ids);
+    defer folders.deinit();
+    for (wf.rules, mask, 0..) |r, m, i| if (m) if (st.data.rules.map.get(r.name)) |e| {
+        const ended = endOf(&e) orelse continue;
+        for (try commands.undeclaredThen(gpa, a, wf, g, i, e.attempt)) |p| {
+            const now = (commands.present(&folders, a, p.path) catch continue) orelse continue;
+            if ((sizeAndTime(now) != null) != (which == .files) or ids.restoredAs(p.path, now) != null) continue;
+            if (p.was) |was| {
+                if (eql(u8, was, now)) continue;
+                if (which == .files) {
+                    try stand(gpa, a, st, ids, t, digests, p.path, was);
+                    continue;
+                }
+            } else if (!(commands.changedAfter(&folders, p.path, ended) catch continue)) continue;
+            if (!try untouchedSince(gpa, p.path, ended)) continue;
+            try standFor(st, ids, p.path, now, p.was orelse now);
+            t.entered += 1;
+        }
+    };
+}
+
+fn endOf(e: *const state.Entry) ?i128 {
+    return (tracker.parseTime(e.finished) orelse return null) + leeway_ns;
+}
+
+fn stand(gpa: Allocator, a: Allocator, st: *state.State, ids: *state.Identities, t: *CopiesTaken, digests: *std.StringHashMapUnmanaged(Digest), path: []const u8, was: []const u8) !void {
+    const now = (sys.stat(gpa, path) catch return) orelse return;
+    const text = try std.fmt.allocPrint(a, "{f}", .{now});
+    if (eql(u8, ids.recorded(path, text), was) or ids.restoredAs(path, text) != null or !now.isReg()) return;
+    if (digests.getPtr(path)) |d| {
+        const kept = sizeAndTime(was) orelse return;
+        if (d.same == null) {
+            d.same = kept.size == now.size and eql(u8, d.sha256, &try sys.sha256File(gpa, path));
+            t.compared += @intFromBool(d.same.?);
+        }
+        if (!d.same.?) return;
+    } else if (!copyOf(text, was)) return;
+    try standFor(st, ids, path, text, was);
+    t.files += 1;
+    t.entered += 1;
+}
+
+fn untouchedSince(gpa: Allocator, path: []const u8, ended_ns: i128) !bool {
+    const id = (sys.stat(gpa, path) catch return false) orelse return false;
+    if (id.mtime_ns > ended_ns) return false;
+    if (!id.isDir()) return true;
+    const fd = sys.openDir(gpa, path) catch return false;
+    const entries = entries: {
+        defer sys.close(fd);
+        break :entries try sys.listEntries(gpa, fd);
+    };
+    defer sys.freeEntries(gpa, entries);
+    for (entries) |x| {
+        if (records.isRecords(x.name)) continue;
+        const inside = try std.fs.path.join(gpa, &.{ path, x.name });
+        defer gpa.free(inside);
+        const link = (sys.lstat(gpa, inside) catch return false) orelse return false;
+        if (link.mtime_ns > ended_ns or !(if (link.isLink()) true else try untouchedSince(gpa, inside, ended_ns))) return false;
+    }
+    return true;
+}
+
+fn standFor(st: *state.State, ids: *state.Identities, path: []const u8, now: []const u8, was: []const u8) !void {
+    const sa = st.allocator();
+    if (st.data.restored == null) st.data.restored = .{};
+    try st.data.restored.?.map.put(sa, try sa.dupe(u8, path), .{ .id = try sa.dupe(u8, now), .was = try sa.dupe(u8, was) });
+    ids.forget(path);
+}
+
+fn copyOf(now: []const u8, was: []const u8) bool {
+    const copy = sizeAndTime(now) orelse return false;
+    const kept = sizeAndTime(was) orelse return false;
+    if (copy.size != kept.size) return false;
+    const second = std.time.ns_per_s;
+    return copy.mtime_ns == kept.mtime_ns or (@mod(copy.mtime_ns, second) == 0 and copy.mtime_ns == @divFloor(kept.mtime_ns, second) * second);
+}
+
+fn sizeAndTime(id: []const u8) ?SizeAndTime {
+    var parts = std.mem.splitScalar(u8, id, ':');
+    _ = std.fmt.parseInt(u64, parts.first(), 10) catch return null;
+    const size = std.fmt.parseInt(u64, parts.next() orelse return null, 10) catch return null;
+    const mtime = std.fmt.parseInt(i128, parts.next() orelse return null, 10) catch return null;
+    _ = std.fmt.parseInt(i128, parts.next() orelse return null, 10) catch return null;
+    return if (parts.next() == null) .{ .size = size, .mtime_ns = mtime } else null;
 }

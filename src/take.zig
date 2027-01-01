@@ -29,8 +29,7 @@ const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
 const state = @import("state.zig");
 const records = @import("records.zig");
-const named = @import("named.zig");
-const copies = @import("copies.zig");
+const commands = @import("commands.zig");
 const plan = @import("plan.zig");
 const tracker = @import("tracker.zig");
 const units = @import("units.zig");
@@ -80,8 +79,8 @@ pub const Source = struct {
     }
 
     pub fn copied(self: *Source, a: Allocator, accept: bool, mask: []const bool) !usize {
-        if (!accept) return copies.count(a, &self.st, &self.ids, &self.wf, mask);
-        _ = try copies.take(self.gpa, a, &self.st, &self.ids, &self.wf, &self.g, mask);
+        if (!accept) return plan.countCopies(a, &self.st, &self.ids, &self.wf, mask);
+        _ = try plan.takeCopies(self.gpa, a, &self.st, &self.ids, &self.wf, &self.g, mask);
         return 0;
     }
 
@@ -100,16 +99,6 @@ fn refused(a: Allocator, why: *[]const u8, comptime fmt: []const u8, args: anyty
 }
 
 // --- What is taken ---
-
-pub const reasons = [_]struct { end: []const u8, class: []const u8 }{
-    .{ .end = " exists here", .class = "an output exists here" },
-    .{ .end = " was made here", .class = "a producer was made here" },
-    .{ .end = " holds other files here", .class = "a folder it reads holds other files here" },
-    .{ .end = ", which its command names, differs here", .class = "a file its command names differs here" },
-    .{ .end = " differs here", .class = "an input differs here" },
-};
-
-pub const changed_there = "changed since it was made";
 
 pub const File = struct { path: []const u8, kind: enum { output, side, undeclared }, size: u64, link: bool };
 
@@ -210,7 +199,7 @@ const Chooser = struct {
         for (r.output_abs) |o| {
             const path = keyPath(self.ctx.wf.root, o);
             if (!sys.exists(self.gpa, o) or (recorded == null and try self.same.copied(path))) continue;
-            return self.hold(i, "{s}" ++ reasons[0].end, .{path});
+            return self.hold(i, "{s}" ++ plan.taken_reasons[0].end, .{path});
         }
     }
 
@@ -277,18 +266,18 @@ const Chooser = struct {
         for (r.input, r.input_abs, mine.input_abs) |written, there, here| {
             if (eql(u8, there, here) or self.src.g.producer.contains(there)) continue;
             if (self.src.g.produces(there)) {
-                if (!try self.agreesWith(out, written, there, here, true)) return try std.fmt.allocPrint(self.a, "{s}" ++ reasons[2].end, .{written});
+                if (!try self.agreesWith(out, written, there, here, true)) return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[2].end, .{written});
                 continue;
             }
             const seen = try self.inputs.getOrPut(self.a, there);
             if (!seen.found_existing) seen.value_ptr.* = try self.agrees(null, there, here, true);
-            if (!seen.value_ptr.*) return try std.fmt.allocPrint(self.a, "{s}" ++ reasons[4].end, .{written});
+            if (!seen.value_ptr.*) return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[4].end, .{written});
         }
         if (self.reads[i] == null) self.reads[i] = try self.undeclared(i);
         const reads = self.reads[i].?;
-        if (reads.apart) |path| return try std.fmt.allocPrint(self.a, "{s}" ++ reasons[3].end, .{path});
+        if (reads.apart) |path| return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[3].end, .{path});
         for (reads.inside) |path| {
-            if (!try self.agreesWith(out, path, try join(self.a, &.{ self.src.root, path }), try join(self.a, &.{ self.ctx.wf.root, path }), false)) return try std.fmt.allocPrint(self.a, "{s}" ++ reasons[3].end, .{path});
+            if (!try self.agreesWith(out, path, try join(self.a, &.{ self.src.root, path }), try join(self.a, &.{ self.ctx.wf.root, path }), false)) return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[3].end, .{path});
         }
         return null;
     }
@@ -302,9 +291,9 @@ const Chooser = struct {
 
     fn undeclared(self: *Chooser, i: usize) !Reads {
         var inside: std.ArrayList([]const u8) = .empty;
-        const there = try named.find(self.gpa, self.a, &self.src.wf, &self.src.g, i);
-        const here = try named.find(self.gpa, self.a, self.ctx.wf, self.ctx.g, i);
-        for ([_][]const named.Path{ there, here }, [_][]const named.Path{ here, there }, [_][]const u8{ self.src.root, self.ctx.wf.root }) |list, other, root| for (list) |p| {
+        const there = try commands.undeclared(self.gpa, self.a, &self.src.wf, &self.src.g, i);
+        const here = try commands.undeclared(self.gpa, self.a, self.ctx.wf, self.ctx.g, i);
+        for ([_][]const commands.Path{ there, here }, [_][]const commands.Path{ here, there }, [_][]const u8{ self.src.root, self.ctx.wf.root }) |list, other, root| for (list) |p| {
             if (!p.exists) continue;
             if (within(root, p.path)) {
                 const path = keyPath(root, p.path);
@@ -369,13 +358,13 @@ const Chooser = struct {
         if (out.also[i]) return why;
         for (self.ctx.g.parents[i]) |p| if (self.held[p]) {
             const word = self.ctx.names.word[p];
-            return if (here[p].run) std.fmt.allocPrint(self.a, "producer {s} runs", .{word}) else std.fmt.allocPrint(self.a, "producer {s}" ++ reasons[1].end, .{word});
+            return if (here[p].run) std.fmt.allocPrint(self.a, "producer {s} runs", .{word}) else std.fmt.allocPrint(self.a, "producer {s}" ++ plan.taken_reasons[1].end, .{word});
         };
         if (std.mem.endsWith(u8, why, plan.if_repeated)) return why[0 .. why.len - plan.if_repeated.len];
         const changed = "output changed: ";
         if (!std.mem.startsWith(u8, why, changed)) return why;
         const path = why[changed.len .. std.mem.indexOf(u8, why, " (run refuses") orelse why.len];
-        return std.fmt.allocPrint(self.a, changed_there ++ ": {s}", .{path});
+        return std.fmt.allocPrint(self.a, plan.changed_there ++ ": {s}", .{path});
     }
 
     // --- Undeclared files ---
@@ -429,7 +418,7 @@ const Chooser = struct {
             try spans.append(a, span);
             for (r.output_abs) |o| try self.claim(&w, std.fs.path.dirname(o).?, span.from);
             if (r.workdir_abs) |d| try self.claim(&w, d, span.from);
-            const launch = launchOf(e.attempt) orelse continue;
+            const launch = records.launchOf(e.attempt) orelse continue;
             if (!(try launches.getOrPut(a, launch)).found_existing) try self.earlierWrites(&w, launch);
         }
         std.mem.sort(Span, spans.items, {}, Span.before);
@@ -567,28 +556,13 @@ const Same = struct {
     }
 };
 
-fn launchOf(attempt: []const u8) ?[]const u8 {
-    var at = attempt;
-    for (0..3) |_| at = std.fs.path.dirname(at) orelse return null;
-    return at;
-}
-
 fn plainName(name: []const u8) bool {
     return name.len > 0 and name[0] != '.';
 }
 
 fn attemptOf(attempt: []const u8) []const u8 {
-    const launch = launchOf(attempt) orelse return attempt;
+    const launch = records.launchOf(attempt) orelse return attempt;
     return attempt[launch.len - std.fs.path.basename(launch).len ..];
-}
-
-pub fn origin(gpa: Allocator, a: Allocator, attempt: []const u8) !?[]const u8 {
-    const launch = launchOf(attempt) orelse return null;
-    if (!eql(u8, std.fs.path.basename(std.fs.path.dirname(launch) orelse return null), records.taken_dir)) return null;
-    const text = sys.readFile(gpa, try join(a, &.{ launch, "launch.json" })) catch return null;
-    defer gpa.free(text);
-    const v = std.json.parseFromSliceLeaky(struct { workdir: []const u8 }, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return null;
-    return v.workdir;
 }
 
 // --- Decisions for plan ---
@@ -746,13 +720,13 @@ fn copyAttempt(ctx: *plan.Context, src: *Source, choice: *Choice, i: usize, laun
     const a = ctx.a;
     const gpa = ctx.gpa;
     const e = src.st.data.rules.map.get(ctx.wf.rules[i].name).?;
-    const launch = std.fs.path.basename(launchOf(e.attempt) orelse "");
+    const launch = std.fs.path.basename(records.launchOf(e.attempt) orelse "");
     const number = std.fs.path.basename(e.attempt);
     const to = try join(ctx.st.allocator(), &.{ launch_dir, records.taken_dir, if (plainName(launch)) launch else "unknown", "attempts", ctx.wf.rules[i].name, if (plainName(number)) number else "001" });
     try sys.mkdirAll(gpa, to);
-    const from = launchOf(e.attempt) orelse return to;
+    const from = records.launchOf(e.attempt) orelse return to;
     if (!(try launches.getOrPut(a, from)).found_existing) for ([_][]const u8{ "launch.json", "versions.json", "workflow" }) |name| {
-        copyRecord(gpa, try join(a, &.{ from, name }), try join(a, &.{ launchOf(to).?, name })) catch |err| if (err != error.FileNotFound and err != error.PathAlreadyExists) return err;
+        copyRecord(gpa, try join(a, &.{ from, name }), try join(a, &.{ records.launchOf(to).?, name })) catch |err| if (err != error.FileNotFound and err != error.PathAlreadyExists) return err;
     };
     const fd = sys.openDir(gpa, e.attempt) catch |err| return if (err == error.FileNotFound) to else err;
     const entries = entries: {
@@ -778,7 +752,7 @@ fn copyRecord(gpa: Allocator, from: []const u8, to: []const u8) !void {
 fn copyRecorded(ctx: *plan.Context, choice: *Choice, i: usize, from: []const u8, to: []const u8, e: state.Entry) !void {
     const a = ctx.a;
     const there = &choice.there;
-    const compared = try named.sinceRun(&there.folders, a, there.wf, there.g, i, e.attempt, e.finished);
+    const compared = try commands.sinceRun(&there.folders, a, there.wf, there.g, i, e.attempt, e.finished);
     if (compared.len == 0) return copyRecord(ctx.gpa, from, to);
     const text = try sys.readFile(ctx.gpa, from);
     defer ctx.gpa.free(text);
@@ -796,7 +770,7 @@ fn copyRecorded(ctx: *plan.Context, choice: *Choice, i: usize, from: []const u8,
         if (c.changed) continue;
         const path = keyPath(there.wf.root, c.path);
         const here = if (std.fs.path.isAbsolute(path)) path else try join(a, &.{ ctx.wf.root, path });
-        const id = (named.identity(&ctx.folders, a, here) catch continue) orelse continue;
+        const id = (commands.identity(&ctx.folders, a, here) catch continue) orelse continue;
         var x: std.json.ObjectMap = .empty;
         try x.put(a, "path", .{ .string = path });
         try x.put(a, "id", .{ .string = id });

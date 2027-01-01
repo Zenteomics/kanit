@@ -1,5 +1,5 @@
-//! Unit tests of the workflow format: values, keys, labels, validation and
-//! the graph.
+//! Unit tests of the workflow format: values, keys, labels, validation, the notes
+//! of validate, and the graph.
 const std = @import("std");
 const testing = std.testing;
 const kanit = @import("kanit");
@@ -11,6 +11,7 @@ const Scratch = helpers.Scratch;
 const loadText = helpers.loadText;
 const expectInvalid = helpers.expectInvalid;
 const head = helpers.head;
+const lint = kanit.lint;
 
 test "[unit] - [workflow]: memory requests use K, M, G and T suffixes and default to MiB" {
     try testing.expectEqual(@as(?u64, 64), workflow.parseMemoryMib("64M"));
@@ -679,15 +680,15 @@ test "[unit] - [workflow]: a bad output does not hide a conflict with the rule's
 }
 
 test "[unit] - [schema]: every key the parser accepts has a type in the schema" {
-    for (kanit.schema.tables) |t| for (t.keys) |name| {
-        if (kanit.schema.find(t.types, name) == null) {
+    for (kanit.workflow.schema_tables) |t| for (t.keys) |name| {
+        if (kanit.workflow.keyHelp(t.types, name) == null) {
             std.debug.print("no schema type for key '{s}'\n", .{name});
             return error.TestUnexpectedResult;
         }
     };
     var text: std.Io.Writer.Allocating = .init(testing.allocator);
     defer text.deinit();
-    try kanit.schema.write(&text.writer);
+    try kanit.workflow.writeSchema(&text.writer);
     var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, text.written(), .{});
     defer parsed.deinit();
     try testing.expect(parsed.value.object.get("properties").?.object.get("rules") != null);
@@ -1538,4 +1539,52 @@ test "[unit] - [workflow]: intermediate marks every output, the listed ones, or 
     try testing.expectEqual(@as(usize, 0), wf.rules[2].intermediate_abs.len);
     try expectInvalid(head ++ "[[rules]]\nname = \"a\"\noutput = [\"x.bam\"]\nshell = \"true\"\nmemory = \"1M\"\nintermediate = [\"w.bam\"]\n", "rule a: intermediate 'w.bam' is not one of its outputs");
     try expectInvalid(head ++ "[[rules]]\nname = \"a\"\noutput = [\"x.bam\"]\nshell = \"true\"\nmemory = \"1M\"\nintermediate = 3\n", "rule a: intermediate must be true, false or a list of its outputs");
+}
+
+// --- Paths without quotes ---
+
+fn expectBare(want: bool, path: []const u8, commands: []const []const u8) !void {
+    for (commands) |c| if (try lint.isBare(testing.allocator, c, path) != want) {
+        std.debug.print("{s} in: {s}\n", .{ path, c });
+        return error.TestUnexpectedResult;
+    };
+}
+
+test "[unit] - [quotes]: a path needs quotes for a space or a sign of the shell, and for ~ or # at its start" {
+    for ([_][]const u8{ "my reads/a.fq", "a&b", "a;b", "it's", "a(1).txt", "a$b", "a\\b", "a\tb", "~x", "#x" }) |p| try testing.expect(lint.needsQuotes(p));
+    for ([_][]const u8{ "", "reads/a-1_2.fq.gz", "a#b", "a~", "a=b,c+d@e:f%g", "é.txt" }) |p| try testing.expect(!lint.needsQuotes(p));
+}
+
+test "[unit] - [quotes]: a path is bare outside quotes, in a substitution inside quotes, and after an option's equals sign" {
+    try expectBare(true, "my a", &.{ "cat my a > b", "my a", "tool --in=my a", "echo \"$(cat my a)\"", "(cat my a)", "echo 'x' \"y\" my a", "x=$(cat \"b\" my a)", "echo \"a\\\"b\" my a", "cat $PWD/my a", "cat <<E\nbody\nE\ncat my a", "a <<< 'x' my a", "echo $((1<<2)) \n my a", "cat my a;" });
+    try expectBare(false, "my a", &.{ "cat 'my a' > b", "cat \"my a\"", "cat my\\ a", "echo \"$(cat 'my a')\"", "echo \"($x) my a\"", "true # my a", "cat <<'E'\nmy a\nE\n", "cat <<-E\n\tmy a\n\tE\n", "cat my ab", "cat xmy a", "cat my a/b", "cat 'my a", "" });
+    try expectBare(true, "b&c.fq", &.{"cat b&c.fq"});
+    try expectBare(false, "b&c.fq", &.{ "cat 'b&c.fq'", "cat b && c.fq" });
+    try expectBare(true, "it's", &.{"cat it's"});
+}
+
+const unquoted_rules = helpers.head ++
+    "[[rules]]\nname = \"S1__trim\"\ninput = [\"my reads/1.fq\"]\noutput = [\"1.txt\"]\nshell = \"cat my reads/1.fq > 1.txt\"\nmemory = \"1M\"\n" ++
+    "[[rules]]\nname = \"S2__trim\"\ninput = [\"my reads/2.fq\", \"b&c\"]\noutput = [\"2.txt\"]\nshell = \"cat my reads/2.fq b&c > 2.txt\"\nmemory = \"1M\"\n" ++
+    "[[rules]]\nname = \"fine\"\ninput = [\"my reads/1.fq\"]\noutput = [\"o p.txt\"]\nshell = \"cat 'my reads/1.fq' > 'o p.txt'\"\nmemory = \"1M\"\n" ++
+    "[[rules]]\nname = \"logs\"\noutput = [\"l.txt\"]\nlog = \"my log\"\nshell = \"touch l.txt 2> my log\"\nmemory = \"1M\"\n";
+
+test "[unit] - [quotes]: the rules of a step are noted together, only selected ones, and a quoted path is left alone" {
+    var s = try helpers.Scratch.init();
+    defer s.deinit();
+    var problem: kanit.workflow.Problem = .{};
+    var wf = try helpers.loadText(&s, unquoted_rules, &problem);
+    defer wf.deinit();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var out: std.Io.Writer.Allocating = .init(arena.allocator());
+    try kanit.lint.unquoted(arena.allocator(), &out.writer, &wf, &.{ true, true, true, true });
+    try testing.expectEqualStrings(
+        \\note: the commands of 2 rules of step trim name 3 paths without quotes, such as my reads/1.fq, and the shell does not read that as one word; quote them, in a template with {name:q}
+        \\note: the command of rule logs names my log without quotes, and the shell does not read that as one word; quote it, in a template with {name:q}
+        \\
+    , out.written());
+    out.clearRetainingCapacity();
+    try kanit.lint.unquoted(arena.allocator(), &out.writer, &wf, &.{ false, false, true, false });
+    try testing.expectEqualStrings("", out.written());
 }

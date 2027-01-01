@@ -1,15 +1,17 @@
 //! What `validate` notes beyond what makes a workflow invalid: declarations
-//! nothing uses, labels that leave a rule out of the per-sample views,
-//! commands that read variables under names kanit does not set, commands that
-//! name files their rules do not declare, declared paths that stand in a
-//! command without the quotes they need, and, with `--inputs`, inputs that
-//! exist nowhere and that no rule writes.
+//! nothing uses, labels that leave a rule out of the per-sample views, commands
+//! that read variables kanit does not set or name files their rules do not
+//! declare, and, with `--inputs`, inputs that exist nowhere and that no rule
+//! writes.
+//!
+//! A declared path is also noted where a command holds it bare although the
+//! shell would split it or act on it. The scan follows quotes and `$( )`, and
+//! passes over comments and here-documents.
 const std = @import("std");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
 const graph = @import("graph.zig");
-const named = @import("named.zig");
-const quotes = @import("quotes.zig");
+const commands = @import("commands.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -63,9 +65,9 @@ const Groups = struct {
 pub fn undeclared(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool) !void {
     var files: Groups = .{ .a = a };
     var outputs: Groups = .{ .a = a };
-    for (wf.rules, 0..) |_, i| if (mask[i]) for (try named.find(gpa, a, wf, g, i)) |p| {
+    for (wf.rules, 0..) |_, i| if (mask[i]) for (try commands.undeclared(gpa, a, wf, g, i)) |p| {
         if (p.producer) |q| {
-            if (!try named.ordered(a, g, q, i)) try outputs.add(wf, i, p.path, q);
+            if (!try commands.ordered(a, g, q, i)) try outputs.add(wf, i, p.path, q);
         } else try files.add(wf, i, p.path, null);
     };
     for (files.map.keys(), files.map.values(), 0..) |step, v, k| {
@@ -106,8 +108,8 @@ pub fn unquoted(a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, m
 }
 
 fn lookFor(a: Allocator, found: *Groups, wf: *const workflow.Workflow, i: usize, written: []const u8, absolute: []const u8) !void {
-    if (!quotes.needed(written) and !quotes.needed(absolute)) return;
-    for ([_][]const u8{ written, absolute }) |p| if (quotes.needed(p) and try quotes.bare(a, wf.rules[i].shell, p)) return found.add(wf, i, absolute, null);
+    if (!needsQuotes(written) and !needsQuotes(absolute)) return;
+    for ([_][]const u8{ written, absolute }) |p| if (needsQuotes(p) and try isBare(a, wf.rules[i].shell, p)) return found.add(wf, i, absolute, null);
 }
 
 fn opening(w: *std.Io.Writer, step: []const u8, v: Group) !void {
@@ -179,4 +181,85 @@ pub fn missingInputs(gpa: Allocator, w: *std.Io.Writer, wf: *const workflow.Work
     }
     if (n > 0) try w.print("{d} missing {s}: create {s}, or fix the {s}\n", .{ n, if (n == 1) "input" else "inputs", if (n == 1) "it" else "them", if (n == 1) "path" else "paths" });
     return n;
+}
+
+// --- Quotes ---
+
+const shell_signs = " \t\n&;|<>()$`'\"\\*?[]{}";
+
+pub fn needsQuotes(path: []const u8) bool {
+    return path.len > 0 and (path[0] == '~' or path[0] == '#' or std.mem.indexOfAny(u8, path, shell_signs) != null);
+}
+
+pub fn isBare(a: Allocator, command: []const u8, path: []const u8) !bool {
+    var open: std.ArrayList(u8) = .empty;
+    defer open.deinit(a);
+    var body_end: ?[]const u8 = null;
+    var i: usize = 0;
+    while (i < command.len) {
+        const quoted = open.items.len > 0 and open.items[open.items.len - 1] == '"';
+        if (!quoted and pathAt(command, i, path)) return true;
+        const rest = command[i..];
+        switch (command[i]) {
+            '\\' => i += 1,
+            '\'' => if (!quoted) {
+                i = std.mem.indexOfScalarPos(u8, command, i + 1, '\'') orelse return false;
+            },
+            '"' => if (quoted) {
+                _ = open.pop();
+            } else try open.append(a, '"'),
+            '$' => if (std.mem.startsWith(u8, rest, "$(")) {
+                try open.append(a, ')');
+                i += 1;
+            },
+            '(' => if (!quoted) try open.append(a, ')'),
+            ')' => if (!quoted) {
+                _ = open.pop();
+            },
+            '#' => if (!quoted and (i == 0 or std.mem.indexOfScalar(u8, " \t\n;&|()", command[i - 1]) != null)) {
+                i = std.mem.indexOfScalarPos(u8, command, i, '\n') orelse return false;
+                continue;
+            },
+            '<' => if (!quoted and std.mem.startsWith(u8, rest, "<<")) {
+                if (!std.mem.startsWith(u8, rest, "<<<")) body_end = bodyEnd(rest[2..]);
+                i += std.mem.indexOfNone(u8, rest, "<").? - 1;
+            },
+            '\n' => if (body_end) |word| {
+                body_end = null;
+                if (afterBody(command, i + 1, word)) |next| {
+                    i = next;
+                    continue;
+                }
+            },
+            else => {},
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn pathAt(command: []const u8, i: usize, path: []const u8) bool {
+    if (!std.mem.startsWith(u8, command[i..], path)) return false;
+    const end = i + path.len;
+    return (i == 0 or !inPath(command[i - 1])) and (end == command.len or (command[end] != '/' and !inPath(command[end])));
+}
+
+fn inPath(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_' or c == '-' or c == '.';
+}
+
+fn bodyEnd(after: []const u8) ?[]const u8 {
+    const start = std.mem.indexOfNone(u8, after, "- \t'\"\\") orelse return null;
+    const end = std.mem.indexOfAnyPos(u8, after, start, " \t\n'\";&|<>()") orelse after.len;
+    return if (end > start) after[start..end] else null;
+}
+
+fn afterBody(command: []const u8, from: usize, word: []const u8) ?usize {
+    var start = from;
+    while (start < command.len) {
+        const end = std.mem.indexOfScalarPos(u8, command, start, '\n') orelse command.len;
+        if (std.mem.eql(u8, std.mem.trimStart(u8, command[start..end], "\t"), word)) return end;
+        start = end + 1;
+    }
+    return null;
 }

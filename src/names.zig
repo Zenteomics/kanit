@@ -1,16 +1,23 @@
-//! How text output names rules. A rule whose labels carry a sample is shown
-//! by its step and sample: as two columns in lines and tables, and as the one
-//! word STEP/SAMPLE where a single word is needed. Every other rule is shown
-//! by its name, and so are rules that share a step and sample with another.
-//! Commands that take a rule accept the same word (`find`,
-//! `Workflow.findRule`). Each rule also carries the tool it names, shown in
-//! its own column. Steps and samples are listed in the order their first
-//! rule appears, each step with the first tool its rules name.
+//! How text output names rules, paths and commands, and how a word of the
+//! command line names a rule.
+//!
+//! A rule whose labels carry a sample is shown by its step and sample: as two
+//! columns in lines and tables, and as the one word STEP/SAMPLE elsewhere. Every
+//! other rule is shown by its name, and so are rules that share a step and
+//! sample. Commands accept the same word, a rule's name, and where they ask for
+//! it a file the rule writes; a name wins over a path, and the current directory
+//! over the working directory.
+//!
+//! The commands kanit suggests work as typed from where the reader stands. `run`
+//! looks in the workflow file's directory unless `-d` names another; `logs`,
+//! `watch`, `report` and `clean` look in the current one.
 const std = @import("std");
 const workflow = @import("workflow.zig");
 const sys = @import("sys.zig");
+const units = @import("units.zig");
 const fields = @import("fields.zig");
 const Allocator = std.mem.Allocator;
+const eql = std.mem.eql;
 
 pub const Step = struct {
     name: []const u8,
@@ -131,42 +138,13 @@ pub const Names = struct {
         var w: Widths = .{ .step = 0, .sample = 0 };
         for (self.step, self.sample, self.tool, 0..) |st, sm, tl, i| {
             if (mask) |m| if (!m[i]) continue;
-            w.step = @max(w.step, columns(st));
-            w.sample = @max(w.sample, columns(sm));
-            w.tool = @max(w.tool, columns(tl));
+            w.step = @max(w.step, units.columns(st));
+            w.sample = @max(w.sample, units.columns(sm));
+            w.tool = @max(w.tool, units.columns(tl));
         }
         return w;
     }
 };
-
-pub fn columns(text: []const u8) usize {
-    var n: usize = 0;
-    var i: usize = 0;
-    while (i < text.len) {
-        const c = codepoint(text, i);
-        n += width(c.value);
-        i += c.len;
-    }
-    return n;
-}
-
-pub const Codepoint = struct { value: u21, len: usize };
-
-pub fn codepoint(text: []const u8, i: usize) Codepoint {
-    const len = std.unicode.utf8ByteSequenceLength(text[i]) catch return .{ .value = text[i], .len = 1 };
-    if (i + len > text.len) return .{ .value = text[i], .len = 1 };
-    const value = std.unicode.utf8Decode(text[i .. i + len]) catch return .{ .value = text[i], .len = 1 };
-    return .{ .value = value, .len = len };
-}
-
-pub fn width(c: u21) usize {
-    const zero = [_][2]u21{ .{ 0x0300, 0x036F }, .{ 0x1AB0, 0x1AFF }, .{ 0x1DC0, 0x1DFF }, .{ 0x200B, 0x200F }, .{ 0x20D0, 0x20FF }, .{ 0xFE00, 0xFE0F }, .{ 0xFE20, 0xFE2F } };
-    const wide = [_][2]u21{ .{ 0x1100, 0x115F }, .{ 0x2E80, 0x303E }, .{ 0x3041, 0x33FF }, .{ 0x3400, 0x4DBF }, .{ 0x4E00, 0x9FFF }, .{ 0xA000, 0xA4CF }, .{ 0xAC00, 0xD7A3 }, .{ 0xF900, 0xFAFF }, .{ 0xFE30, 0xFE4F }, .{ 0xFF00, 0xFF60 }, .{ 0xFFE0, 0xFFE6 }, .{ 0x1F300, 0x1F64F }, .{ 0x1F900, 0x1F9FF }, .{ 0x20000, 0x3FFFD } };
-    if (c < 0x300) return 1;
-    for (zero) |r| if (c >= r[0] and c <= r[1]) return 0;
-    for (wide) |r| if (c >= r[0] and c <= r[1]) return 2;
-    return 1;
-}
 
 pub fn ofLaunch(gpa: Allocator, a: Allocator, launch_dir: []const u8) ?Names {
     var wf = workflowOf(gpa, a, launch_dir) orelse return null;
@@ -189,4 +167,121 @@ pub fn resolve(gpa: Allocator, a: Allocator, launch_dir: ?[]const u8, token: []c
     const dir = launch_dir orelse return null;
     const n = ofLaunch(gpa, a, dir) orelse return null;
     return n.rule[n.find(token) orelse return null];
+}
+
+// --- Rules named on the command line ---
+
+pub fn findRule(a: Allocator, wf: *const workflow.Workflow, here: []const u8, word: []const u8) !?usize {
+    if (wf.findRule(word)) |i| return i;
+    for (try placesOf(a, wf.root, here, word)) |p| if (writerOf(wf, p)) |i| return i;
+    return null;
+}
+
+pub fn unknownRule(a: Allocator, wf: *const workflow.Workflow, here: []const u8, word: []const u8) ![]const u8 {
+    const n = try Names.init(a, wf.rules);
+    const places = try placesOf(a, wf.root, here, word);
+    for (places) |p| {
+        var first: ?usize = null;
+        var more: usize = 0;
+        for (wf.rules, 0..) |r, i| for (r.input_abs) |in| if (eql(u8, in, p)) {
+            if (first == null) first = i else more += 1;
+            break;
+        };
+        const i = first orelse continue;
+        const others = if (more > 0) try std.fmt.allocPrint(a, " and {d} more", .{more}) else "";
+        return std.fmt.allocPrint(a, "no rule writes {s}; it is an input of {s}{s}", .{ word, n.word[i], others });
+    }
+    if (try closestRule(a, wf, word)) |hint| return std.fmt.allocPrint(a, "unknown rule '{s}'; did you mean '{s}'?", .{ word, hint });
+    for (places) |p| {
+        const folder = std.fs.path.dirname(p) orelse continue;
+        if (eql(u8, folder, wf.root)) continue;
+        for (wf.rules, 0..) |r, i| for (r.output_abs) |o| if (eql(u8, std.fs.path.dirname(o) orelse continue, folder))
+            return std.fmt.allocPrint(a, "no rule declares {s}; {s} writes other files in that folder", .{ word, n.word[i] });
+    }
+    for (places) |p| if (sys.exists(a, p)) return std.fmt.allocPrint(a, "no rule writes {s}", .{word});
+    return std.fmt.allocPrint(a, "unknown rule '{s}'", .{word});
+}
+
+pub fn closestRule(a: Allocator, wf: *const workflow.Workflow, word: []const u8) !?[]const u8 {
+    const n = try Names.init(a, wf.rules);
+    const hint = workflow.closest(try std.mem.concat(a, []const u8, &.{ n.rule, n.word }), word) orelse return null;
+    return if (workflow.editDistance(hint, word) <= @max(2, word.len / 3)) hint else null;
+}
+
+fn writerOf(wf: *const workflow.Workflow, path: []const u8) ?usize {
+    for (wf.rules, 0..) |r, i| {
+        for ([_][]const []const u8{ r.output_abs, r.diagnostics_abs }) |list| for (list) |p| if (eql(u8, p, path)) return i;
+        for ([_]?[]const u8{ r.log_abs, r.benchmark_abs }) |p| if (p) |x| if (eql(u8, x, path)) return i;
+    }
+    return null;
+}
+
+fn placesOf(a: Allocator, root: []const u8, here: []const u8, word: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    if (word.len == 0) return &.{};
+    for ([_][]const u8{ here, root }) |base| {
+        const p = try std.fs.path.resolve(a, &.{ base, word });
+        try addPlace(a, &out, p);
+        const folder = (sys.realpath(a, std.fs.path.dirname(p) orelse continue) catch continue) orelse continue;
+        try addPlace(a, &out, try std.fs.path.join(a, &.{ folder, std.fs.path.basename(p) }));
+    }
+    return out.items;
+}
+
+fn addPlace(a: Allocator, list: *std.ArrayList([]const u8), path: []const u8) !void {
+    for (list.items) |p| if (eql(u8, p, path)) return;
+    try list.append(a, path);
+}
+
+const default_workflow = "workflow.toml";
+
+// --- Suggested commands ---
+
+pub fn shownPath(a: Allocator, path: []const u8) []const u8 {
+    return shownFrom(sys.cwd(a) catch return path, path);
+}
+
+pub fn shownFrom(here: []const u8, path: []const u8) []const u8 {
+    const below = here.len > 1 and path.len > here.len + 1 and std.mem.startsWith(u8, path, here) and path[here.len] == '/';
+    return if (below) path[here.len + 1 ..] else path;
+}
+
+pub fn shellWord(a: Allocator, out: *std.ArrayList(u8), v: []const u8) Allocator.Error!void {
+    const plain = v.len > 0 and for (v) |c| {
+        if (!(std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "_-./:=@%+,", c) != null)) break false;
+    } else true;
+    if (plain) return out.appendSlice(a, v);
+    try out.append(a, '\'');
+    for (v) |c| if (c == '\'') try out.appendSlice(a, "'\\''") else try out.append(a, c);
+    try out.append(a, '\'');
+}
+
+pub fn quoted(a: Allocator, v: []const u8) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try shellWord(a, &out, v);
+    return out.items;
+}
+
+pub fn quotedPath(a: Allocator, here: []const u8, path: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.eql(u8, here, path)) return ".";
+    const shown = shownFrom(here, path);
+    return quoted(a, if (std.mem.startsWith(u8, shown, "-")) try std.fmt.allocPrint(a, "./{s}", .{shown}) else shown);
+}
+
+pub fn dirOption(a: Allocator, here: []const u8, root: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.eql(u8, here, root)) return "";
+    return std.fmt.allocPrint(a, " -d {s}", .{try quotedPath(a, here, root)});
+}
+
+pub fn fileArgument(a: Allocator, here: []const u8, path: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.eql(u8, shownFrom(here, path), default_workflow)) return "";
+    return std.fmt.allocPrint(a, " {s}", .{try quotedPath(a, here, path)});
+}
+
+pub fn runArguments(a: Allocator, here: []const u8, root: []const u8, path: []const u8) Allocator.Error![]const u8 {
+    const file = try fileArgument(a, here, path);
+    const beside = std.fs.path.dirname(path) orelse "/";
+    const real = (sys.realpath(a, beside) catch null) orelse beside;
+    if (std.mem.eql(u8, real, root)) return file;
+    return std.fmt.allocPrint(a, "{s} -d {s}", .{ file, try quotedPath(a, here, root) });
 }

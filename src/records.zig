@@ -174,6 +174,49 @@ pub fn latestLaunch(gpa: Allocator, a: Allocator, records: []const u8) !?[]const
     return try std.fs.path.join(a, &.{ records, "launches", names[names.len - 1] });
 }
 
+pub fn launchOf(attempt: []const u8) ?[]const u8 {
+    var at = attempt;
+    for (0..3) |_| at = std.fs.path.dirname(at) orelse return null;
+    return at;
+}
+
+pub fn takenFrom(gpa: Allocator, a: Allocator, attempt: []const u8) !?[]const u8 {
+    const launch = launchOf(attempt) orelse return null;
+    if (!std.mem.eql(u8, std.fs.path.basename(std.fs.path.dirname(launch) orelse return null), taken_dir)) return null;
+    const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch, "launch.json" })) catch return null;
+    defer gpa.free(text);
+    const v = std.json.parseFromSliceLeaky(struct { workdir: []const u8 }, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return null;
+    return v.workdir;
+}
+
+pub fn lastLine(gpa: Allocator, a: Allocator, path: []const u8, max: usize) []const u8 {
+    const lines = lastLines(gpa, a, path, 1, max);
+    return if (lines.len == 0) "" else lines[0];
+}
+
+pub fn lastLines(gpa: Allocator, a: Allocator, path: []const u8, n: usize, max: usize) []const []const u8 {
+    const tail = sys.readTail(gpa, path, 4096) catch return &.{};
+    defer gpa.free(tail);
+    var found: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitBackwardsScalar(u8, tail, '\n');
+    while (it.next()) |raw| {
+        if (found.items.len == n) break;
+        const line = std.mem.trimEnd(u8, raw, " \r");
+        if (line.len == 0) continue;
+        const out = sys.blankControls(a.dupe(u8, sys.utf8Text(a, sys.utf8Prefix(line, max)) catch break) catch break);
+        found.append(a, out) catch break;
+    }
+    std.mem.reverse([]const u8, found.items);
+    return found.items;
+}
+
+pub fn lastOutput(gpa: Allocator, a: Allocator, dir: []const u8, max: usize) []const u8 {
+    if (dir.len == 0) return "";
+    const line = lastLine(gpa, a, std.fs.path.join(a, &.{ dir, "stderr.log" }) catch return "", max);
+    if (line.len > 0) return line;
+    return lastLine(gpa, a, std.fs.path.join(a, &.{ dir, "stdout.log" }) catch return "", max);
+}
+
 pub const Ran = struct { dir: []const u8, refused: ?[]const u8 = null };
 
 pub fn lastThatRan(gpa: Allocator, a: Allocator, records: []const u8) !?Ran {

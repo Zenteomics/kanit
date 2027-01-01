@@ -358,7 +358,7 @@ test "[unit] - [take]: taken results are recorded as if they had run here, with 
     try testing.expectEqualStrings(&sys.sha256Bytes("bam/a.bam"), e.outputs[0].sha256.?);
     try testing.expectEqualStrings(finished, e.finished);
     try testing.expect(st.data.restored == null and st.data.removed.map.count() == 1);
-    try testing.expectEqualStrings(p.there, (try take.origin(testing.allocator, a, st.data.rules.map.get("call").?.attempt)).?);
+    try testing.expectEqualStrings(p.there, (try kanit.records.takenFrom(testing.allocator, a, st.data.rules.map.get("call").?.attempt)).?);
     const record = try sys.readFile(testing.allocator, try std.fs.path.join(a, &.{ p.here, attempts, "call/001/record.json" }));
     defer testing.allocator.free(record);
     const here = try std.fmt.allocPrint(a, "{f}", .{(try sys.stat(testing.allocator, try std.fs.path.join(a, &.{ p.here, "call.sh" }))).?});

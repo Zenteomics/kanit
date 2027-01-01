@@ -9,7 +9,6 @@ const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
 const fields = @import("fields.zig");
-const flat = @import("flat.zig");
 const records = @import("records.zig");
 const naming = @import("names.zig");
 const event_version = records.event_version;
@@ -45,7 +44,7 @@ pub const Status = enum {
 };
 
 const Fields = union(enum) {
-    flat: *const flat.Flat,
+    flat: *const fields.Flat,
     tree: std.json.Value,
 
     fn get(self: Fields, key: []const u8) ?std.json.Value {
@@ -91,7 +90,7 @@ const Fields = union(enum) {
 };
 
 const Strings = union(enum) {
-    flat: flat.Strings,
+    flat: fields.Strings,
     tree: []const std.json.Value,
 
     fn next(self: *Strings) ?[]const u8 {
@@ -330,8 +329,8 @@ pub const Tracker = struct {
         if (line.len == 0) return;
         var scratch = std.heap.ArenaAllocator.init(self.gpa);
         defer scratch.deinit();
-        var line_fields: flat.Flat = undefined;
-        const v: Fields = if (flat.read(&line_fields, line)) .{ .flat = &line_fields } else .{ .tree = std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), line, .{}) catch |err| {
+        var line_fields: fields.Flat = undefined;
+        const v: Fields = if (fields.readFlat(&line_fields, line)) .{ .flat = &line_fields } else .{ .tree = std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), line, .{}) catch |err| {
             if (err == error.OutOfMemory) return err;
             self.unreadable_lines += 1;
             return;
