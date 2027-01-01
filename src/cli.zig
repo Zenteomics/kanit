@@ -12,7 +12,6 @@ const naming = @import("names.zig");
 const log = @import("log.zig");
 const clean = @import("clean.zig");
 const run = @import("run.zig");
-const sys = @import("sys.zig");
 const version = @import("package").version;
 const Allocator = std.mem.Allocator;
 
@@ -146,7 +145,16 @@ pub const commands = [_]Command{
         \\that does not match --input-manifest.
         \\'dry-run' is another name for it.
         ,
-        .options = &([_]Opt{ .{ .flag = "--from DIR", .desc = "decide as 'run --from DIR' would" }, .{ .flag = "--copied", .desc = "with --from: DIR was copied, as for 'verify --copied'" }, .{ .flag = "--rules", .desc = "one row per rule instead of one per step" }, .{ .flag = "--summary", .desc = "count the decisions by reason instead" }, .{ .flag = "--json", .desc = "every rule's decision as JSON" }, .{ .flag = "--budget", .desc = "check every request against the budget, as run does" }, .{ .flag = "--max-threads N", .desc = "budget --budget checks (default: the CPUs it may use)" }, .{ .flag = "--max-memory SIZE", .desc = "budget --budget checks (default: 3/4 of RAM or cgroup)" } } ++ rerun_opts),
+        .options = &([_]Opt{
+            .{ .flag = "--from DIR", .desc = "decide as 'run --from DIR' would" },
+            .{ .flag = "--copied", .desc = "with --from: DIR was copied, as for 'verify --copied'" },
+            .{ .flag = "--rules", .desc = "one row per rule instead of one per step" },
+            .{ .flag = "--summary", .desc = "count the decisions by reason instead" },
+            .{ .flag = "--json", .desc = "every rule's decision as JSON" },
+            .{ .flag = "--budget", .desc = "check every request against the budget, as run does" },
+            .{ .flag = "--max-threads N", .desc = "budget --budget checks (default: the CPUs it may use)" },
+            .{ .flag = "--max-memory SIZE", .desc = "budget --budget checks (default: 3/4 of RAM or cgroup)" },
+        } ++ rerun_opts),
         .examples =
         \\kanit plan workflow.toml
         \\kanit plan workflow.toml --rules
@@ -418,7 +426,11 @@ pub const commands = [_]Command{
         \\files for the recorded ones where size and modification time agree, or the
         \\bytes where a digest is stored. Then its results are reused again.
         ,
-        .options = &.{ .{ .flag = "--copied", .desc = "take a copied folder's files for the recorded ones" }, .{ .flag = "--content", .desc = "also compare and store content digests" }, .{ .flag = "--json", .desc = "every finding and the counts as JSON" } },
+        .options = &.{
+            .{ .flag = "--copied", .desc = "take a copied folder's files for the recorded ones" },
+            .{ .flag = "--content", .desc = "also compare and store content digests" },
+            .{ .flag = "--json", .desc = "every finding and the counts as JSON" },
+        },
         .examples =
         \\kanit verify workflow.toml --content
         \\kanit verify --copied
@@ -524,7 +536,10 @@ pub fn optionNames(a: std.mem.Allocator, c: *const Command) ![]const []const u8 
 }
 
 pub fn writeOverview(w: *std.Io.Writer, s: log.Style) !void {
-    try w.print("{s}kanit {s}{s} runs a prepared graph of file-producing rules on one Linux\nworkstation.\n\n", .{ s.on("\x1b[1m"), version, s.off() });
+    try w.print(
+        "{s}kanit {s}{s} runs a prepared graph of file-producing rules on one Linux\nworkstation.\n\n",
+        .{ s.on("\x1b[1m"), version, s.off() },
+    );
     try w.print("{s}usage:{s} kanit <command> [options]\n", .{ s.on("\x1b[1m"), s.off() });
     for (group_titles, 0..) |title, gi| {
         try w.print("\n{s}{s}:{s}\n", .{ s.on("\x1b[1m"), title, s.off() });
@@ -533,8 +548,14 @@ pub fn writeOverview(w: *std.Io.Writer, s: log.Style) !void {
             try w.print("  {s}{s:<12}{s}{s}\n", .{ s.on("\x1b[36m"), c.name, s.off(), c.summary });
         }
     }
-    try w.print("\nWORKFLOW, where a command takes one, defaults to {s} in the current\ndirectory. RULE is a rule's name, or its step and sample as STEP/SAMPLE,\nsuch as align/S2 for the rule S2__align.\n", .{naming.default_workflow});
-    try w.print("Run '{s}kanit help COMMAND{s}', or '{s}kanit COMMAND -h{s}', for a command's usage, options\nand examples.\n", .{ s.on("\x1b[1m"), s.off(), s.on("\x1b[1m"), s.off() });
+    try w.print(
+        "\nWORKFLOW, where a command takes one, defaults to {s} in the current\ndirectory. RULE is a rule's name, or its step and sample as STEP/SAMPLE,\nsuch as align/S2 for the rule S2__align.\n",
+        .{naming.default_workflow},
+    );
+    try w.print(
+        "Run '{s}kanit help COMMAND{s}', or '{s}kanit COMMAND -h{s}', for a command's usage, options\nand examples.\n",
+        .{ s.on("\x1b[1m"), s.off(), s.on("\x1b[1m"), s.off() },
+    );
 }
 
 fn writeOptions(w: *std.Io.Writer, title: []const u8, list: []const Opt, s: log.Style) !void {
@@ -667,7 +688,8 @@ pub const Parser = struct {
 
     pub fn applyThreads(p: Parser, wf: *workflow.Workflow, overrides: []const []const u8) !?Exit {
         for (overrides) |o| {
-            const eq = std.mem.lastIndexOfScalar(u8, o, '=') orelse return p.fail("--threads {s}: give a step and a thread count, such as align=16", .{o});
+            const eq = std.mem.lastIndexOfScalar(u8, o, '=') orelse
+                return p.fail("--threads {s}: give a step and a thread count, such as align=16", .{o});
             const step = o[0..eq];
             const count = o[eq + 1 ..];
             if (step.len == 0) return p.fail("--threads {s}: give a step and a thread count, such as align=16", .{o});
@@ -675,7 +697,8 @@ pub const Parser = struct {
             if (wf.overrideThreads(step, n) == 0) {
                 var steps: std.ArrayList([]const u8) = .empty;
                 for (wf.rules) |r| try steps.append(p.a, r.labels.step);
-                if (workflow.closest(steps.items, step)) |hint| return p.fail("--threads {s}: no rule has step '{s}'; did you mean '{s}'?", .{ o, step, hint });
+                if (workflow.closest(steps.items, step)) |hint|
+                    return p.fail("--threads {s}: no rule has step '{s}'; did you mean '{s}'?", .{ o, step, hint });
                 return p.fail("--threads {s}: no rule has step '{s}'", .{ o, step });
             }
         }
@@ -887,11 +910,16 @@ pub const Plan = struct {
             return null;
         }
         if (!self.budget and (self.max_threads != null or self.max_memory != null))
-            return p.fail("{s} sets the budget --budget checks; give --budget too", .{if (self.max_threads != null) "--max-threads" else "--max-memory"});
+            return p.fail(
+                "{s} sets the budget --budget checks; give --budget too",
+                .{if (self.max_threads != null) "--max-threads" else "--max-memory"},
+            );
         if (self.rerun and self.from != null) return p.fail(rerun_from, .{});
         if (self.copied and self.from == null) return p.fail(copied_alone, .{});
         if (self.json and (self.summary or self.budget or self.rules))
-            return p.fail("--json prints every rule's decision; leave out {s}", .{if (self.summary) "--summary" else if (self.budget) "--budget" else "--rules"});
+            return p.fail("--json prints every rule's decision; leave out {s}", .{
+                if (self.summary) "--summary" else if (self.budget) "--budget" else "--rules",
+            });
         return p.extraArgs(&self.common);
     }
 
@@ -961,6 +989,25 @@ pub const Plan = struct {
 const copied_alone = "--copied goes with --from; kanit verify --copied takes the files of this folder";
 const rerun_from = "--rerun runs every rule, so --from has nothing to take; give one of them";
 
+const options_with_value = [_][]const u8{
+    "-j",
+    "--jobs",
+    "--max-threads",
+    "--max-memory",
+    "-r",
+    "--retry",
+    "--retry-on",
+    "--min-free-disk",
+    "--timeout",
+    "--grace",
+    "--input-manifest",
+    "--slice",
+    "--pass-env",
+    "--threads",
+    "--rerun-rule",
+    "--from",
+};
+
 pub const Run = struct {
     common: Common = .{},
     opts: run.Options = .{},
@@ -976,7 +1023,8 @@ pub const Run = struct {
         self.opts.thread_overrides = self.threads.items;
         if (self.opts.rerun and self.opts.from != null) return p.fail(rerun_from, .{});
         if (self.opts.copied and self.opts.from == null) return p.fail(copied_alone, .{});
-        if (self.opts.check_reads and self.opts.from != null and self.reruns.items.len == 0) return p.fail("--check-reads runs every rule, so --from has nothing to take; name the rules to check with --rerun-rule", .{});
+        if (self.opts.check_reads and self.opts.from != null and self.reruns.items.len == 0)
+            return p.fail("--check-reads runs every rule, so --from has nothing to take; name the rules to check with --rerun-rule", .{});
         if (self.opts.slice != null and !self.opts.isolation)
             return p.fail("--slice places the run's scope, which --no-isolation does not make; give one of them", .{});
         return null;
@@ -1021,10 +1069,7 @@ pub const Run = struct {
             o.check_reads = true;
             return 1;
         }
-        const takes_value = for ([_][]const u8{ "-j", "--jobs", "--max-threads", "--max-memory", "-r", "--retry", "--retry-on", "--min-free-disk", "--timeout", "--grace", "--input-manifest", "--slice", "--pass-env", "--threads", "--rerun-rule", "--from" }) |name| {
-            if (eq(u8, arg, name)) break true;
-        } else false;
-        if (!takes_value) return 0;
+        if (!workflow.contains(&options_with_value, arg)) return 0;
         const v = value orelse return p.missing(arg);
         if (eq(u8, arg, "-j") or eq(u8, arg, "--jobs")) {
             o.jobs = positiveCount(p, arg, v) orelse return refused;
@@ -1037,17 +1082,20 @@ pub const Run = struct {
         } else if (eq(u8, arg, "--retry-on")) {
             o.retry_on = retryOn(v) orelse return p.invalid(arg, v, "use a comma-separated list of memory, timeout, signal, exit and output");
         } else if (eq(u8, arg, "--min-free-disk")) {
-            o.min_free_disk_mib = if (std.mem.eql(u8, v, "0")) 0 else workflow.parseMemoryMib(v) orelse return p.invalid(arg, v, "use a size such as 20G, or 0");
+            o.min_free_disk_mib = if (std.mem.eql(u8, v, "0")) 0 else workflow.parseMemoryMib(v) orelse
+                return p.invalid(arg, v, "use a size such as 20G, or 0");
         } else if (eq(u8, arg, "--timeout")) {
             o.timeout_s = workflow.parseDuration(v) orelse return p.invalid(arg, v, "use a duration such as 90s, 30m or 2h");
         } else if (eq(u8, arg, "--grace")) {
-            o.grace_s = if (zeroDuration(v)) 0 else workflow.parseDuration(v) orelse return p.invalid(arg, v, "use a duration such as 10s or 1m, or 0");
+            o.grace_s = if (zeroDuration(v)) 0 else workflow.parseDuration(v) orelse
+                return p.invalid(arg, v, "use a duration such as 10s or 1m, or 0");
         } else if (eq(u8, arg, "--input-manifest")) {
             o.input_manifest = v;
         } else if (eq(u8, arg, "--from")) {
             o.from = v;
         } else if (eq(u8, arg, "--slice")) {
-            if (!std.mem.endsWith(u8, v, ".slice") or v.len <= ".slice".len or std.mem.indexOfScalar(u8, v, '/') != null) return p.invalid(arg, v, "use a unit name ending in .slice, without /");
+            if (!std.mem.endsWith(u8, v, ".slice") or v.len <= ".slice".len or std.mem.indexOfScalar(u8, v, '/') != null)
+                return p.invalid(arg, v, "use a unit name ending in .slice, without /");
             o.slice = v;
         } else if (eq(u8, arg, "--pass-env")) {
             if (!envName(v)) return p.invalid(arg, v, "use a variable name such as HOME");
@@ -1134,7 +1182,8 @@ pub const Wait = struct {
         if (eq(u8, arg, "--launch")) return launchValue(p, arg, value, &self.launch);
         if (eq(u8, arg, "--timeout")) {
             const v = value orelse return p.missing(arg);
-            self.timeout_s = if (zeroDuration(v)) 0 else workflow.parseDuration(v) orelse return p.invalid(arg, v, "use a duration such as 90s, 30m or 2h, or 0");
+            self.timeout_s = if (zeroDuration(v)) 0 else workflow.parseDuration(v) orelse
+                return p.invalid(arg, v, "use a duration such as 90s, 30m or 2h, or 0");
             self.timeout = v;
             return 2;
         }
@@ -1163,14 +1212,18 @@ pub const Report = struct {
     pub fn parse(self: *Report, p: Parser, args: Args) !?Exit {
         if (try p.words(args, &self.common, self)) |e| return e;
         if (p.extraArgs(&self.common)) |e| return e;
-        if (@as(u8, @intFromBool(self.suggest)) + @intFromBool(self.compare != null) + @intFromBool(self.bottlenecks) + @intFromBool(self.methods) > 1)
+        var chosen: usize = 0;
+        for ([_]bool{ self.suggest, self.compare != null, self.bottlenecks, self.methods }) |given| chosen += @intFromBool(given);
+        if (chosen > 1)
             return p.fail("choose one of --suggest, --compare, --bottlenecks and --methods", .{});
         if (self.methods) {
-            if (self.launch != null) return p.fail("--methods describes the results recorded in the working directory, whatever launch made them; drop --launch", .{});
+            if (self.launch != null)
+                return p.fail("--methods describes the results recorded in the working directory, whatever launch made them; drop --launch", .{});
             if (self.format != null and self.format.? != .json) return p.fail("--methods prints text, or JSON with --format json", .{});
         }
         if (self.format) |f| {
-            if (self.bottlenecks or self.compare != null) return p.fail("--bottlenecks and --compare print text; --format applies to the attempt table and --suggest", .{});
+            if (self.bottlenecks or self.compare != null)
+                return p.fail("--bottlenecks and --compare print text; --format applies to the attempt table and --suggest", .{});
             if (self.suggest and f == .html) return p.fail("--suggest prints tsv or json, not html", .{});
         }
         if (self.output == null and self.kind() == .html and !self.suggest and self.stdout_terminal)

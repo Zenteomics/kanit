@@ -28,7 +28,12 @@ pub const Unresolved = struct {
 
     pub fn text(self: Unresolved, a: Allocator) ![]const u8 {
         if (self.missing) return std.fmt.allocPrint(a, "container image {s} is not available locally; kanit does not pull images", .{self.ref});
-        if (linux.W.IFEXITED(self.status)) return std.fmt.allocPrint(a, "podman image inspect {s} failed with status {d}; run it to see why", .{ self.ref, linux.W.EXITSTATUS(self.status) });
+        if (linux.W.IFEXITED(self.status))
+            return std.fmt.allocPrint(
+                a,
+                "podman image inspect {s} failed with status {d}; run it to see why",
+                .{ self.ref, linux.W.EXITSTATUS(self.status) },
+            );
         return std.fmt.allocPrint(a, "podman image inspect {s} failed; run it to see why", .{self.ref});
     }
 };
@@ -45,12 +50,26 @@ pub fn parseInspect(a: Allocator, line: []const u8) ?Inspected {
     return .{ .id = id, .digests = digests };
 }
 
-pub fn resolveImages(a: Allocator, podman: []const u8, refs: []const []const u8, envp: *const process.Vec, devnull: sys.Fd, unresolved: *?Unresolved, digests: ?*std.StringHashMapUnmanaged([]const []const u8)) !std.StringHashMapUnmanaged([]const u8) {
+pub fn resolveImages(
+    a: Allocator,
+    podman: []const u8,
+    refs: []const []const u8,
+    envp: *const process.Vec,
+    devnull: sys.Fd,
+    unresolved: *?Unresolved,
+    digests: ?*std.StringHashMapUnmanaged([]const []const u8),
+) !std.StringHashMapUnmanaged([]const u8) {
     var ids: std.StringHashMapUnmanaged([]const u8) = .empty;
     for (refs) |ref| {
         if (ids.contains(ref)) continue;
         var status: u32 = 0;
-        const out = process.capture(a, &.{ podman, "image", "inspect", "--format", "{{.Id}} {{json .RepoDigests}}", ref }, envp, devnull, &status) catch |err| switch (err) {
+        const out = process.capture(
+            a,
+            &.{ podman, "image", "inspect", "--format", "{{.Id}} {{json .RepoDigests}}", ref },
+            envp,
+            devnull,
+            &status,
+        ) catch |err| switch (err) {
             error.CommandFailed => {
                 var exists_status: u32 = 0;
                 _ = process.capture(a, &.{ podman, "image", "exists", ref }, envp, devnull, &exists_status) catch {};
@@ -109,7 +128,15 @@ pub fn listLeftovers(a: Allocator, podman: []const u8, root: []const u8, envp: *
 pub fn removeAsync(a: Allocator, podman: []const u8, name: []const u8, envp: *const process.Vec, devnull: sys.Fd) ?linux.pid_t {
     const argv = process.Vec.init(a, &.{ podman, "rm", "--force", "--ignore", "--time", "0", name }) catch return null;
     const path = a.dupeZ(u8, podman) catch return null;
-    const spec: process.Spec = .{ .path = path.ptr, .argv = argv.items.ptr, .envp = envp.items.ptr, .cwd = "/", .stdin = devnull, .stdout = devnull, .stderr = devnull };
+    const spec: process.Spec = .{
+        .path = path.ptr,
+        .argv = argv.items.ptr,
+        .envp = envp.items.ptr,
+        .cwd = "/",
+        .stdin = devnull,
+        .stdout = devnull,
+        .stderr = devnull,
+    };
     return process.spawn(&spec) catch null;
 }
 
@@ -225,7 +252,11 @@ pub fn script(a: Allocator, shell: []const u8) ![]const u8 {
 }
 
 pub fn serviceScript(a: Allocator, command: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(a, "set -eu\nif (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n{{\n{s}\n}} </dev/null >&2\necho ready\nread -r _ < \"$KANIT_SERVICE_STOP\" || true\n", .{command});
+    return std.fmt.allocPrint(
+        a,
+        "set -eu\nif (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n{{\n{s}\n}} </dev/null >&2\necho ready\nread -r _ < \"$KANIT_SERVICE_STOP\" || true\n",
+        .{command},
+    );
 }
 
 pub fn imageRefs(a: Allocator, wf: *const workflow.Workflow, mask: []const bool) ![]const []const u8 {
@@ -252,7 +283,11 @@ pub fn ruleExtras(a: Allocator, wf: *const workflow.Workflow, images: *const std
             const svc = wf.shared[si];
             const simg = svc.container orelse continue;
             var text_w: std.Io.Writer.Allocating = .init(a);
-            try text_w.writer.print("{s}\x00{s}\x00{s}", .{ images.get(simg) orelse simg, svc.command.?, if (svc.path_abs) |p| workflow.keyPath(wf.root, p) else "" });
+            try text_w.writer.print("{s}\x00{s}\x00{s}", .{
+                images.get(simg) orelse simg,
+                svc.command.?,
+                if (svc.path_abs) |p| workflow.keyPath(wf.root, p) else "",
+            });
             for (svc.mounts) |m| try text_w.writer.print("\x00mount {s} {s}", .{ m.target, workflow.keyPath(wf.root, m.source_abs) });
             const text = text_w.written();
             try w.writer.print(" service {s} {s}", .{ svc.name, &sys.sha256Bytes(text) });
@@ -263,8 +298,23 @@ pub fn ruleExtras(a: Allocator, wf: *const workflow.Workflow, images: *const std
 }
 
 pub fn stopAsync(a: Allocator, podman: []const u8, name: []const u8, grace_s: u64, envp: *const process.Vec, devnull: sys.Fd) ?linux.pid_t {
-    const argv = process.Vec.init(a, &.{ podman, "stop", "--ignore", "--time", std.fmt.allocPrint(a, "{d}", .{grace_s}) catch return null, name }) catch return null;
+    const argv = process.Vec.init(a, &.{
+        podman,
+        "stop",
+        "--ignore",
+        "--time",
+        std.fmt.allocPrint(a, "{d}", .{grace_s}) catch return null,
+        name,
+    }) catch return null;
     const path = a.dupeZ(u8, podman) catch return null;
-    const spec: process.Spec = .{ .path = path.ptr, .argv = argv.items.ptr, .envp = envp.items.ptr, .cwd = "/", .stdin = devnull, .stdout = devnull, .stderr = devnull };
+    const spec: process.Spec = .{
+        .path = path.ptr,
+        .argv = argv.items.ptr,
+        .envp = envp.items.ptr,
+        .cwd = "/",
+        .stdin = devnull,
+        .stdout = devnull,
+        .stderr = devnull,
+    };
     return process.spawn(&spec) catch null;
 }

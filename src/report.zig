@@ -87,10 +87,21 @@ fn opt(w: *std.Io.Writer, v: anytype, comptime fmt: []const u8) !void {
 }
 
 pub fn writeTsv(w: *std.Io.Writer, rows: []const Attempt) !void {
-    try w.writeAll("rule\tattempt\tstatus\twall_s\tcpu_s\tcpu_efficiency\tthreads\tmemory_mib\tpeak_mib\tmax_rss_mib\tpeak_per_request\toom_kills\tlimit_events\twaited_s\twait_reason\tcpu_stall\tmemory_stall\tio_stall\tidle\treason\tstep\tsample\tcategory\ttool\n");
+    try w.writeAll(
+        "rule\tattempt\tstatus\twall_s\tcpu_s\tcpu_efficiency\tthreads\tmemory_mib\tpeak_mib\tmax_rss_mib\tpeak_per_request\toom_kills\tlimit_events\twaited_s\twait_reason\tcpu_stall\tmemory_stall\tio_stall\tidle\treason\tstep\tsample\tcategory\ttool\n",
+    );
     for (rows) |a| {
         const r = Row.of(a);
-        try w.print("{s}\t{d}\t{s}\t{d:.3}\t{d:.3}\t{d:.4}\t{d:.0}\t{d:.0}\t", .{ r.rule, r.attempt, r.status, r.wall_s, r.cpu_s, r.cpu_efficiency, r.threads, r.memory_mib });
+        try w.print("{s}\t{d}\t{s}\t{d:.3}\t{d:.3}\t{d:.4}\t{d:.0}\t{d:.0}\t", .{
+            r.rule,
+            r.attempt,
+            r.status,
+            r.wall_s,
+            r.cpu_s,
+            r.cpu_efficiency,
+            r.threads,
+            r.memory_mib,
+        });
         try opt(w, r.peak_mib, "{d:.1}");
         try w.print("\t{d:.1}\t", .{r.max_rss_mib});
         try opt(w, r.peak_per_request, "{d:.4}");
@@ -176,7 +187,7 @@ pub fn writeSuggestions(w: *std.Io.Writer, l: *const model.Launch, format: Sugge
             try w.print("  {s}", .{s.note});
             if (guess) try w.writeAll("; the memory is a guess, half again the request it exceeded");
             if (s.at_thread_limit) try w.writeAll("; kept its threads busy, may use more");
-            if (s.runs < 3) try w.print("; from {d} {s}", .{ s.runs, if (s.runs == 1) "run" else "runs" });
+            if (s.runs < 3) try w.print("; from {d} {s}", .{ s.runs, units.plural(s.runs, "run", "runs") });
             try w.writeAll("\n");
         }
         for (list.items) |s| if (std.mem.eql(u8, s.used_basis, "engine_bound")) {
@@ -185,8 +196,24 @@ pub fn writeSuggestions(w: *std.Io.Writer, l: *const model.Launch, format: Sugge
         };
         return;
     }
-    try w.writeAll("step\truns\tthreads\tthreads_used\tsuggest_threads\tmemory_mib\tused_mib\tused_basis\tpeak_mib\tsuggest_mib\tnote\tat_thread_limit\n");
-    for (list.items) |s| try w.print("{s}\t{d}\t{d:.0}\t{d:.2}\t{d:.0}\t{d:.0}\t{d:.0}\t{s}\t{d:.0}\t{d:.0}\t{s}\t{}\n", .{ s.step, s.runs, s.threads, s.threads_used, s.suggest_threads, s.memory_mib, s.used_mib, s.used_basis, s.peak_mib, s.suggest_mib, s.note, s.at_thread_limit });
+    try w.writeAll(
+        "step\truns\tthreads\tthreads_used\tsuggest_threads\tmemory_mib\tused_mib\tused_basis\tpeak_mib\tsuggest_mib\tnote\tat_thread_limit\n",
+    );
+    for (list.items) |s|
+        try w.print("{s}\t{d}\t{d:.0}\t{d:.2}\t{d:.0}\t{d:.0}\t{d:.0}\t{s}\t{d:.0}\t{d:.0}\t{s}\t{}\n", .{
+            s.step,
+            s.runs,
+            s.threads,
+            s.threads_used,
+            s.suggest_threads,
+            s.memory_mib,
+            s.used_mib,
+            s.used_basis,
+            s.peak_mib,
+            s.suggest_mib,
+            s.note,
+            s.at_thread_limit,
+        });
 }
 
 // --- Comparing two launches ---
@@ -213,12 +240,19 @@ fn reserved(rows: []const Attempt) f64 {
 }
 
 fn budget(w: *std.Io.Writer, l: *const model.Launch) !void {
-    try w.print("{d:.0} {s}, ", .{ l.max_threads, if (l.max_threads == 1) "thread" else "threads" });
+    try w.print("{d:.0} {s}, ", .{ l.max_threads, units.plural(l.max_threads, "thread", "threads") });
     try units.size(w, l.max_memory_mib);
-    try w.print(", {d:.0} {s}", .{ l.max_jobs, if (l.max_jobs == 1) "job" else "jobs" });
+    try w.print(", {d:.0} {s}", .{ l.max_jobs, units.plural(l.max_jobs, "job", "jobs") });
 }
 
-pub fn writeCompare(gpa: Allocator, a: Allocator, w: *std.Io.Writer, was_dir: []const u8, now_dir: []const u8, unread: ?*std.ArrayList([]const u8)) !void {
+pub fn writeCompare(
+    gpa: Allocator,
+    a: Allocator,
+    w: *std.Io.Writer,
+    was_dir: []const u8,
+    now_dir: []const u8,
+    unread: ?*std.ArrayList([]const u8),
+) !void {
     var was = try model.load(gpa, a, was_dir);
     defer was.deinit();
     var now = try model.load(gpa, a, now_dir);
@@ -240,7 +274,10 @@ pub fn writeCompare(gpa: Allocator, a: Allocator, w: *std.Io.Writer, was_dir: []
     try w.print("  elapsed s               {d:>10.1} {d:>10.1}", .{ was.elapsed_s, now.elapsed_s });
     try change(w, was.elapsed_s, now.elapsed_s, 1, 0.1);
     if (budgets_differ) try w.writeAll("  budgets differ");
-    try w.print("\n  attempts                {d:>10} {d:>10}\n  thread-seconds reserved {d:>10.0} {d:>10.0}", .{ was.rows.len, now.rows.len, reserved(was.rows), reserved(now.rows) });
+    try w.print(
+        "\n  attempts                {d:>10} {d:>10}\n  thread-seconds reserved {d:>10.0} {d:>10.0}",
+        .{ was.rows.len, now.rows.len, reserved(was.rows), reserved(now.rows) },
+    );
     try change(w, reserved(was.rows), reserved(now.rows), 0, 1);
     try w.writeAll("\n\nper step (latest run of every rule)\n");
     var names: std.StringArrayHashMapUnmanaged(void) = .empty;
@@ -262,8 +299,14 @@ pub fn writeCompare(gpa: Allocator, a: Allocator, w: *std.Io.Writer, was_dir: []
         if (x.runs == 0 or y.runs == 0) {
             const ran = if (x.runs == 0) y else x;
             if (x.runs == 0) {
-                try w.print("  {s:>8} {d:>7.2}      -  {s:>8} {d:>7.0}      -  {s:>8} {d:>7.1}      -", .{ "-", ran.median_s, "-", ran.peak_mib, "-", ran.cpu_s });
-            } else try w.print("  {d:>8.2} {s:>7}      -  {d:>8.0} {s:>7}      -  {d:>8.1} {s:>7}      -", .{ ran.median_s, "-", ran.peak_mib, "-", ran.cpu_s, "-" });
+                try w.print(
+                    "  {s:>8} {d:>7.2}      -  {s:>8} {d:>7.0}      -  {s:>8} {d:>7.1}      -",
+                    .{ "-", ran.median_s, "-", ran.peak_mib, "-", ran.cpu_s },
+                );
+            } else try w.print(
+                "  {d:>8.2} {s:>7}      -  {d:>8.0} {s:>7}      -  {d:>8.1} {s:>7}      -",
+                .{ ran.median_s, "-", ran.peak_mib, "-", ran.cpu_s, "-" },
+            );
             try w.print("  no completed run in the {s}\n", .{if (x.runs == 0) "baseline" else "launch"});
             continue;
         }
@@ -278,7 +321,9 @@ pub fn writeCompare(gpa: Allocator, a: Allocator, w: *std.Io.Writer, was_dir: []
         const noise = @max(spread(x) orelse 0, spread(y) orelse 0);
         if (noise > 0 and x.median_s >= 0.1 and @abs(y.median_s / x.median_s - 1) < noise) try w.writeAll("  wall time within its runs' spread");
         if (x.threads != y.threads) try w.print("  threads {d} against {d}", .{ x.threads, y.threads });
-        if (y.reused == y.runs) try w.writeAll("  reused in the launch") else if (y.reused > 0) try w.print("  {d} reused in the launch", .{y.reused});
+        if (y.reused == y.runs)
+            try w.writeAll("  reused in the launch")
+        else if (y.reused > 0) try w.print("  {d} reused in the launch", .{y.reused});
         try w.writeAll("\n");
     }
 }
@@ -292,7 +337,11 @@ pub fn writeBottlenecks(gpa: Allocator, a: Allocator, w: *std.Io.Writer, launch_
 
     try w.print("launch {s}: ", .{l.id});
     try units.duration(w, l.elapsed_s);
-    try w.print(" elapsed; {d} {s} in this launch, {d:.0} thread-seconds reserved\n", .{ l.rows.len, if (l.rows.len == 1) "attempt" else "attempts", reserved(l.rows) });
+    try w.print(" elapsed; {d} {s} in this launch, {d:.0} thread-seconds reserved\n", .{
+        l.rows.len,
+        units.plural(l.rows.len, "attempt", "attempts"),
+        reserved(l.rows),
+    });
     if (l.binding != null) {
         try writeVerdict(w, &l);
         try w.writeAll("\n");
@@ -304,7 +353,11 @@ pub fn writeBottlenecks(gpa: Allocator, a: Allocator, w: *std.Io.Writer, launch_
     }
     var idle: usize = 0;
     for (l.rows) |r| idle += @intFromBool(r.idle());
-    if (idle > 0) try w.print("note: {d} {s} used almost none of {s} requests while running (idle): such an attempt waited, or handed its work to a process outside its cgroup, so its counters size nothing\n", .{ idle, if (idle == 1) "attempt" else "attempts", if (idle == 1) "its" else "their" });
+    if (idle > 0)
+        try w.print(
+            "note: {d} {s} used almost none of {s} requests while running (idle): such an attempt waited, or handed its work to a process outside its cgroup, so its counters size nothing\n",
+            .{ idle, units.plural(idle, "attempt", "attempts"), units.plural(idle, "its", "their") },
+        );
 
     try writeLimits(w, &l);
     try writePath(a, w, &l);
@@ -405,11 +458,16 @@ pub fn writeVerdict(w: *std.Io.Writer, l: *const model.Launch) !void {
             if (cpu > 0 and cpu < 0.8 * b.work) {
                 try w.print("; they kept {d:.0}% of the threads they reserved busy", .{cpu / b.work * 100});
                 if (idlestStep(l)) |x| if (x.unused >= 0.1 * b.work) {
-                    try w.print(", least of all step {s}, which used {d:.1} of its {d:.0} threads at most", .{ x.step.name, x.step.cores, x.step.threads });
+                    try w.print(
+                        ", least of all step {s}, which used {d:.1} of its {d:.0} threads at most",
+                        .{ x.step.name, x.step.cores, x.step.threads },
+                    );
                 };
             }
         },
-        .engine => try w.writeAll("the engine's own CPU time; its rules are so short that recording and starting them takes about as long as running them"),
+        .engine => try w.writeAll(
+            "the engine's own CPU time; its rules are so short that recording and starting them takes about as long as running them",
+        ),
         .cpu, .memory, .jobs, .group => try w.writeAll("its work needs at that limit"),
     }
 }
@@ -454,7 +512,7 @@ fn writePath(a: Allocator, w: *std.Io.Writer, l: *const model.Launch) !void {
         }
         try w.writeAll("\n");
     }
-    try w.print("  {d} {s}: ", .{ l.path.len, if (l.path.len == 1) "rule" else "rules" });
+    try w.print("  {d} {s}: ", .{ l.path.len, units.plural(l.path.len, "rule", "rules") });
     try units.duration(w, l.path_ran_s);
     try w.writeAll(" of work, ");
     try units.duration(w, l.path_waited_s);
@@ -488,12 +546,16 @@ fn writeWaits(w: *std.Io.Writer, l: *const model.Launch) !void {
         for (l.waits.keys(), l.waits.values()) |k, s| if (s >= 0.05) {
             any = true;
             const avg = if (l.elapsed_s > 0) s / l.elapsed_s else 0;
-            if (avg < 0.05) try w.print("  {f}   <0.1 rules  ", .{units.field(k, 32)}) else try w.print("  {f} {d:>6.1} rules  ", .{ units.field(k, 32), avg });
+            if (avg < 0.05)
+                try w.print("  {f}   <0.1 rules  ", .{units.field(k, 32)})
+            else
+                try w.print("  {f} {d:>6.1} rules  ", .{ units.field(k, 32), avg });
             try units.right(w, 9, units.duration, .{s});
             try w.writeAll("\n");
         };
         if (!any) try w.writeAll("  none\n");
-        if (l.waits.get("starting")) |s| if (s >= 0.05) try w.writeAll("  starting: the budget had room; the engine was recording ended attempts and starting other rules\n");
+        if (l.waits.get("starting")) |s|
+            if (s >= 0.05) try w.writeAll("  starting: the budget had room; the engine was recording ended attempts and starting other rules\n");
     }
     if (l.groups.len == 0) return;
     try w.writeAll("\nresource groups (while their rules waited)\n");
@@ -506,9 +568,12 @@ fn writeWaits(w: *std.Io.Writer, l: *const model.Launch) !void {
             continue;
         };
         if (g.samples < 3) {
-            try w.print("{d} run {s} while they waited, too few to judge\n", .{ g.samples, if (g.samples == 1) "sample" else "samples" });
+            try w.print("{d} run {s} while they waited, too few to judge\n", .{ g.samples, units.plural(g.samples, "sample", "samples") });
         } else if (fit >= 0.25) {
-            try w.print("in {d:.0}% of {d} samples a waiting rule fitted the free threads and memory: a higher max would have started it earlier\n", .{ fit * 100, g.samples });
+            try w.print(
+                "in {d:.0}% of {d} samples a waiting rule fitted the free threads and memory: a higher max would have started it earlier\n",
+                .{ fit * 100, g.samples },
+            );
         } else try w.print("the budget was full in {d:.0}% of {d} samples: a higher max would not help much\n", .{ (1 - fit) * 100, g.samples });
     }
 }
@@ -536,7 +601,10 @@ fn writeSteps(w: *std.Io.Writer, l: *const model.Launch) !void {
             try w.print(" {s:>10} {s:>10}", .{ "-", "-" });
         } else {
             try units.right(w, 10, units.duration, .{s.median_s});
-            if (s.judged()) try w.print(" {d:>7.0}% {d:>8.0} ", .{ @min(s.efficiency() * 100, 100), s.threads }) else try w.print(" {s:>8} {d:>8.0} ", .{ "-", s.threads });
+            if (s.judged())
+                try w.print(" {d:>7.0}% {d:>8.0} ", .{ @min(s.efficiency() * 100, 100), s.threads })
+            else
+                try w.print(" {s:>8} {d:>8.0} ", .{ "-", s.threads });
             try units.right(w, 10, units.size, .{s.request_mib});
             try w.writeAll(" ");
             if (s.mostlyIdle()) try w.print("{s:>10} {s:>10}", .{ "-", "-" }) else {
@@ -546,12 +614,18 @@ fn writeSteps(w: *std.Io.Writer, l: *const model.Launch) !void {
             }
         }
         try w.writeAll(" ");
-        if (s.sizing.note == .none or s.sizing.note == .idle) try w.print("{s:>10}", .{"-"}) else try units.right(w, 10, units.size, .{s.sizing.memory_mib});
+        if (s.sizing.note == .none or s.sizing.note == .idle)
+            try w.print("{s:>10}", .{"-"})
+        else
+            try units.right(w, 10, units.size, .{s.sizing.memory_mib});
         try w.writeAll("  ");
         switch (s.sizing.note) {
             .idle => try w.print("idle: used almost none of its request ({d} of {d} runs); no sizing", .{ s.idle, s.runs }),
             .none => try w.writeAll(if (s.failed_attempts > 0) "no completed run" else "not run"),
-            .out_of_memory => try w.print("{d:.0} out-of-memory {s}: the suggestion is at least half again the request it exceeded", .{ s.oom_kills, if (s.oom_kills == 1) "kill" else "kills" }),
+            .out_of_memory => try w.print(
+                "{d:.0} out-of-memory {s}: the suggestion is at least half again the request it exceeded",
+                .{ s.oom_kills, units.plural(s.oom_kills, "kill", "kills") },
+            ),
             .measured => {
                 try w.writeAll(s.character());
                 if (s.request_mib > 2 * s.sizing.memory_mib and s.request_mib - s.sizing.memory_mib >= 256) {
@@ -559,10 +633,14 @@ fn writeSteps(w: *std.Io.Writer, l: *const model.Launch) !void {
                     try units.size(w, s.request_mib - s.sizing.memory_mib);
                     try w.writeAll(" more than the suggestion");
                 }
-                if (s.limit_events > 0 and s.peak_mib >= s.request_mib * 0.99 and s.used_mib < s.request_mib) try w.writeAll("; reached its request through page cache (reclaimed, not killed)");
+                if (s.limit_events > 0 and s.peak_mib >= s.request_mib * 0.99 and s.used_mib < s.request_mib)
+                    try w.writeAll("; reached its request through page cache (reclaimed, not killed)");
                 if (s.threads > 1 and s.cores < s.threads * 0.5) try w.print("; uses about {d:.1} of {d:.0} threads", .{ s.cores, s.threads });
                 if (s.sizing.at_thread_limit) {
-                    if (s.threads <= 1) try w.writeAll("; kept its thread busy") else try w.print("; kept all {d:.0} of its threads busy", .{s.threads});
+                    if (s.threads <= 1)
+                        try w.writeAll("; kept its thread busy")
+                    else
+                        try w.print("; kept all {d:.0} of its threads busy", .{s.threads});
                     try w.writeAll(": it may use more if given them");
                 }
             },
@@ -570,7 +648,9 @@ fn writeSteps(w: *std.Io.Writer, l: *const model.Launch) !void {
         if (s.reused > 0) try w.print("; {d} reused", .{s.reused});
         try w.writeAll("\n");
     }
-    try w.writeAll("  USED: the largest resident memory of one process, or the anonymous memory sampled in the cgroup for rules with shared inputs or containers\n");
+    try w.writeAll(
+        "  USED: the largest resident memory of one process, or the anonymous memory sampled in the cgroup for rules with shared inputs or containers\n",
+    );
     try w.writeAll("  PEAK: the memory charged to the rule's cgroup, page cache included; libraries already in memory count in USED only\n");
     for (l.steps) |s| if (s.used_bound) {
         try w.writeAll(bound_note);
@@ -639,7 +719,12 @@ fn writeShared(w: *std.Io.Writer, l: *const model.Launch) !void {
     try w.print("  {f}  TYPE     STARTS  USERS       LOAD       HELD     MEMORY       PEAK    SUGGEST\n", .{units.field("NAME", nw)});
     for (l.shared()) |s| {
         const peak: f64 = if (s.memory_peak) |p| @as(f64, @floatFromInt(p)) / 1048576.0 else 0;
-        try w.print("  {f}  {s:<8} {d:>6} {d:>6} ", .{ units.field(s.name, nw), if (s.service) "service" else "mapped", s.starts, s.users.items.len });
+        try w.print("  {f}  {s:<8} {d:>6} {d:>6} ", .{
+            units.field(s.name, nw),
+            if (s.service) "service" else "mapped",
+            s.starts,
+            s.users.items.len,
+        });
         try units.right(w, 10, units.duration, .{s.load_s});
         try w.writeAll(" ");
         try units.right(w, 10, units.duration, .{s.held_s});
@@ -859,7 +944,8 @@ fn tally(a: Allocator, list: *std.ArrayList(Tally), name: []const u8) !void {
 const WorkflowName = struct { name: []const u8 = "", version: []const u8 = "" };
 
 fn snapshotName(gpa: Allocator, a: Allocator, launch_dir: []const u8) !WorkflowName {
-    const bytes = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "workflow" })) catch |err| return if (err == error.OutOfMemory) err else .{};
+    const bytes = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch_dir, "workflow" })) catch |err|
+        return if (err == error.OutOfMemory) err else .{};
     defer gpa.free(bytes);
     const doc = toml.parseSlice(gpa, bytes, null) catch |err| return if (err == error.OutOfMemory) err else .{};
     defer toml.deinit(doc, gpa);
@@ -898,7 +984,15 @@ pub fn collectMethods(gpa: Allocator, a: Allocator, root: []const u8) !Methods {
         const tool = for (tools.items) |*t| {
             if (t.made(r)) break t;
         } else added: {
-            try tools.append(a, .{ .tool = r.tool, .version = null, .version_command = r.version_command, .container = r.container, .image = r.image, .steps = &.{}, .rules = 0 });
+            try tools.append(a, .{
+                .tool = r.tool,
+                .version = null,
+                .version_command = r.version_command,
+                .container = r.container,
+                .image = r.image,
+                .steps = &.{},
+                .rules = 0,
+            });
             break :added &tools.items[tools.items.len - 1];
         };
         try tool.add(a, r);
@@ -1058,7 +1152,10 @@ pub fn writeMethods(w: *std.Io.Writer, m: Methods) !void {
     if (unversioned > 0) {
         try w.writeAll("\n");
         try units.count(w, unversioned, "tool has", "tools have");
-        try w.print(" no version command: give {s} rules `version`, such as \"STAR --version\", and the next launch that runs them records it.\n", .{if (unversioned == 1) "its" else "their"});
+        try w.print(
+            " no version command: give {s} rules `version`, such as \"STAR --version\", and the next launch that runs them records it.\n",
+            .{units.plural(unversioned, "its", "their")},
+        );
     }
 }
 

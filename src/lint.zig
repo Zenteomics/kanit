@@ -10,6 +10,7 @@
 const std = @import("std");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
+const units = @import("units.zig");
 const graph = @import("graph.zig");
 const commands = @import("commands.zig");
 const Allocator = std.mem.Allocator;
@@ -46,7 +47,13 @@ pub fn notes(a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, mask
 
 const steps_max = 10;
 
-const Group = struct { rules: usize = 0, rule: []const u8 = "", path: []const u8 = "", writer: []const u8 = "", paths: std.StringHashMapUnmanaged(void) = .empty };
+const Group = struct {
+    rules: usize = 0,
+    rule: []const u8 = "",
+    path: []const u8 = "",
+    writer: []const u8 = "",
+    paths: std.StringHashMapUnmanaged(void) = .empty,
+};
 
 const Groups = struct {
     a: Allocator,
@@ -55,7 +62,12 @@ const Groups = struct {
 
     fn add(self: *Groups, wf: *const workflow.Workflow, i: usize, path: []const u8, writer: ?usize) !void {
         const gop = try self.map.getOrPut(self.a, wf.rules[i].labels.step);
-        if (!gop.found_existing) gop.value_ptr.* = .{ .rule = wf.rules[i].name, .path = workflow.keyPath(wf.root, path), .writer = if (writer) |p| wf.rules[p].name else "" };
+        if (!gop.found_existing)
+            gop.value_ptr.* = .{
+                .rule = wf.rules[i].name,
+                .path = workflow.keyPath(wf.root, path),
+                .writer = if (writer) |p| wf.rules[p].name else "",
+            };
         if (self.last != i) gop.value_ptr.rules += 1;
         self.last = i;
         try gop.value_ptr.paths.put(self.a, path, {});
@@ -72,19 +84,35 @@ pub fn undeclared(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const wo
     };
     for (files.map.keys(), files.map.values(), 0..) |step, v, k| {
         if (k == steps_max) {
-            try w.print("note: {d} more {s} undeclared paths too; kanit explain RULE lists them\n", .{ files.map.count() - k, if (files.map.count() - k == 1) "step names" else "steps name" });
+            try w.print(
+                "note: {d} more {s} undeclared paths too; kanit explain RULE lists them\n",
+                .{ files.map.count() - k, units.plural(files.map.count() - k, "step names", "steps name") },
+            );
             break;
         }
         try opening(w, step, v);
         if (v.paths.count() == 1)
-            try w.print(" {s}, which {s} not declare, so a change there reruns nothing; add it to input\n", .{ v.path, if (v.rules == 1) "it does" else "they do" })
+            try w.print(
+                " {s}, which {s} not declare, so a change there reruns nothing; add it to input\n",
+                .{ v.path, units.plural(v.rules, "it does", "they do") },
+            )
         else
-            try w.print(" {d} paths {s} not declare, such as {s}, so a change there reruns nothing; add them to input (kanit explain {s} lists them)\n", .{ v.paths.count(), if (v.rules == 1) "it does" else "they do", v.path, v.rule });
+            try w.print(
+                " {d} paths {s} not declare, such as {s}, so a change there reruns nothing; add them to input (kanit explain {s} lists them)\n",
+                .{ v.paths.count(), units.plural(v.rules, "it does", "they do"), v.path, v.rule },
+            );
     }
     for (outputs.map.keys(), outputs.map.values(), 0..) |step, v, k| {
-        if (k == steps_max) return w.print("note: {d} more {s} undeclared outputs of other rules too\n", .{ outputs.map.count() - k, if (outputs.map.count() - k == 1) "step names" else "steps name" });
+        if (k == steps_max)
+            return w.print("note: {d} more {s} undeclared outputs of other rules too\n", .{
+                outputs.map.count() - k,
+                units.plural(outputs.map.count() - k, "step names", "steps name"),
+            });
         try opening(w, step, v);
-        try w.print(" {s}, which rule {s} writes, without declaring it, so {s} can start before {s} ends; add it to input\n", .{ v.path, v.writer, v.rule, v.writer });
+        try w.print(
+            " {s}, which rule {s} writes, without declaring it, so {s} can start before {s} ends; add it to input\n",
+            .{ v.path, v.writer, v.rule, v.writer },
+        );
     }
 }
 
@@ -98,12 +126,19 @@ pub fn unquoted(a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, m
             if (written) |p| try lookFor(a, &found, wf, i, p, absolute.?);
     }
     for (found.map.keys(), found.map.values(), 0..) |step, v, k| {
-        if (k == steps_max) return w.print("note: {d} more {s} paths without quotes too\n", .{ found.map.count() - k, if (found.map.count() - k == 1) "step names" else "steps name" });
+        if (k == steps_max)
+            return w.print("note: {d} more {s} paths without quotes too\n", .{
+                found.map.count() - k,
+                units.plural(found.map.count() - k, "step names", "steps name"),
+            });
         try opening(w, step, v);
         if (v.paths.count() == 1)
             try w.print(" {s} without quotes, and the shell does not read that as one word; quote it, in a template with {{name:q}}\n", .{v.path})
         else
-            try w.print(" {d} paths without quotes, such as {s}, and the shell does not read that as one word; quote them, in a template with {{name:q}}\n", .{ v.paths.count(), v.path });
+            try w.print(
+                " {d} paths without quotes, such as {s}, and the shell does not read that as one word; quote them, in a template with {{name:q}}\n",
+                .{ v.paths.count(), v.path },
+            );
     }
 }
 
@@ -113,7 +148,10 @@ fn lookFor(a: Allocator, found: *Groups, wf: *const workflow.Workflow, i: usize,
 }
 
 fn opening(w: *std.Io.Writer, step: []const u8, v: Group) !void {
-    if (v.rules == 1) try w.print("note: the command of rule {s} names", .{v.rule}) else try w.print("note: the commands of {d} rules of step {s} name", .{ v.rules, step });
+    if (v.rules == 1)
+        try w.print("note: the command of rule {s} names", .{v.rule})
+    else
+        try w.print("note: the commands of {d} rules of step {s} name", .{ v.rules, step });
 }
 
 const earlier_prefix = "WORKZ_";
@@ -132,7 +170,10 @@ pub fn earlierNames(a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflo
         const by = r.first orelse continue;
         try w.print("note: {s} ", .{by});
         if (r.more > 0) try w.print("and {d} more read", .{r.more}) else try w.writeAll("reads");
-        try w.print(" {s}{s}, which kanit does not set; prepare the workflow again, or write KANIT_{s} in it and in its template\n", .{ earlier_prefix, name, name });
+        try w.print(
+            " {s}{s}, which kanit does not set; prepare the workflow again, or write KANIT_{s} in it and in its template\n",
+            .{ earlier_prefix, name, name },
+        );
     }
 }
 
@@ -179,7 +220,13 @@ pub fn missingInputs(gpa: Allocator, w: *std.Io.Writer, wf: *const workflow.Work
             } else try w.print("missing input of rule {s}: {s}\n", .{ r.name, written });
         }
     }
-    if (n > 0) try w.print("{d} missing {s}: create {s}, or fix the {s}\n", .{ n, if (n == 1) "input" else "inputs", if (n == 1) "it" else "them", if (n == 1) "path" else "paths" });
+    if (n > 0)
+        try w.print("{d} missing {s}: create {s}, or fix the {s}\n", .{
+            n,
+            units.plural(n, "input", "inputs"),
+            units.plural(n, "it", "them"),
+            units.plural(n, "path", "paths"),
+        });
     return n;
 }
 

@@ -1,11 +1,9 @@
-//! Interactive `watch` on a terminal. A header shows the launch's progress
-//! and its use of the budget, then a table of its steps; below it, one of
-//! five views: the table of rules, a timeline, the details of one rule, its
-//! output as it grows, or the keys. The rows use the run log's columns,
-//! tags, units and marks (`log.zig`), so the view and the log read alike.
+//! Interactive `watch` on a terminal. The rows use the run log's columns, tags,
+//! units and marks, so the view and the log read alike; `watch --once` writes
+//! the same view once as text.
+//!
 //! The terminal is put in raw mode on the alternate screen and restored on
-//! every exit; each refresh writes one frame in place. `snapshot` writes the
-//! same view once as text, for `watch --once` and a watch into a file.
+//! every exit.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -69,7 +67,13 @@ pub fn decode(in: []const u8, used: *usize) ?Key {
         'D' => .left,
         'H' => .home,
         'F' => .end,
-        '~' => if (std.mem.eql(u8, params, "5")) .page_up else if (std.mem.eql(u8, params, "6")) .page_down else if (std.mem.eql(u8, params, "1") or std.mem.eql(u8, params, "7")) .home else if (std.mem.eql(u8, params, "4") or std.mem.eql(u8, params, "8")) .end else null,
+        '~' => if (params.len != 1) null else switch (params[0]) {
+            '5' => .page_up,
+            '6' => .page_down,
+            '1', '7' => .home,
+            '4', '8' => .end,
+            else => null,
+        },
         else => null,
     };
 }
@@ -572,7 +576,11 @@ fn drawHeader(f: *Frame, t: *const Tracker, ui: *const Ui, end_ns: i128) !void {
         var l = f.begin();
         gaugeLabel(&l, "");
         l.sgr(yellow);
-        l.print("{d} {s} of events.jsonl could not be read and {s} left out", .{ t.unreadable_lines, if (one) "line" else "lines", if (one) "is" else "are" });
+        l.print("{d} {s} of events.jsonl could not be read and {s} left out", .{
+            t.unreadable_lines,
+            if (one) "line" else "lines",
+            if (one) "is" else "are",
+        });
         try f.put(&l);
     }
     if (t.final_error.len > 0) {
@@ -742,7 +750,8 @@ fn progressOf(a: Allocator, t: *const Tracker, now_ns: i128) !?log.Progress {
     const n = t.names orelse return null;
     if (n.steps.len == 0) return null;
     const steps = try a.alloc(log.StepProgress, n.steps.len);
-    for (steps, n.steps) |*st, ns| st.* = .{ .name = ns.name, .tool = ns.tool orelse "", .selected = 0, .done = 0, .failed = 0, .running = 0, .ended = false };
+    for (steps, n.steps) |*st, ns|
+        st.* = .{ .name = ns.name, .tool = ns.tool orelse "", .selected = 0, .done = 0, .failed = 0, .running = 0, .ended = false };
     var samples = false;
     for (t.rules.items) |r| {
         const k = r.step_index orelse continue;
@@ -795,7 +804,18 @@ fn drawSteps(a: Allocator, f: *Frame, t: *const Tracker, s: log.Style, room: usi
     return lines;
 }
 
-fn drawTable(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *const Ui, s: log.Style, list: []const usize, page: usize, now_ns: i128, live: bool) !void {
+fn drawTable(
+    gpa: Allocator,
+    a: Allocator,
+    f: *Frame,
+    t: *const Tracker,
+    ui: *const Ui,
+    s: log.Style,
+    list: []const usize,
+    page: usize,
+    now_ns: i128,
+    live: bool,
+) !void {
     var head: std.Io.Writer.Allocating = .init(a);
     try head.writer.writeAll(s.on(dim));
     try head.writer.writeAll("  ");
@@ -820,7 +840,18 @@ fn drawTable(gpa: Allocator, a: Allocator, f: *Frame, t: *const Tracker, ui: *co
     }
 }
 
-fn ruleRow(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, links: *const Links, s0: log.Style, ri: usize, selected: bool, now_ns: i128, live: bool) !void {
+fn ruleRow(
+    gpa: Allocator,
+    a: Allocator,
+    w: *std.Io.Writer,
+    t: *const Tracker,
+    links: *const Links,
+    s0: log.Style,
+    ri: usize,
+    selected: bool,
+    now_ns: i128,
+    live: bool,
+) !void {
     const r = &t.rules.items[ri];
     const st = badge(r.status);
     var s = s0;
@@ -845,7 +876,9 @@ fn figuresOf(r: *const RuleView, now_ns: i128) log.Figures {
     if (r.status == .waiting or r.status == .pending) return f;
     const active = r.status.active() or r.status == .retrying;
     if (r.started_ns > 0) {
-        if (active) f.took_s = units.seconds(now_ns - r.started_ns) else if (r.finished_ns > 0) f.took_s = r.wall_s orelse units.seconds(r.finished_ns - r.started_ns);
+        if (active)
+            f.took_s = units.seconds(now_ns - r.started_ns)
+        else if (r.finished_ns > 0) f.took_s = r.wall_s orelse units.seconds(r.finished_ns - r.started_ns);
     }
     if (r.memory_mib > 0 and r.started_ns > 0) f.request_mib = r.memory_mib;
     const mem: ?u64 = if (active) r.live_memory else r.memory_peak;
@@ -857,7 +890,17 @@ fn figuresOf(r: *const RuleView, now_ns: i128) log.Figures {
     return f;
 }
 
-fn note(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, links: *const Links, s: log.Style, r: *const RuleView, now_ns: i128, live: bool) !void {
+fn note(
+    gpa: Allocator,
+    a: Allocator,
+    w: *std.Io.Writer,
+    t: *const Tracker,
+    links: *const Links,
+    s: log.Style,
+    r: *const RuleView,
+    now_ns: i128,
+    live: bool,
+) !void {
     var buf: [32]u8 = undefined;
     switch (r.status) {
         .running => {
@@ -878,7 +921,10 @@ fn note(gpa: Allocator, a: Allocator, w: *std.Io.Writer, t: *const Tracker, link
             try w.print("{s}after {s}{s}", .{ s.on(dim), p, s.off() });
         },
         .blocked => {
-            if (t.cause(links, r.name)) |c| try w.print("after {s} {s}", .{ c.word, c.what }) else try w.writeAll("after a rule it needs did not complete");
+            if (t.cause(links, r.name)) |c|
+                try w.print("after {s} {s}", .{ c.word, c.what })
+            else
+                try w.writeAll("after a rule it needs did not complete");
         },
         .failed, .retrying => try w.print("{s}{s}{s}", .{ s.on(red), r.reason, s.off() }),
         .cancelled => try w.writeAll(if (std.mem.startsWith(u8, r.reason, "cancelled: ")) r.reason["cancelled: ".len..] else r.reason),
@@ -928,7 +974,16 @@ pub fn draw(gpa: Allocator, w: *std.Io.Writer, t: *const Tracker, ui: *Ui, cols:
     try f.finish();
 }
 
-pub fn snapshot(gpa: Allocator, w: *std.Io.Writer, t: *Tracker, links: *const Links, cols: usize, color: bool, marks: *const log.Marks, now_ns: i128) !void {
+pub fn snapshot(
+    gpa: Allocator,
+    w: *std.Io.Writer,
+    t: *Tracker,
+    links: *const Links,
+    cols: usize,
+    color: bool,
+    marks: *const log.Marks,
+    now_ns: i128,
+) !void {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -987,7 +1042,7 @@ fn drawTimeline(f: *Frame, t: *const Tracker, ui: *Ui, list: []const usize, page
         const selected = ui.selected != null and ui.selected.? == ri;
         l = f.begin();
         l.styled(if (selected) bold else "", if (selected) "> " else "  ");
-        l.sgr(if (selected) reverse else if (r.status == .pending) dim else if (r.status == .completed or r.status == .reused) "" else badge(r.status).tint);
+        l.sgr(if (selected) reverse else if (r.status.done()) "" else badge(r.status).tint);
         l.name(r.shown, name_w);
         l.sgr(reset);
         l.text(" ");
@@ -1144,7 +1199,11 @@ fn drawUseNow(gpa: Allocator, f: *Frame, ui: *const Ui, r: *const RuleView, live
     }
     const c = counters orelse return;
     var l = detail(f, "stalled");
-    l.print("cpu {s}, memory {s}, I/O {s}", .{ microseconds(&b[0], c.cpu_some_us), microseconds(&b[1], c.memory_some_us), microseconds(&b[2], c.io_some_us) });
+    l.print("cpu {s}, memory {s}, I/O {s}", .{
+        microseconds(&b[0], c.cpu_some_us),
+        microseconds(&b[1], c.memory_some_us),
+        microseconds(&b[2], c.io_some_us),
+    });
     try f.put(&l);
 }
 
@@ -1300,10 +1359,38 @@ fn drawFooter(f: *Frame, ui: *const Ui, now_ns: i128) !void {
     }
     const Hint = struct { key: []const u8, what: []const u8 };
     const listed: []const Hint = switch (ui.mode) {
-        .table => &.{ .{ .key = "q", .what = "quit" }, .{ .key = "?", .what = "keys" }, .{ .key = "enter", .what = "log" }, .{ .key = "i", .what = "details" }, .{ .key = "t", .what = "timeline" }, .{ .key = "S R X", .what = "stop retry cancel" }, .{ .key = "/", .what = "search" }, .{ .key = "s", .what = "sort" }, .{ .key = "a r w f d", .what = "filter" } },
-        .timeline => &.{ .{ .key = "q", .what = "back" }, .{ .key = "?", .what = "keys" }, .{ .key = "j k", .what = "move" }, .{ .key = "enter", .what = "log" }, .{ .key = "t", .what = "table" } },
-        .log => &.{ .{ .key = "q", .what = "back" }, .{ .key = "?", .what = "keys" }, .{ .key = "o", .what = "stdout/stderr" }, .{ .key = "j k", .what = "rule" } },
-        .details => &.{ .{ .key = "q", .what = "back" }, .{ .key = "?", .what = "keys" }, .{ .key = "j k", .what = "rule" }, .{ .key = "enter", .what = "log" }, .{ .key = "S", .what = "stop" }, .{ .key = "R", .what = "retry" } },
+        .table => &.{
+            .{ .key = "q", .what = "quit" },
+            .{ .key = "?", .what = "keys" },
+            .{ .key = "enter", .what = "log" },
+            .{ .key = "i", .what = "details" },
+            .{ .key = "t", .what = "timeline" },
+            .{ .key = "S R X", .what = "stop retry cancel" },
+            .{ .key = "/", .what = "search" },
+            .{ .key = "s", .what = "sort" },
+            .{ .key = "a r w f d", .what = "filter" },
+        },
+        .timeline => &.{
+            .{ .key = "q", .what = "back" },
+            .{ .key = "?", .what = "keys" },
+            .{ .key = "j k", .what = "move" },
+            .{ .key = "enter", .what = "log" },
+            .{ .key = "t", .what = "table" },
+        },
+        .log => &.{
+            .{ .key = "q", .what = "back" },
+            .{ .key = "?", .what = "keys" },
+            .{ .key = "o", .what = "stdout/stderr" },
+            .{ .key = "j k", .what = "rule" },
+        },
+        .details => &.{
+            .{ .key = "q", .what = "back" },
+            .{ .key = "?", .what = "keys" },
+            .{ .key = "j k", .what = "rule" },
+            .{ .key = "enter", .what = "log" },
+            .{ .key = "S", .what = "stop" },
+            .{ .key = "R", .what = "retry" },
+        },
         .help => &.{.{ .key = "q", .what = "back" }},
     };
     var sb: [128]u8 = undefined;
@@ -1397,7 +1484,7 @@ pub const Sampler = struct {
 fn send(gpa: Allocator, t: *const Tracker, ui: *Ui, act: Action) void {
     var buf: [512]u8 = undefined;
     const name = if (act.rule) |ri| t.rules.items[ri].name else "";
-    const line = (if (act.rule != null) std.fmt.bufPrint(&buf, "{s} {s}\n", .{ act.cmd, name }) else std.fmt.bufPrint(&buf, "{s}\n", .{act.cmd})) catch return;
+    const line = std.fmt.bufPrint(&buf, "{s}{s}{s}\n", .{ act.cmd, if (act.rule != null) " " else "", name }) catch return;
     var said: [200]u8 = undefined;
     const path = std.fs.path.join(gpa, &.{ std.fs.path.dirname(t.events_path).?, "control" }) catch return;
     defer gpa.free(path);

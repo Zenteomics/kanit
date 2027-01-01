@@ -1,12 +1,6 @@
-//! The summary of a launch, live or ended: its outcome and counts, a matrix
-//! of samples by steps or a list of steps, the rules that failed with their
-//! reasons, the rules those failures blocked, the slowest rules, where the
-//! records are, and the commands to type next. `kanit run` prints it when a
-//! launch ends and keeps it at the end of `launch.log`; `kanit status` prints
-//! it for any launch. It reads the launch's records only: the event stream
-//! (`tracker.zig`), the workflow snapshot for step and sample names and the
-//! graph, and `summary.json` once the launch has ended. Labels sit in the
-//! status-word column of the run log, so the summary lines up with it.
+//! The summary of a launch, live or ended: what came of it, what failed and
+//! why, and the commands to type next. `kanit run` prints it when a launch ends
+//! and `kanit status` at any time, from the launch's records only.
 const std = @import("std");
 const sys = @import("sys.zig");
 const records = @import("records.zig");
@@ -87,7 +81,11 @@ fn snapshot(gpa: Allocator, a: Allocator, launch_dir: []const u8, need_links: bo
         const command = r.version orelse continue;
         for (tools.items) |t| {
             if (std.mem.eql(u8, t.tool, tool)) break;
-        } else tools.append(a, .{ .tool = tool, .command = a.dupe(u8, command) catch return null, .container = if (r.container) |c| a.dupe(u8, c) catch return null else null }) catch return null;
+        } else tools.append(a, .{
+            .tool = tool,
+            .command = a.dupe(u8, command) catch return null,
+            .container = if (r.container) |c| a.dupe(u8, c) catch return null else null,
+        }) catch return null;
     }
     return .{ .names = n, .links = links, .tools = tools.items };
 }

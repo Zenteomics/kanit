@@ -1,17 +1,13 @@
 //! `kanit clean`: removes what earlier launches left behind in a working
-//! directory. It takes the run lock, so it never races a run. It removes
-//! containers labelled with the working directory, and with `--keep N` the
-//! launch directories older than the newest N, except a launch that holds
-//! the recorded attempt of a rule, whose logs belong to current outputs.
-//! With `--previous` it removes the earlier outputs that attempts moved
-//! into their `previous/` directories, in every launch. With
-//! `--intermediates` it removes the outputs the workflow marks
-//! `intermediate` once their rule and every rule reading them completed,
-//! and records each in the state, so later plans keep those rules done.
-//! The state records each removal before the file goes: a mark on a file that
-//! is still there reads as the file, while a file gone without its mark would
-//! make the next launch run its rule again. `--intermediates` also removes the
-//! `scratch/` of every completed attempt; a failed or stopped attempt keeps it.
+//! directory. It holds the run lock while it works, so it never races a run.
+//!
+//! What current results rest on stays: a launch folder that holds the recorded
+//! attempt of a rule is kept whatever its age, and the scratch of a failed or
+//! stopped attempt is kept for a look.
+//!
+//! Each removed intermediate is recorded in the state before its file goes. A
+//! mark on a file that is still there reads as the file, while a file gone
+//! without its mark would make the next launch run its rule again.
 const std = @import("std");
 const units = @import("units.zig");
 const linux = std.os.linux;
@@ -31,7 +27,21 @@ pub const Options = struct {
     dry_run: bool = false,
 };
 
-pub const Result = struct { containers: usize = 0, launches: usize = 0, bytes: u64 = 0, kept_for_records: usize = 0, kept_for_recovery: usize = 0, previous: usize = 0, previous_bytes: u64 = 0, intermediates: usize = 0, intermediate_bytes: u64 = 0, intermediates_kept: usize = 0, scratch: usize = 0, scratch_bytes: u64 = 0, failed: usize = 0 };
+pub const Result = struct {
+    containers: usize = 0,
+    launches: usize = 0,
+    bytes: u64 = 0,
+    kept_for_records: usize = 0,
+    kept_for_recovery: usize = 0,
+    previous: usize = 0,
+    previous_bytes: u64 = 0,
+    intermediates: usize = 0,
+    intermediate_bytes: u64 = 0,
+    intermediates_kept: usize = 0,
+    scratch: usize = 0,
+    scratch_bytes: u64 = 0,
+    failed: usize = 0,
+};
 
 fn openDir(gpa: Allocator, path: []const u8) !sys.Fd {
     const p = try sys.z(gpa, path);
@@ -46,7 +56,12 @@ pub fn removeAt(gpa: Allocator, parent: sys.Fd, name: [:0]const u8, dry: bool) !
         if (!dry) _ = try sys.check(linux.unlinkat(parent, name, 0));
         return st.size;
     }
-    const fd: sys.Fd = @intCast(try sys.check(linux.openat(parent, name, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true }, 0)));
+    const fd: sys.Fd = @intCast(try sys.check(linux.openat(parent, name, .{
+        .ACCMODE = .RDONLY,
+        .DIRECTORY = true,
+        .NOFOLLOW = true,
+        .CLOEXEC = true,
+    }, 0)));
     defer sys.close(fd);
     if (!dry) _ = linux.fchmod(fd, 0o700);
     var total: u64 = 0;
@@ -57,7 +72,15 @@ pub fn removeAt(gpa: Allocator, parent: sys.Fd, name: [:0]const u8, dry: bool) !
     return total;
 }
 
-pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*const workflow.Workflow, environ: *const std.process.Environ.Map, w: *std.Io.Writer) !Result {
+pub fn run(
+    gpa: Allocator,
+    a: Allocator,
+    root: []const u8,
+    opts: Options,
+    wf: ?*const workflow.Workflow,
+    environ: *const std.process.Environ.Map,
+    w: *std.Io.Writer,
+) !Result {
     var result: Result = .{};
     if (opts.dry_run) _ = try records.earlierDir(gpa, a, root) else try records.migrate(gpa, a, root);
     const rec = try records.recordsDir(a, root);
@@ -126,7 +149,43 @@ pub fn run(gpa: Allocator, a: Allocator, root: []const u8, opts: Options, wf: ?*
     return result;
 }
 
-fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []const u8, wf: ?*const workflow.Workflow, steps: []const []const u8, dry: bool, result: *Result, w: *std.Io.Writer) !void {
+const Readers = struct {
+    root: []const u8,
+    paths: std.StringHashMapUnmanaged(void) = .empty,
+    pending: std.StringHashMapUnmanaged([]const u8) = .empty,
+    shared: std.ArrayList([]const u8) = .empty,
+
+    fn add(r: *Readers, a: Allocator, wf: *const workflow.Workflow, st: *const state.State) !void {
+        for (wf.rules) |rule| for (rule.input_abs) |in| {
+            try r.paths.put(a, in, {});
+            if (!st.data.rules.map.contains(rule.name)) try r.pending.put(a, in, rule.name);
+        };
+        for (wf.shared) |s| if (s.path_abs) |p| try r.shared.append(a, p);
+    }
+
+    fn need(r: *const Readers, a: Allocator, path: []const u8) !?[]const u8 {
+        if (r.pending.get(path)) |rule| return try std.fmt.allocPrint(a, "rule {s} reads it and has not completed", .{rule});
+        var folder = std.fs.path.dirname(path);
+        while (folder) |f| : (folder = std.fs.path.dirname(f)) {
+            if (f.len < r.root.len) break;
+            if (r.paths.contains(f)) return "a rule reads the directory that holds it";
+        }
+        for (r.shared.items) |p| if (workflow.within(p, path)) return "a shared input maps it";
+        return null;
+    }
+};
+
+fn removeIntermediates(
+    gpa: Allocator,
+    a: Allocator,
+    rec: []const u8,
+    root: []const u8,
+    wf: ?*const workflow.Workflow,
+    steps: []const []const u8,
+    dry: bool,
+    result: *Result,
+    w: *std.Io.Writer,
+) !void {
     var st = try state.load(gpa, rec);
     defer st.deinit();
     var ids = state.Identities.initFor(gpa, &st);
@@ -145,20 +204,10 @@ fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []co
         };
     };
 
-    var reads: std.StringHashMapUnmanaged(void) = .empty;
-    var pending: std.StringHashMapUnmanaged([]const u8) = .empty;
-    var shared: std.ArrayList([]const u8) = .empty;
-    for (st.data.rules.map.values()) |e| for (e.input_ids) |in| try reads.put(a, in.path, {});
-    var flows: std.ArrayList(*const workflow.Workflow) = .empty;
-    if (wf) |f| try flows.append(a, f);
-    for (recorded.flows.values()) |*f| if (f.*) |*x| try flows.append(a, x);
-    for (flows.items) |f| {
-        for (f.rules) |q| for (q.input_abs) |in| {
-            try reads.put(a, in, {});
-            if (!st.data.rules.map.contains(q.name)) try pending.put(a, in, q.name);
-        };
-        for (f.shared) |sh| if (sh.path_abs) |sp| try shared.append(a, sp);
-    }
+    var readers: Readers = .{ .root = root };
+    for (st.data.rules.map.values()) |e| for (e.input_ids) |in| try readers.paths.put(a, in.path, {});
+    if (wf) |f| try readers.add(a, f, &st);
+    for (recorded.flows.values()) |*f| if (f.*) |*x| try readers.add(a, x, &st);
 
     const inside = try std.fmt.allocPrint(a, "{s}/", .{root});
     const records_dir = try std.fmt.allocPrint(a, "{s}/", .{rec});
@@ -175,19 +224,9 @@ fn removeIntermediates(gpa: Allocator, a: Allocator, rec: []const u8, root: []co
         var sx: linux.Statx = undefined;
         const zp = try a.dupeZ(u8, p);
         if (linux.errno(linux.statx(linux.AT.FDCWD, zp, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .SIZE = true }, &sx)) != .SUCCESS) continue;
-        const why: ?[]const u8 = why: {
-            if (sx.mode & 0o170000 != 0o100000) break :why "it is not a regular file";
-            if (pending.get(p)) |q| break :why try std.fmt.allocPrint(a, "rule {s} reads it and has not completed", .{q});
-            var dir = std.fs.path.dirname(p);
-            while (dir) |d| : (dir = std.fs.path.dirname(d)) {
-                if (d.len < root.len) break;
-                if (reads.contains(d)) break :why "a rule reads the directory that holds it";
-            }
-            for (shared.items) |sp| if (eql(u8, sp, p) or (std.mem.startsWith(u8, p, sp) and p[sp.len] == '/'))
-                break :why "a shared input maps it";
-            const now = (ids.get(p) catch break :why "it cannot be read") orelse continue;
-            if (!eql(u8, now, id)) break :why try std.fmt.allocPrint(a, "it changed after rule {s} wrote it", .{producer});
-            break :why null;
+        const why = if (sx.mode & 0o170000 != 0o100000) "it is not a regular file" else try readers.need(a, p) orelse changed: {
+            const now = (ids.get(p) catch break :changed "it cannot be read") orelse continue;
+            break :changed if (eql(u8, now, id)) null else try std.fmt.allocPrint(a, "it changed after rule {s} wrote it", .{producer});
         };
         if (why) |reason| {
             try w.print("kept {s}: {s}\n", .{ shown, reason });
@@ -227,13 +266,20 @@ const Recorded = struct {
 
     fn stepOf(self: *Recorded, a: Allocator, wf: ?*const workflow.Workflow, name: []const u8, attempt: []const u8) !?[]const u8 {
         if (wf) |f| if (f.ruleIndex(name)) |i| return f.rules[i].labels.step;
-        const launch = std.fs.path.dirname(std.fs.path.dirname(std.fs.path.dirname(attempt) orelse return null) orelse return null) orelse return null;
+        const launch = std.fs.path.dirname(
+            std.fs.path.dirname(std.fs.path.dirname(attempt) orelse return null) orelse return null,
+        ) orelse return null;
         const got = try self.flows.getOrPut(self.gpa, launch);
         if (!got.found_existing) {
             got.key_ptr.* = try a.dupe(u8, launch);
             var problem: workflow.Problem = .{};
             defer if (problem.message.len > 0) self.gpa.free(problem.message);
-            got.value_ptr.* = workflow.loadRecorded(self.gpa, try std.fs.path.join(a, &.{ launch, "workflow" }), self.root, &problem) catch |err| switch (err) {
+            got.value_ptr.* = workflow.loadRecorded(
+                self.gpa,
+                try std.fs.path.join(a, &.{ launch, "workflow" }),
+                self.root,
+                &problem,
+            ) catch |err| switch (err) {
                 error.OutOfMemory => return err,
                 else => null,
             };
@@ -296,11 +342,24 @@ fn removeScratch(gpa: Allocator, a: Allocator, rec: []const u8, dry: bool, resul
 fn completed(gpa: Allocator, a: Allocator, attempt: []const u8) bool {
     const text = sys.readFile(gpa, std.fs.path.join(a, &.{ attempt, "record.json" }) catch return false) catch return false;
     defer gpa.free(text);
-    const r = std.json.parseFromSliceLeaky(struct { status: []const u8 = "" }, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return false;
+    const r = std.json.parseFromSliceLeaky(
+        struct { status: []const u8 = "" },
+        a,
+        text,
+        .{ .ignore_unknown_fields = true, .allocate = .alloc_always },
+    ) catch return false;
     return std.mem.eql(u8, r.status, "completed");
 }
 
-fn removePrevious(gpa: Allocator, a: Allocator, rec: []const u8, pending: []const records.Pending, dry: bool, result: *Result, w: *std.Io.Writer) !void {
+fn removePrevious(
+    gpa: Allocator,
+    a: Allocator,
+    rec: []const u8,
+    pending: []const records.Pending,
+    dry: bool,
+    result: *Result,
+    w: *std.Io.Writer,
+) !void {
     const launches_fd = openDir(gpa, try std.fs.path.join(a, &.{ rec, "launches" })) catch return;
     defer sys.close(launches_fd);
     for (try records.launchNames(gpa, a, rec)) |launch| {
@@ -339,7 +398,12 @@ fn removePrevious(gpa: Allocator, a: Allocator, rec: []const u8, pending: []cons
         if (dirs == 0) continue;
         result.previous += dirs;
         result.previous_bytes += bytes;
-        try w.print("{s} previous/ of {d} {s} in launch {s}, ", .{ if (dry) "would remove" else "removed", dirs, if (dirs == 1) "attempt" else "attempts", launch });
+        try w.print("{s} previous/ of {d} {s} in launch {s}, ", .{
+            if (dry) "would remove" else "removed",
+            dirs,
+            units.plural(dirs, "attempt", "attempts"),
+            launch,
+        });
         try units.bytes(w, bytes);
         try w.writeAll("\n");
     }

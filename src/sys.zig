@@ -497,7 +497,10 @@ pub fn copyFile(gpa: Allocator, from: []const u8, to: []const u8, how: enum { wh
     defer gpa.free(final);
     const dir = try z(gpa, std.fs.path.dirname(to) orelse ".");
     defer gpa.free(dir);
-    const rc = if (how == .whole) linux.openat(linux.AT.FDCWD, dir, .{ .ACCMODE = .RDWR, .DIRECTORY = true, .TMPFILE = true, .CLOEXEC = true }, 0o600) else 0;
+    const rc = if (how == .whole)
+        linux.openat(linux.AT.FDCWD, dir, .{ .ACCMODE = .RDWR, .DIRECTORY = true, .TMPFILE = true, .CLOEXEC = true }, 0o600)
+    else
+        0;
     const unnamed = how == .whole and linux.errno(rc) == .SUCCESS;
     const named = if (how == .whole) try std.fmt.allocPrint(gpa, "{s}.tmp", .{to}) else try gpa.dupe(u8, to);
     defer gpa.free(named);
@@ -518,7 +521,10 @@ pub fn copyFile(gpa: Allocator, from: []const u8, to: []const u8, how: enum { wh
     }
     if (!std.meta.eql(was, try statFd(in))) return failedAt(from, error.ChangedWhileCopied);
     _ = try check(linux.fchmod(out, was.mode & 0o777));
-    const mtime: linux.timespec = .{ .sec = @intCast(@divFloor(was.mtime_ns, std.time.ns_per_s)), .nsec = @intCast(@mod(was.mtime_ns, std.time.ns_per_s)) };
+    const mtime: linux.timespec = .{
+        .sec = @intCast(@divFloor(was.mtime_ns, std.time.ns_per_s)),
+        .nsec = @intCast(@mod(was.mtime_ns, std.time.ns_per_s)),
+    };
     _ = try check(linux.futimens(out, &.{ mtime, mtime }));
     if (unnamed) {
         var name: [32]u8 = undefined;
@@ -603,7 +609,12 @@ pub fn byText(_: void, x: []const u8, y: []const u8) bool {
 pub fn dirNames(gpa: Allocator, a: Allocator, path: []const u8) !?[]const []const u8 {
     const p = try z(gpa, path);
     defer gpa.free(p);
-    const fd: Fd = @intCast(check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0)) catch |err| switch (err) {
+    const fd: Fd = @intCast(check(linux.openat(
+        linux.AT.FDCWD,
+        p,
+        .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true },
+        0,
+    )) catch |err| switch (err) {
         error.FileNotFound, error.NotDir => return null,
         else => return err,
     });
@@ -685,7 +696,9 @@ pub const TerminalSize = struct { cols: usize, rows: usize };
 
 pub fn terminalSize(fd: Fd) TerminalSize {
     var ws: std.posix.winsize = undefined;
-    if (linux.errno(linux.ioctl(fd, linux.T.IOCGWINSZ, @intFromPtr(&ws))) != .SUCCESS or ws.col == 0 or ws.row == 0) return .{ .cols = 80, .rows = 24 };
+    if (linux.errno(
+        linux.ioctl(fd, linux.T.IOCGWINSZ, @intFromPtr(&ws)),
+    ) != .SUCCESS or ws.col == 0 or ws.row == 0) return .{ .cols = 80, .rows = 24 };
     return .{ .cols = ws.col, .rows = ws.row };
 }
 

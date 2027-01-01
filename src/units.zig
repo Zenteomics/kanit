@@ -62,7 +62,7 @@ pub fn right(w: *std.Io.Writer, width: usize, comptime f: anytype, args: anytype
     try w.writeAll(text);
 }
 
-pub fn plural(n: usize, one: []const u8, many: []const u8) []const u8 {
+pub fn plural(n: anytype, one: []const u8, many: []const u8) []const u8 {
     return if (n == 1) one else many;
 }
 

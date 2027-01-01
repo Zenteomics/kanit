@@ -1,17 +1,15 @@
 //! The run log: one row of a table per event, on standard error and in each
-//! launch's `launch.log`. A row is the local time, the rules done, a status
-//! tag, the rule's tool, step and sample in columns as wide as the selected
-//! rules need (`names.zig`), its time, memory and cores, and a note; quoted
-//! output and hints that belong to a row follow it at the name column. A
-//! terminal leaves out the `START` rows, adds color, fits every line to the
-//! window and keeps a footer of the steps below the rows; off a terminal a
-//! heartbeat row carries the same progress every few minutes. `launch.log`
-//! keeps every row whole and without color. A fixed few marks are Unicode,
-//! with ASCII stand-ins outside a UTF-8 locale.
+//! launch's `launch.log`. Columns are as wide as the selected rules need, and
+//! the quoted output and hints of a row follow it at the name column.
 //!
-//! Lines are kept per sink and written once per engine pass, at most a tenth
-//! of a second after they were made; the footer is drawn from counts the
-//! engine keeps, so neither depends on the number of rules.
+//! A terminal gets color, rows cut to the window and a footer with the
+//! progress; anything else gets a progress row every few minutes. `launch.log`
+//! keeps every row whole and without color. The few Unicode marks have ASCII
+//! stand-ins outside a UTF-8 locale.
+//!
+//! Lines are written once per engine pass, at most a tenth of a second after
+//! they were made, and the footer is drawn from counts the engine keeps, so
+//! neither costs more with more rules.
 const std = @import("std");
 const sys = @import("sys.zig");
 const units = @import("units.zig");
@@ -381,7 +379,13 @@ pub fn quote(w: *Writer, s: Style, text: []const u8) !void {
     const room = if (s.cols > col + 4) s.cols - col - 4 else 0;
     const shown = if (s.cols == 0) text else units.cut(text, room);
     const whole = shown.len == text.len;
-    try w.print("{s}{s} {s}{s}{s}\n", .{ s.on("\x1b[2m"), s.marks.quote, if (whole) shown else std.mem.trimEnd(u8, shown, " "), if (whole) "" else s.marks.more, s.off() });
+    try w.print("{s}{s} {s}{s}{s}\n", .{
+        s.on("\x1b[2m"),
+        s.marks.quote,
+        if (whole) shown else std.mem.trimEnd(u8, shown, " "),
+        if (whole) "" else s.marks.more,
+        s.off(),
+    });
 }
 
 pub fn hint(w: *Writer, s: Style, command: []const u8, where: []const u8) !void {
@@ -546,7 +550,11 @@ pub fn header(w: *Writer, s: Style, h: Header) !void {
     for (h.steps, 0..) |st, k| {
         try w.splatByteAll(' ', indent);
         if (k == header_steps_max) {
-            try w.print("+{d} more {s}; kanit plan{s} lists them\n", .{ h.steps.len - k, units.plural(h.steps.len - k, "step", "steps"), h.arguments });
+            try w.print("+{d} more {s}; kanit plan{s} lists them\n", .{
+                h.steps.len - k,
+                units.plural(h.steps.len - k, "step", "steps"),
+                h.arguments,
+            });
             break;
         }
         if (tools) {
@@ -738,7 +746,7 @@ pub fn stepTable(w: *Writer, s: Style, p: Progress, indent: usize, room: usize, 
     if (hidden > 0) {
         var bw: Writer = .fixed(&buf);
         bw.splatByteAll(' ', indent) catch {};
-        bw.print("+{d} more {s}", .{ hidden, if (hidden == 1) "step" else "steps" }) catch {};
+        bw.print("+{d} more {s}", .{ hidden, units.plural(hidden, "step", "steps") }) catch {};
         if (hidden_done > 0) bw.print(", {d} done {s}{s}{s}", .{ hidden_done, s.on("\x1b[32m"), s.marks.ok, s.off() }) catch {};
         if (width) |cols| try clipped(w, s, bw.buffered(), cols) else try w.writeAll(bw.buffered());
         try w.writeAll("\n");

@@ -211,7 +211,16 @@ pub fn capture(a: Allocator, argv: []const []const u8, envp: *const Vec, devnull
     _ = try sys.check(linux.pipe2(&pipe, .{ .CLOEXEC = true }));
     defer sys.close(pipe[0]);
     const v = try Vec.init(a, argv);
-    const spec: Spec = .{ .path = (try a.dupeZ(u8, argv[0])).ptr, .argv = v.items.ptr, .envp = envp.items.ptr, .cwd = "/", .stdin = devnull, .stdout = pipe[1], .stderr = devnull, .new_group = false };
+    const spec: Spec = .{
+        .path = (try a.dupeZ(u8, argv[0])).ptr,
+        .argv = v.items.ptr,
+        .envp = envp.items.ptr,
+        .cwd = "/",
+        .stdin = devnull,
+        .stdout = pipe[1],
+        .stderr = devnull,
+        .new_group = false,
+    };
     const pid = spawn(&spec) catch |err| {
         sys.close(pipe[1]);
         return err;

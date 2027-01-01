@@ -1,18 +1,14 @@
-//! The run loop: admission, dispatch, reaping, timeouts, retries,
-//! cancellation, shared-input holders and records.
+//! The engine: it starts the rules that fit the budget, holds shared inputs for
+//! them, and records how each attempt ended.
 //!
-//! One thread waits in ppoll on a signalfd and the shared holders' pipes, with
-//! the nearest timeout as its deadline. Ready rules are tried by priority,
-//! then, when several are ready, by the estimated chain of work they head
-//! (the critical-path rank), then by the time they became ready, then by
-//! file order; every rule whose CPU, memory, group, shared-input and job
-//! requests fit starts.
+//! One thread waits for signals, for shared inputs to load and for the nearest
+//! deadline; the decisions are made in `schedule.zig`. A result counts once its
+//! record and the state's log are written, so a killed engine loses at most the
+//! attempts it had not recorded.
 //!
-//! Version commands run before the first rule, at most four at a time, and a
-//! container's answer recorded for the same image ID is reused, since an
-//! image's tools cannot change while its ID stays the same. The first
-//! interrupt stops the running rules, one within the next second is ignored,
-//! and a later one kills them.
+//! Version commands run before the first rule. A container's answer recorded
+//! for the same image ID is reused, since an image's tools cannot change while
+//! its ID stays the same.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -33,7 +29,6 @@ const plan = @import("plan.zig");
 const taking = @import("take.zig");
 const model = @import("model.zig");
 const html = @import("html.zig");
-const monitor = @import("monitor.zig");
 const units = @import("units.zig");
 const schedule = @import("schedule.zig");
 const Allocator = std.mem.Allocator;
@@ -220,7 +215,15 @@ const Guard = struct {
         errdefer sys.close(pipe[1]);
         const exe = try sys.childExe(a);
         const argv = try process.Vec.init(a, &.{ "kanit", "__guard" });
-        const spec: process.Spec = .{ .path = exe.ptr, .argv = argv.items.ptr, .envp = envp.items.ptr, .cwd = "/", .stdin = pipe[0], .stdout = devnull, .stderr = 2 };
+        const spec: process.Spec = .{
+            .path = exe.ptr,
+            .argv = argv.items.ptr,
+            .envp = envp.items.ptr,
+            .cwd = "/",
+            .stdin = pipe[0],
+            .stdout = devnull,
+            .stderr = 2,
+        };
         return .{ .pid = try process.spawn(&spec), .fd = pipe[1] };
     }
 
@@ -255,7 +258,15 @@ const Network = struct {
         errdefer sys.close(alive[1]);
         const exe = try sys.childExe(a);
         const argv = try process.Vec.init(a, &.{ "kanit", "__netns", try std.fmt.allocPrint(a, "{s}/cgroup.kill", .{run_cgroup}) });
-        const spec: process.Spec = .{ .path = exe.ptr, .argv = argv.items.ptr, .envp = envp.items.ptr, .cwd = "/", .stdin = alive[0], .stdout = pipe[1], .stderr = 2 };
+        const spec: process.Spec = .{
+            .path = exe.ptr,
+            .argv = argv.items.ptr,
+            .envp = envp.items.ptr,
+            .cwd = "/",
+            .stdin = alive[0],
+            .stdout = pipe[1],
+            .stderr = 2,
+        };
         const pid = process.spawn(&spec) catch |err| {
             sys.close(pipe[1]);
             return err;
@@ -493,7 +504,11 @@ const Engine = struct {
     }
 
     fn hintLogs(self: *Engine, i: usize, dir: []const u8) void {
-        const command = std.fmt.allocPrint(self.a, "kanit logs{s} {s}", .{ self.dir_option, naming.quoted(self.a, self.names.word[i]) catch return }) catch return;
+        const command = std.fmt.allocPrint(
+            self.a,
+            "kanit logs{s} {s}",
+            .{ self.dir_option, naming.quoted(self.a, self.names.word[i]) catch return },
+        ) catch return;
         var where: [4096]u8 = undefined;
         var latest: [4096]u8 = undefined;
         const real = std.fmt.bufPrint(&where, "{s}/", .{naming.shownPath(self.a, dir)}) catch "";
@@ -541,7 +556,17 @@ const Engine = struct {
         self.view_steps.ensureTotalCapacity(self.gpa, self.tally.steps.len) catch {};
         for (self.tally.steps, self.names.steps) |g, st| {
             if (g.selected == 0) continue;
-            self.view_steps.appendAssumeCapacity(.{ .name = st.name, .tool = st.tool orelse "", .selected = g.selected, .done = g.completed + g.reused, .failed = g.failed, .blocked = g.blocked, .stopped = g.cancelled + g.not_started, .running = g.running, .ended = g.ended() == g.selected });
+            self.view_steps.appendAssumeCapacity(.{
+                .name = st.name,
+                .tool = st.tool orelse "",
+                .selected = g.selected,
+                .done = g.completed + g.reused,
+                .failed = g.failed,
+                .blocked = g.blocked,
+                .stopped = g.cancelled + g.not_started,
+                .running = g.running,
+                .ended = g.ended() == g.selected,
+            });
         }
         self.view_running.clearRetainingCapacity();
         const now = sys.monoNs();
@@ -668,7 +693,10 @@ const Engine = struct {
         }
         for (causes.items) |c| {
             const w = self.log.text();
-            if (c.root) |r| w.print("after {s} {s}", .{ self.names.word[r], self.rootText(r) }) catch {} else w.writeAll("after a rule it needs did not complete") catch {};
+            if (c.root) |r|
+                w.print("after {s} {s}", .{ self.names.word[r], self.rootText(r) }) catch {}
+            else
+                w.writeAll("after a rule it needs did not complete") catch {};
             if (c.count > 1) {
                 w.writeAll(", with ") catch {};
                 logging.thousands(w, c.count - 1) catch {};
@@ -697,6 +725,45 @@ const Engine = struct {
         return false;
     }
 
+    fn keyOf(
+        self: *Engine,
+        a: Allocator,
+        ids: *state.Identities,
+        cut: *const state.Cutoff,
+        i: usize,
+        env_text: []const u8,
+        missing: *?[]const u8,
+    ) !?state.Key {
+        const keys: TaskKeys = .{ .tasks = self.tasks };
+        return state.ruleKey(a, ids, self.wf, self.g.parents[i], i, self.st, cut, keys, env_text, self.engine_id, self.extras[i], missing);
+    }
+
+    fn failInput(self: *Engine, i: usize, reason: []const u8, shown: []const u8) void {
+        self.setStatus(i, .failed);
+        self.tasks[i].reason = reason;
+        self.finished += 1;
+        self.settled(i);
+        self.events.emit("task_failed", .{ .rule = self.rule(i).name, .attempt = @as(?u32, null), .reason = reason });
+        self.log.text().writeAll(shown) catch {};
+        self.say(.failed, i, .{});
+        self.stopAfter(i);
+    }
+
+    fn reuse(self: *Engine, i: usize, e: state.Entry) !void {
+        if (!self.st.data.envs.map.contains(e.env)) {
+            const sa = self.st.allocator();
+            try self.st.data.envs.map.put(sa, try sa.dupe(u8, e.env), try sa.dupe(u8, self.env_text));
+            try self.pending_envs.append(self.gpa, e.env);
+            self.dirty = true;
+        }
+        self.setStatus(i, .reused);
+        self.finished += 1;
+        self.settled(i);
+        if (self.came.len == 0 or !self.came[i]) return self.events.emit("task_reused", .{ .rule = self.rule(i).name });
+        self.taken += 1;
+        self.events.emit("task_reused", .{ .rule = self.rule(i).name, .taken = true });
+    }
+
     fn mayRun(self: *Engine, i: usize, reused: usize) anyerror!bool {
         if (!self.planned[i]) return false;
         const r = self.rule(i);
@@ -706,7 +773,9 @@ const Engine = struct {
         }
         const e = self.st.data.rules.map.get(r.name) orelse return true;
         var missing: ?[]const u8 = null;
-        const key = (state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, try self.env.of(self.st, r), self.engine_id, self.extras[i], &missing) catch |err| return if (err == error.Unreadable) true else err) orelse return true;
+        const found = self.keyOf(self.a, self.ids, self.cut, i, try self.env.of(self.st, r), &missing) catch |err|
+            return if (err == error.Unreadable) true else err;
+        const key = found orelse return true;
         return try state.reuseCheck(self.gpa, self.ids, &e, &key) != .reuse or try self.neededAgain(i);
     }
 
@@ -714,50 +783,24 @@ const Engine = struct {
         const t = &self.tasks[i];
         const r = self.rule(i);
         var missing: ?[]const u8 = null;
-        var unreadable = false;
         const env_text = try self.env.of(self.st, r);
-        const key = state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, env_text, self.engine_id, self.extras[i], &missing) catch |err| switch (err) {
-            error.Unreadable => blk: {
-                unreadable = true;
-                break :blk null;
-            },
-            else => return err,
-        };
-        if (key == null) {
-            self.setStatus(i, .failed);
-            t.reason = if (unreadable) self.ids.problem else try std.fmt.allocPrint(self.a, "missing input {s}", .{missing.?});
-            self.finished += 1;
-            self.settled(i);
-            self.events.emit("task_failed", .{ .rule = r.name, .attempt = @as(?u32, null), .reason = t.reason });
-            const w = self.log.text();
-            if (unreadable) w.writeAll(t.reason) catch {} else w.print("missing input {s}", .{naming.shownPath(self.a, missing.?)}) catch {};
-            self.say(.failed, i, .{});
-            self.stopAfter(i);
-            return;
-        }
-        t.key = key.?;
+        const key = self.keyOf(self.a, self.ids, self.cut, i, env_text, &missing) catch |err|
+            return if (err == error.Unreadable) self.failInput(i, self.ids.problem, self.ids.problem) else err;
+        t.key = key orelse return self.failInput(
+            i,
+            try std.fmt.allocPrint(self.a, "missing input {s}", .{missing.?}),
+            try std.fmt.allocPrint(self.a, "missing input {s}", .{naming.shownPath(self.a, missing.?)}),
+        );
+        const forced = self.opts.forced(r.name);
         const rebuilds = self.rebuild.len > 0 and self.rebuild[i];
-        if (!rebuilds and (self.opts.check_reads or !self.opts.forced(r.name))) if (self.st.data.rules.map.get(r.name)) |e| {
-            if (try state.reuseCheck(self.gpa, self.ids, &e, &key.?) == .reuse and !try self.neededAgain(i)) if (self.opts.forced(r.name)) {
+        if (!rebuilds and (self.opts.check_reads or !forced)) if (self.st.data.rules.map.get(r.name)) |e| {
+            if (try state.reuseCheck(self.gpa, self.ids, &e, &key.?) == .reuse and !try self.neededAgain(i)) {
+                if (!forced) return self.reuse(i, e);
                 t.check = !try commands.anyChanged(&self.folders, self.a, self.wf, self.g, i, e.attempt, e.finished);
-            } else {
-                if (!self.st.data.envs.map.contains(e.env)) {
-                    const sa = self.st.allocator();
-                    try self.st.data.envs.map.put(sa, try sa.dupe(u8, e.env), try sa.dupe(u8, self.env_text));
-                    try self.pending_envs.append(self.gpa, e.env);
-                    self.dirty = true;
-                }
-                self.setStatus(i, .reused);
-                self.finished += 1;
-                self.settled(i);
-                if (self.came.len > 0 and self.came[i]) {
-                    self.taken += 1;
-                    self.events.emit("task_reused", .{ .rule = r.name, .taken = true });
-                } else self.events.emit("task_reused", .{ .rule = r.name });
-                return;
-            };
+            }
         };
-        if (!t.check and !std.mem.eql(u8, env_text, self.env_text)) t.key = try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, self.cut, TaskKeys{ .tasks = self.tasks }, self.env_text, self.engine_id, self.extras[i], &missing);
+        if (!t.check and !std.mem.eql(u8, env_text, self.env_text))
+            t.key = try self.keyOf(self.a, self.ids, self.cut, i, self.env_text, &missing);
         self.setStatus(i, .ready);
         self.listReady(i);
         self.ready_counter += 1;
@@ -785,8 +828,19 @@ const Engine = struct {
             if (largest == null or self.holders[hi].reserve_mib > self.holders[largest.?].reserve_mib) largest = hi;
         }
         if (!schedule.neverFits(self.budget, r.threads, mib)) return null;
-        const part: []const u8 = if (largest) |hi| std.fmt.allocPrint(self.a, ", {d} MiB of it for shared input {s}", .{ self.holders[hi].reserve_mib, self.wf.shared[hi].name }) catch "" else "";
-        return std.fmt.allocPrint(self.a, "it needs {d} {s} and {d} MiB{s}; the run allows {d} {s} and {d} MiB", .{ r.threads, units.plural(r.threads, "thread", "threads"), mib, part, self.budget.threads, units.plural(self.budget.threads, "thread", "threads"), self.budget.memory_mib }) catch "it needs more than the run allows";
+        const part: []const u8 = if (largest) |hi|
+            std.fmt.allocPrint(self.a, ", {d} MiB of it for shared input {s}", .{ self.holders[hi].reserve_mib, self.wf.shared[hi].name }) catch ""
+        else
+            "";
+        return std.fmt.allocPrint(self.a, "it needs {d} {s} and {d} MiB{s}; the run allows {d} {s} and {d} MiB", .{
+            r.threads,
+            units.plural(r.threads, "thread", "threads"),
+            mib,
+            part,
+            self.budget.threads,
+            units.plural(self.budget.threads, "thread", "threads"),
+            self.budget.memory_mib,
+        }) catch "it needs more than the run allows";
     }
 
     fn blocker(self: *Engine, i: usize) ?[]const u8 {
@@ -824,7 +878,13 @@ const Engine = struct {
         }
         t.wait_reason = reason;
         t.wait_since = sys.monoNs();
-        if (reason) |why| self.events.emit("task_waiting", .{ .rule = self.rule(i).name, .reason = why, .threads = self.rule(i).threads, .memory_mib = self.tasks[i].memory_mib });
+        if (reason) |why|
+            self.events.emit("task_waiting", .{
+                .rule = self.rule(i).name,
+                .reason = why,
+                .threads = self.rule(i).threads,
+                .memory_mib = self.tasks[i].memory_mib,
+            });
     }
 
     fn endWait(self: *Engine, i: usize) !void {
@@ -1150,7 +1210,14 @@ const Engine = struct {
         self.reading = null;
         self.restorePrevious(i, false) catch {};
         const t = &self.tasks[i];
-        if (schedule.retried(t.attempts, t.max_attempts, false, self.stopping, false, schedule.covers(self.rule(i).retry_on orelse self.opts.retry_on, null))) {
+        if (schedule.retried(
+            t.attempts,
+            t.max_attempts,
+            false,
+            self.stopping,
+            false,
+            schedule.covers(self.rule(i).retry_on orelse self.opts.retry_on, null),
+        )) {
             const r = self.rule(i);
             self.writeUnstartedRecord(i, t.attempts, .failed, reason);
             if (t.cg) |cg| cgroup.remove(self.gpa, cg) catch self.leftover_cgroups.append(self.gpa, cg.path) catch {};
@@ -1179,7 +1246,14 @@ const Engine = struct {
             .started = @as(?[]const u8, null),
             .finished = records.timeText(self.a, sys.realNs()) catch "",
             .wall_s = @as(f64, 0),
-            .request = .{ .threads = r.threads, .memory_mib = self.tasks[i].memory_mib, .reserved_mib = self.reservedOf(i), .groups = r.groups, .shared = r.shared, .container = r.container },
+            .request = .{
+                .threads = r.threads,
+                .memory_mib = self.tasks[i].memory_mib,
+                .reserved_mib = self.reservedOf(i),
+                .groups = r.groups,
+                .shared = r.shared,
+                .container = r.container,
+            },
             .labels = r.labels,
             .outputs = &[_]state.Output{},
             .key = if (t.key) |k| k.key else null,
@@ -1194,7 +1268,10 @@ const Engine = struct {
             if (first == null) first = err;
         };
         const err = first orelse return;
-        self.log.text().print("cannot put its earlier outputs back from {s}/previous: {s}", .{ naming.shownPath(self.a, self.tasks[i].dir), sys.errorText(err) }) catch {};
+        self.log.text().print(
+            "cannot put its earlier outputs back from {s}/previous: {s}",
+            .{ naming.shownPath(self.a, self.tasks[i].dir), sys.errorText(err) },
+        ) catch {};
         self.say(.warning, i, .{});
     }
 
@@ -1277,7 +1354,12 @@ const Engine = struct {
         for (r.links) |l| {
             const path = try std.fs.path.join(self.a, &.{ dir, l.name });
             if (try sys.lstat(self.gpa, path)) |id| {
-                if (id.mode & 0o170000 != 0o120000) return try std.fmt.allocPrint(self.a, "link {s} in workdir {s} would replace a file that is not a link", .{ l.name, r.workdir.? });
+                if (id.mode & 0o170000 != 0o120000)
+                    return try std.fmt.allocPrint(
+                        self.a,
+                        "link {s} in workdir {s} would replace a file that is not a link",
+                        .{ l.name, r.workdir.? },
+                    );
                 _ = try sys.check(linux.unlinkat(linux.AT.FDCWD, try self.a.dupeZ(u8, path), 0));
             }
             _ = sys.check(linux.symlinkat(try self.a.dupeZ(u8, l.target_abs), linux.AT.FDCWD, try self.a.dupeZ(u8, path))) catch |err|
@@ -1352,7 +1434,15 @@ const Engine = struct {
         var mib: u64 = 0;
         for (self.holders) |h| mib += h.mib;
         const argv = protectArgv(self.gpa, self.a, tree, mib, self.path_env) orelse return;
-        const spec: process.Spec = .{ .path = (self.a.dupeZ(u8, argv[0]) catch return).ptr, .argv = (process.Vec.init(self.a, argv) catch return).items.ptr, .envp = self.envp.items.ptr, .cwd = "/", .stdin = self.devnull, .stdout = self.devnull, .stderr = self.devnull };
+        const spec: process.Spec = .{
+            .path = (self.a.dupeZ(u8, argv[0]) catch return).ptr,
+            .argv = (process.Vec.init(self.a, argv) catch return).items.ptr,
+            .envp = self.envp.items.ptr,
+            .cwd = "/",
+            .stdin = self.devnull,
+            .stdout = self.devnull,
+            .stderr = self.devnull,
+        };
         const pid = process.spawn(&spec) catch return;
         self.protects.append(self.gpa, .{ .pid = pid, .mib = mib }) catch return self.helper(pid);
     }
@@ -1403,7 +1493,13 @@ const Engine = struct {
         h.pid = try process.spawn(&spec);
         h.pipe = pipe[0];
         h.st = .loading;
-        self.events.emit("shared_loading", .{ .name = s.name, .path = s.path, .bytes = h.bytes, .pid = h.pid, .cgroup = if (h.cg) |cg| cg.path else null });
+        self.events.emit("shared_loading", .{
+            .name = s.name,
+            .path = s.path,
+            .bytes = h.bytes,
+            .pid = h.pid,
+            .cgroup = if (h.cg) |cg| cg.path else null,
+        });
         self.log.text().writeAll("loading") catch {};
         self.log.emit(.shared, .{ .step = s.name }, .{ .request_mib = h.mib });
     }
@@ -1427,7 +1523,13 @@ const Engine = struct {
             h.cg = null;
         };
         if (self.tree) |tree| {
-            h.cg = try cgroup.create(self.gpa, self.a, tree, try std.fmt.allocPrint(self.a, "shared-{s}-{d}", .{ s.name, h.starts }), .{ .memory_bytes = h.mib * 1024 * 1024, .oom_group = true });
+            h.cg = try cgroup.create(
+                self.gpa,
+                self.a,
+                tree,
+                try std.fmt.allocPrint(self.a, "shared-{s}-{d}", .{ s.name, h.starts }),
+                .{ .memory_bytes = h.mib * 1024 * 1024, .oom_group = true },
+            );
             procs = try self.containers_cg.?.openProcs();
         }
         defer if (procs >= 0) sys.close(procs);
@@ -1475,7 +1577,14 @@ const Engine = struct {
         h.st = .loading;
         h.timed_out = false;
         h.ready_deadline = if (s.timeout_s) |t| sys.monoNs() + @as(i128, t) * std.time.ns_per_s else null;
-        self.events.emit("shared_loading", .{ .name = s.name, .container = name, .memory_mib = h.mib, .reserved_mib = h.reserve_mib, .pid = h.pid, .cgroup = if (h.cg) |cg| cg.path else null });
+        self.events.emit("shared_loading", .{
+            .name = s.name,
+            .container = name,
+            .memory_mib = h.mib,
+            .reserved_mib = h.reserve_mib,
+            .pid = h.pid,
+            .cgroup = if (h.cg) |cg| cg.path else null,
+        });
         self.log.text().writeAll("starting the service") catch {};
         self.log.emit(.shared, .{ .step = s.name }, .{ .request_mib = h.mib });
     }
@@ -1611,7 +1720,13 @@ const Engine = struct {
         }
         if (was == .stopping) {
             h.st = .idle;
-            self.events.emit("shared_released", .{ .name = s.name, .memory_peak = peak, .cpu_s = taskCpu(counters, reaped), .users = h.served, .held_s = secondsSince(h.started_ns) });
+            self.events.emit("shared_released", .{
+                .name = s.name,
+                .memory_peak = peak,
+                .cpu_s = taskCpu(counters, reaped),
+                .users = h.served,
+                .held_s = secondsSince(h.started_ns),
+            });
             h.served = 0;
             if (h.users > 0) try self.startHolderOrFail(hi);
             return;
@@ -1633,7 +1748,14 @@ const Engine = struct {
                 try std.fmt.allocPrint(self.a, "killed by signal {d} {s}: {s}", .{ reaped.signal() orelse 0, when, last });
         }
         if (lost) {
-            self.events.emit("shared_released", .{ .name = s.name, .memory_peak = peak, .cpu_s = taskCpu(counters, reaped), .users = h.served, .held_s = secondsSince(h.started_ns), .reason = why });
+            self.events.emit("shared_released", .{
+                .name = s.name,
+                .memory_peak = peak,
+                .cpu_s = taskCpu(counters, reaped),
+                .users = h.served,
+                .held_s = secondsSince(h.started_ns),
+                .reason = why,
+            });
             h.served = 0;
             self.log.text().print("ended early, loads again for the next rule: {s}", .{why}) catch {};
             self.log.emit(.shared, .{ .step = s.name }, .{});
@@ -1828,7 +1950,14 @@ const Engine = struct {
                 .engine_maxrss_kib = t.engine_rss_kib,
             },
             .cgroup = x.counters,
-            .request = .{ .threads = r.threads, .memory_mib = t.memory_mib, .reserved_mib = self.reservedOf(i), .groups = r.groups, .shared = r.shared, .container = r.container },
+            .request = .{
+                .threads = r.threads,
+                .memory_mib = t.memory_mib,
+                .reserved_mib = self.reservedOf(i),
+                .groups = r.groups,
+                .shared = r.shared,
+                .container = r.container,
+            },
             .image = if (r.container) |img| self.images.get(img) else null,
             .image_digests = if (r.container) |img| self.image_digests.get(img) else null,
             .version = r.version,
@@ -1907,7 +2036,8 @@ const Engine = struct {
         var quoted = false;
         if (block == .stderr) quoted = self.quoteStderr(t.dir, 3);
         if (self.quoteDiagnostics(t.dir, t.diagnostics)) quoted = true;
-        if (block == .memory) self.log.hintLine(std.fmt.allocPrint(self.a, "raise its memory, or see kanit report{s} --suggest", .{self.dir_option}) catch "", "", "");
+        if (block == .memory)
+            self.log.hintLine(std.fmt.allocPrint(self.a, "raise its memory, or see kanit report{s} --suggest", .{self.dir_option}) catch "", "", "");
         if (quoted) self.hintLogs(i, t.dir);
         self.stopAfter(i);
     }
@@ -2164,7 +2294,10 @@ const Engine = struct {
 
     fn stopDetail(self: *Engine, w: *std.Io.Writer, reason: []const u8) void {
         if (std.mem.eql(u8, reason, after_failure)) {
-            if (self.stop_cause) |c| w.print("stopped after {s} failed", .{self.names.word[c]}) catch {} else w.writeAll("stopped after a failure") catch {};
+            if (self.stop_cause) |c|
+                w.print("stopped after {s} failed", .{self.names.word[c]}) catch {}
+            else
+                w.writeAll("stopped after a failure") catch {};
         } else if (std.mem.eql(u8, reason, after_interrupt)) {
             w.writeAll("stopped by an interrupt") catch {};
         } else w.writeAll(reason) catch {};
@@ -2325,7 +2458,10 @@ const Engine = struct {
         const path = self.page_path orelse return;
         const t0 = sys.monoNs();
         writePage(self.gpa, path, self.launch_dir, .{ .wf = self.wf, .g = self.g }) catch |err| {
-            self.log.text().print("cannot write {s} ({s}); the page stops updating", .{ naming.shownPath(self.a, path), sys.errorText(err) }) catch {};
+            self.log.text().print(
+                "cannot write {s} ({s}); the page stops updating",
+                .{ naming.shownPath(self.a, path), sys.errorText(err) },
+            ) catch {};
             self.log.emit(.warning, .{}, .{});
             self.page_path = null;
             return;
@@ -2546,7 +2682,15 @@ const Engine = struct {
                 id,                                 "-c",
                 v.command,
             });
-            spec = .{ .path = (try self.a.dupeZ(u8, self.podman.?)).ptr, .argv = argv.items.ptr, .envp = self.envp.items.ptr, .cwd = "/", .stdin = self.devnull, .stdout = fd, .stderr = fd };
+            spec = .{
+                .path = (try self.a.dupeZ(u8, self.podman.?)).ptr,
+                .argv = argv.items.ptr,
+                .envp = self.envp.items.ptr,
+                .cwd = "/",
+                .stdin = self.devnull,
+                .stdout = fd,
+                .stderr = fd,
+            };
         } else {
             const argv = try process.Vec.init(self.a, &.{ "bash", "-c", v.command });
             spec = .{
@@ -2585,7 +2729,14 @@ const Engine = struct {
             process.signalPid(v.pid, .KILL);
             v.stopped = true;
         };
-        const Entry = struct { command: []const u8, container: ?[]const u8, image: ?[]const u8, status: []const u8, exit_code: ?u32, output: []const u8 };
+        const Entry = struct {
+            command: []const u8,
+            container: ?[]const u8,
+            image: ?[]const u8,
+            status: []const u8,
+            exit_code: ?u32,
+            output: []const u8,
+        };
         var entries: std.ArrayList(Entry) = .empty;
         for (self.versions.items) |v| {
             const head = try sys.readHead(self.gpa, v.file, version_output_max);
@@ -2599,7 +2750,11 @@ const Engine = struct {
                 .output = try sys.utf8Text(self.a, try self.a.dupe(u8, std.mem.trim(u8, head, " \t\r\n"))),
             });
         }
-        try records.writeJson(self.gpa, try std.fs.path.join(self.a, &.{ self.launch_dir, "versions.json" }), .{ .v = records.record_version, .commands = entries.items });
+        try records.writeJson(
+            self.gpa,
+            try std.fs.path.join(self.a, &.{ self.launch_dir, "versions.json" }),
+            .{ .v = records.record_version, .commands = entries.items },
+        );
     }
 
     fn keeperEnded(self: *Engine, rp: process.Reaped) bool {
@@ -2690,7 +2845,9 @@ const Engine = struct {
             },
             .stop => {
                 self.signalled_at = now;
-                self.events.emit("cancel_requested", .{ .signal = if (process.has(seen, .INT)) "SIGINT" else if (process.has(seen, .TERM)) "SIGTERM" else "SIGHUP" });
+                self.events.emit("cancel_requested", .{
+                    .signal = if (process.has(seen, .INT)) "SIGINT" else if (process.has(seen, .TERM)) "SIGTERM" else "SIGHUP",
+                });
                 if (self.interrupted) {
                     self.log.text().writeAll("interrupted: the launch is already stopping; interrupt again to kill") catch {};
                     self.log.emit(.control, .{}, .{});
@@ -2804,7 +2961,10 @@ const Engine = struct {
     fn openControl(self: *Engine) !void {
         self.control_path = try std.fs.path.join(self.a, &.{ self.launch_dir, "control" });
         const file = sys.openWrite(self.gpa, self.control_path, .append) catch |err| {
-            std.debug.print("kanit: cannot create {s} ({s}); `kanit control` will not reach this launch\n", .{ self.control_path, sys.errorText(err) });
+            std.debug.print(
+                "kanit: cannot create {s} ({s}); `kanit control` will not reach this launch\n",
+                .{ self.control_path, sys.errorText(err) },
+            );
             return;
         };
         sys.close(file);
@@ -2862,7 +3022,7 @@ const Engine = struct {
             const ran_with = t.key orelse continue;
             _ = scratch.reset(.retain_capacity);
             var missing: ?[]const u8 = null;
-            const now = state.ruleKey(scratch.allocator(), &ids, self.wf, self.g.parents[i], i, self.st, &cut, TaskKeys{ .tasks = self.tasks }, self.env_text, self.engine_id, self.extras[i], &missing) catch |err|
+            const now = self.keyOf(scratch.allocator(), &ids, &cut, i, self.env_text, &missing) catch |err|
                 if (err == error.Unreadable) null else return err;
             if (now) |k| if (std.mem.eql(u8, k.inputs, ran_with.inputs)) continue;
             self.fatal = try std.fmt.allocPrint(self.a, "inputs of rule {s} changed during the run", .{r.name});
@@ -2877,7 +3037,10 @@ const Engine = struct {
     fn concludeReads(self: *Engine) !void {
         const watch = self.reads orelse return;
         if (watch.unwatched > 0) {
-            self.log.text().print("--check-reads could not watch {d} director{s} (permissions, or fs.inotify.max_user_watches); reads there went unseen", .{ watch.unwatched, if (watch.unwatched == 1) "y" else "ies" }) catch {};
+            self.log.text().print(
+                "--check-reads could not watch {d} director{s} (permissions, or fs.inotify.max_user_watches); reads there went unseen",
+                .{ watch.unwatched, units.plural(watch.unwatched, "y", "ies") },
+            ) catch {};
             self.log.emit(.warning, .{}, .{});
         }
         if (watch.overflowed) {
@@ -2885,7 +3048,11 @@ const Engine = struct {
             self.log.emit(.warning, .{}, .{});
         }
         if (self.undeclared > 0 and self.fatal == null)
-            self.fatal = try std.fmt.allocPrint(self.a, "--check-reads found {d} undeclared read{s}", .{ self.undeclared, if (self.undeclared == 1) "" else "s" });
+            self.fatal = try std.fmt.allocPrint(
+                self.a,
+                "--check-reads found {d} undeclared read{s}",
+                .{ self.undeclared, units.plural(self.undeclared, "", "s") },
+            );
     }
 
     fn loop(self: *Engine) !void {
@@ -2906,8 +3073,17 @@ const Engine = struct {
                 if (idle_passes >= 2) {
                     self.fatal = "ready rules cannot fit the budget";
                     for (self.tasks, 0..) |t, i| if (t.status == .ready) if (self.blocker(i)) |why| {
-                        self.fatal = try std.fmt.allocPrint(self.a, "rule {s} cannot start: it waits for {s} with nothing running", .{ self.rule(i).name, why });
-                        if (std.mem.eql(u8, why, "disk")) self.fatal = try std.fmt.allocPrint(self.a, "rule {s} cannot start: it waits for disk with nothing running: {d} MiB free in the working directory, with a floor of {d} MiB and a disk request of {d} MiB", .{ self.rule(i).name, self.disk_free_mib, self.disk_floor_mib orelse 0, self.rule(i).disk_mib });
+                        self.fatal = try std.fmt.allocPrint(
+                            self.a,
+                            "rule {s} cannot start: it waits for {s} with nothing running",
+                            .{ self.rule(i).name, why },
+                        );
+                        if (std.mem.eql(u8, why, "disk"))
+                            self.fatal = try std.fmt.allocPrint(
+                                self.a,
+                                "rule {s} cannot start: it waits for disk with nothing running: {d} MiB free in the working directory, with a floor of {d} MiB and a disk request of {d} MiB",
+                                .{ self.rule(i).name, self.disk_free_mib, self.disk_floor_mib orelse 0, self.rule(i).disk_mib },
+                            );
                         break;
                     };
                     if (self.running() == 0) break;
@@ -2919,7 +3095,8 @@ const Engine = struct {
             var fds: std.ArrayList(linux.pollfd) = .empty;
             defer fds.deinit(self.gpa);
             try fds.append(self.gpa, .{ .fd = self.sigfd, .events = linux.POLL.IN, .revents = 0 });
-            for (self.holders) |h| if (h.st == .loading and h.pipe >= 0) try fds.append(self.gpa, .{ .fd = h.pipe, .events = linux.POLL.IN, .revents = 0 });
+            for (self.holders) |h|
+                if (h.st == .loading and h.pipe >= 0) try fds.append(self.gpa, .{ .fd = h.pipe, .events = linux.POLL.IN, .revents = 0 });
             if (self.control_watch >= 0) try fds.append(self.gpa, .{ .fd = self.control_watch, .events = linux.POLL.IN, .revents = 0 });
             if (self.reads) |w| try fds.append(self.gpa, .{ .fd = w.fd, .events = linux.POLL.IN, .revents = 0 });
             process.wait(fds.items, self.nextDeadline());
@@ -2952,7 +3129,15 @@ fn putBack(gpa: Allocator, kept: []const u8, path: []const u8) !void {
     try sys.rename(gpa, kept, path);
 }
 
-fn recoverPrevious(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, rec: []const u8, current: []const u8, ids: *state.Identities, events: *records.Events) !void {
+fn recoverPrevious(
+    gpa: Allocator,
+    a: Allocator,
+    wf: *const workflow.Workflow,
+    rec: []const u8,
+    current: []const u8,
+    ids: *state.Identities,
+    events: *records.Events,
+) !void {
     var first: ?anyerror = null;
     for (try records.pendingAttempts(gpa, a, rec, current)) |p| {
         const name = p.rule;
@@ -2967,7 +3152,16 @@ fn recoverPrevious(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, r
     if (first) |err| return err;
 }
 
-fn recoverOutput(gpa: Allocator, a: Allocator, dir: []const u8, rule: []const u8, n: usize, o: []const u8, written: []const u8, events: *records.Events) !void {
+fn recoverOutput(
+    gpa: Allocator,
+    a: Allocator,
+    dir: []const u8,
+    rule: []const u8,
+    n: usize,
+    o: []const u8,
+    written: []const u8,
+    events: *records.Events,
+) !void {
     const file = try std.fmt.allocPrint(a, "{d}-{s}", .{ n, std.fs.path.basename(o) });
     const prev = try std.fs.path.join(a, &.{ dir, "previous", file });
     const kept = (try sys.lstat(gpa, prev)) orelse return;
@@ -2980,7 +3174,15 @@ fn recoverOutput(gpa: Allocator, a: Allocator, dir: []const u8, rule: []const u8
     events.emit("output_restored", .{ .rule = rule, .path = written, .moved_from = prev, .bytes = kept.size });
 }
 
-fn takeResults(decide: *plan.Context, mask: []const bool, from: []const u8, launch_dir: []const u8, opts: Options, events: *records.Events, why: *[]const u8) ![]const bool {
+fn takeResults(
+    decide: *plan.Context,
+    mask: []const bool,
+    from: []const u8,
+    launch_dir: []const u8,
+    opts: Options,
+    events: *records.Events,
+    why: *[]const u8,
+) ![]const bool {
     const gpa = decide.gpa;
     const a = decide.a;
     const began = sys.monoNs();
@@ -3001,14 +3203,31 @@ fn takeResults(decide: *plan.Context, mask: []const bool, from: []const u8, laun
         return err;
     };
     const space = try sys.space(gpa, decide.wf.root);
-    const t = taking.carry(decide, src, &choice, launch_dir, opts.min_free_disk_mib orelse schedule.diskFloor(space.total_mib), why) catch |err| switch (err) {
+    const t = taking.carry(
+        decide,
+        src,
+        &choice,
+        launch_dir,
+        opts.min_free_disk_mib orelse schedule.diskFloor(space.total_mib),
+        why,
+    ) catch |err| switch (err) {
         error.OutOfMemory, error.Refused, error.Unreadable => return err,
         else => {
             why.* = try std.fmt.allocPrint(a, "{s}: {s}", .{ sys.failedPath(err) orelse from, sys.errorText(err) });
             return error.Refused;
         },
     };
-    events.emit("results_taken", .{ .from = from, .rules = t.rules, .waiting = t.waiting, .files = t.files, .undeclared = t.undeclared, .unreadable = t.unreadable, .bytes = t.bytes, .copied_bytes = t.copied_bytes, .seconds = secondsSince(began) });
+    events.emit("results_taken", .{
+        .from = from,
+        .rules = t.rules,
+        .waiting = t.waiting,
+        .files = t.files,
+        .undeclared = t.undeclared,
+        .unreadable = t.unreadable,
+        .bytes = t.bytes,
+        .copied_bytes = t.copied_bytes,
+        .seconds = secondsSince(began),
+    });
     decide.rebuild = .empty;
     const came = try a.alloc(bool, mask.len);
     for (came, 0..) |*c, i| c.* = choice.comes(i);
@@ -3020,8 +3239,16 @@ fn takeResults(decide: *plan.Context, mask: []const bool, from: []const u8, laun
     std.debug.print("kanit: took {d} {s} from {s}", .{ t.rules, units.plural(t.rules, "result", "results"), from });
     if (t.undeclared > 0) std.debug.print(", with {d} undeclared {s}", .{ t.undeclared, units.plural(t.undeclared, "file", "files") });
     std.debug.print("\n", .{});
-    if (t.waiting > 0) std.debug.print("kanit: {d} more came along and {s} if the rules before {s} write the same bytes again\n", .{ t.waiting, units.plural(t.waiting, "counts", "count"), units.plural(t.waiting, "it", "them") });
-    if (t.unreadable > 0) std.debug.print("kanit: {d} undeclared {s} beside them could not be read, and stayed there\n", .{ t.unreadable, units.plural(t.unreadable, "file or folder", "files or folders") });
+    if (t.waiting > 0)
+        std.debug.print(
+            "kanit: {d} more came along and {s} if the rules before {s} write the same bytes again\n",
+            .{ t.waiting, units.plural(t.waiting, "counts", "count"), units.plural(t.waiting, "it", "them") },
+        );
+    if (t.unreadable > 0)
+        std.debug.print(
+            "kanit: {d} undeclared {s} beside them could not be read, and stayed there\n",
+            .{ t.unreadable, units.plural(t.unreadable, "file or folder", "files or folders") },
+        );
     return came;
 }
 
@@ -3100,7 +3327,17 @@ const Summary = struct {
     launch: []const u8,
     status: []const u8,
     exit_status: u8,
-    counts: struct { completed: usize = 0, reused: usize = 0, failed: usize = 0, blocked: usize = 0, cancelled: usize = 0, not_started: usize = 0, running: usize = 0, waiting: usize = 0, pending: usize = 0 },
+    counts: struct {
+        completed: usize = 0,
+        reused: usize = 0,
+        failed: usize = 0,
+        blocked: usize = 0,
+        cancelled: usize = 0,
+        not_started: usize = 0,
+        running: usize = 0,
+        waiting: usize = 0,
+        pending: usize = 0,
+    },
     selected: usize,
     elapsed_s: f64,
     finished: []const u8,
@@ -3170,7 +3407,15 @@ const Launch = struct {
     max_jobs: u32,
     refused: Outcome = .failed,
 
-    fn open(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, opts: Options, environ: *const std.process.Environ.Map) !Launch {
+    fn open(
+        gpa: Allocator,
+        a: Allocator,
+        wf: *const workflow.Workflow,
+        g: *const graph.Graph,
+        mask: []const bool,
+        opts: Options,
+        environ: *const std.process.Environ.Map,
+    ) !Launch {
         const opened_ns = sys.monoNs();
         const max_threads = opts.max_threads orelse defaultThreads(opts.ceiling);
         const rec = try records.recordsDir(a, wf.root);
@@ -3293,7 +3538,11 @@ const Launch = struct {
             else
                 err;
             if (id == null)
-                return self.refuse(.invalid, "missing input of rule {s}: {s} (input paths are relative to {s}); create it, or fix the path", .{ r.name, written, self.wf.root });
+                return self.refuse(
+                    .invalid,
+                    "missing input of rule {s}: {s} (input paths are relative to {s}); create it, or fix the path",
+                    .{ r.name, written, self.wf.root },
+                );
         };
     }
 
@@ -3317,7 +3566,10 @@ const Launch = struct {
                 }
                 try changed.append(self.a, .{ .rule = r.name, .path = o.path });
                 self.events.emit("output_changed", .{ .rule = r.name, .path = o.path });
-                if (try plan.isCopy(ids, o.path, o.id)) copies += 1 else std.debug.print("kanit: output of completed rule {s} changed since it was recorded: {s}\n", .{ r.name, o.path });
+                if (try plan.isCopy(ids, o.path, o.id))
+                    copies += 1
+                else
+                    std.debug.print("kanit: output of completed rule {s} changed since it was recorded: {s}\n", .{ r.name, o.path });
             }
         }
         if (changed.items.len == 0) return;
@@ -3348,7 +3600,13 @@ const Launch = struct {
         return std.fmt.allocPrint(
             self.a,
             "{s} changed outside kanit ({s}{s}); to run {s} again, keeping the earlier bytes in previous/, run with {s}, or with --rerun for every rule",
-            .{ which, if (one) "" else "first ", changed[0].path, if (one) "the rule that wrote it" else "the rules that wrote them", again.written() },
+            .{
+                which,
+                if (one) "" else "first ",
+                changed[0].path,
+                if (one) "the rule that wrote it" else "the rules that wrote them",
+                again.written(),
+            },
         );
     }
 
@@ -3358,7 +3616,14 @@ const Launch = struct {
         defer notes.deinit();
         const m = try checkManifest(self.gpa, st, ids, file, true, &notes.writer);
         std.debug.print("{s}", .{notes.written()});
-        self.events.emit("inputs_checked", .{ .manifest = file, .files = m.files, .files_read = m.read, .bytes_read = m.bytes_read, .seconds = m.seconds, .ok = m.ok });
+        self.events.emit("inputs_checked", .{
+            .manifest = file,
+            .files = m.files,
+            .files_read = m.read,
+            .bytes_read = m.bytes_read,
+            .seconds = m.seconds,
+            .ok = m.ok,
+        });
         if (!m.usable) return self.refuse(.invalid, "the input manifest cannot be used", .{});
         if (!m.ok) return self.refuse(.failed, "inputs do not match the input manifest", .{});
     }
@@ -3366,7 +3631,11 @@ const Launch = struct {
     fn setupCgroups(self: *Launch) !?cgroup.Tree {
         if (!self.opts.isolation) return null;
         return cgroup.setup(self.gpa, self.a) catch |err| return switch (err) {
-            error.NotDelegated => self.refuse(.invalid, "the run's scope cannot create cgroups for attempts: delegate the cpu, memory and pids controllers to the systemd user manager (see Installation), or use --no-isolation", .{}),
+            error.NotDelegated => self.refuse(
+                .invalid,
+                "the run's scope cannot create cgroups for attempts: delegate the cpu, memory and pids controllers to the systemd user manager (see Installation), or use --no-isolation",
+                .{},
+            ),
             else => self.refuse(.invalid, "cannot set up the run's cgroup: {s}", .{sys.errorText(err)}),
         };
     }
@@ -3416,7 +3685,11 @@ const Launch = struct {
             if (r.threads > self.max_threads) {
                 const by_option = overridden(self.opts.thread_overrides, r.labels.step);
                 const lower = if (by_option) try std.fmt.allocPrint(self.a, "--threads {s}", .{r.labels.step}) else "the rule's threads";
-                return self.refuse(.invalid, "rule {s} requests {d} threads; the run allows {d}: raise --max-threads, or lower {s}", .{ r.name, r.threads, self.max_threads, lower });
+                return self.refuse(
+                    .invalid,
+                    "rule {s} requests {d} threads; the run allows {d}: raise --max-threads, or lower {s}",
+                    .{ r.name, r.threads, self.max_threads, lower },
+                );
             }
             const need = schedule.neededMib(&r, sizes);
             if (need <= self.max_memory_mib) continue;
@@ -3428,7 +3701,11 @@ const Launch = struct {
                 " with its Podman client"
             else
                 "";
-            return self.refuse(.invalid, "rule {s} needs {d} MiB{s}; the run allows {d} MiB: raise --max-memory, or lower the rule's memory", .{ r.name, need, with, self.max_memory_mib });
+            return self.refuse(
+                .invalid,
+                "rule {s} needs {d} MiB{s}; the run allows {d} MiB: raise --max-memory, or lower the rule's memory",
+                .{ r.name, need, with, self.max_memory_mib },
+            );
         }
         return sizes;
     }
@@ -3483,7 +3760,11 @@ const Launch = struct {
         const a = self.a;
         const wf = self.wf;
         var st = state.loadRecorded(gpa, a, self.rec) catch |err| switch (err) {
-            error.UnsupportedState, error.CorruptState, error.UnsupportedLog, error.CorruptLog => return self.refuseFor(.invalid, (try state.loadErrorText(a, err, self.rec)).?, &.{}),
+            error.UnsupportedState, error.CorruptState, error.UnsupportedLog, error.CorruptLog => return self.refuseFor(
+                .invalid,
+                (try state.loadErrorText(a, err, self.rec)).?,
+                &.{},
+            ),
             else => return err,
         };
         defer st.deinit();
@@ -3597,7 +3878,10 @@ const Launch = struct {
             return;
         }
         engine.guard = Guard.start(self.a, &engine.envp, engine.devnull) catch |err| {
-            std.debug.print("kanit: cannot start the guard of --no-isolation attempts ({s}); they may outlive a killed engine\n", .{sys.errorText(err)});
+            std.debug.print(
+                "kanit: cannot start the guard of --no-isolation attempts ({s}); they may outlive a killed engine\n",
+                .{sys.errorText(err)},
+            );
             return;
         };
     }
@@ -3823,8 +4107,14 @@ fn secondsSince(ns: i128) f64 {
 fn lockFolder(gpa: Allocator, a: Allocator, root: []const u8) !?sys.Fd {
     return lockRecords(gpa, a, root) catch |err| {
         switch (err) {
-            error.Busy => std.debug.print("kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n", .{ root, try naming.dirOption(a, sys.cwd(a) catch "", root) }),
-            error.TwoRecordDirs => std.debug.print("kanit: {s} holds both .kanit and .workz record directories; keep the one with the launches you want and move the other away\n", .{root}),
+            error.Busy => std.debug.print(
+                "kanit: another launch is running in {s}; watch it with kanit watch{s}, or run again after it ends\n",
+                .{ root, try naming.dirOption(a, sys.cwd(a) catch "", root) },
+            ),
+            error.TwoRecordDirs => std.debug.print(
+                "kanit: {s} holds both .kanit and .workz record directories; keep the one with the launches you want and move the other away\n",
+                .{root},
+            ),
             else => return err,
         }
         return null;
@@ -3838,7 +4128,15 @@ fn lockRecords(gpa: Allocator, a: Allocator, root: []const u8) !sys.Fd {
     return records.lock(gpa, rec);
 }
 
-pub fn execute(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, opts: Options, environ: *const std.process.Environ.Map) !Outcome {
+pub fn execute(
+    gpa: Allocator,
+    a: Allocator,
+    wf: *const workflow.Workflow,
+    g: *const graph.Graph,
+    mask: []const bool,
+    opts: Options,
+    environ: *const std.process.Environ.Map,
+) !Outcome {
     const lock = (try lockFolder(gpa, a, wf.root)) orelse return .failed;
     defer sys.close(lock);
     var launch = try Launch.open(gpa, a, wf, g, mask, opts, environ);

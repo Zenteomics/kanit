@@ -153,11 +153,22 @@ pub fn failure(a: Allocator, e: End) !?Failure {
     if (e.lost_service) |why| return .{ .reason = why };
     if (e.cancelled) return .{ .reason = e.stop_why };
     if (e.timed_out) return .{ .reason = try std.fmt.allocPrint(a, "timed out after {d} s", .{e.timeout_s}), .kind = .timeout };
-    if (e.oom_kills > 0) return .{ .reason = try std.fmt.allocPrint(a, "out of memory: could not stay within its {d} MiB request", .{e.memory_mib}), .kind = .memory };
+    if (e.oom_kills > 0)
+        return .{ .reason = try std.fmt.allocPrint(a, "out of memory: could not stay within its {d} MiB request", .{e.memory_mib}), .kind = .memory };
     if (e.exit_code) |c| {
         if (c == 0) return null;
-        if (e.container and c == 125) return .{ .reason = try std.fmt.allocPrint(a, "status 125: the container engine failed, or the command exited 125: {s}", .{e.last_line}), .kind = .exit };
-        if (e.container and (c == 126 or c == 127)) return .{ .reason = try std.fmt.allocPrint(a, "the command could not run in the container (status {d}): {s}", .{ c, e.last_line }), .kind = .exit };
+        if (e.container and c == 125)
+            return .{ .reason = try std.fmt.allocPrint(
+                a,
+                "status 125: the container engine failed, or the command exited 125: {s}",
+                .{e.last_line},
+            ), .kind = .exit };
+        if (e.container and (c == 126 or c == 127))
+            return .{ .reason = try std.fmt.allocPrint(
+                a,
+                "the command could not run in the container (status {d}): {s}",
+                .{ c, e.last_line },
+            ), .kind = .exit };
         return .{ .reason = try std.fmt.allocPrint(a, "exited with status {d}", .{c}), .quote_stderr = true, .kind = .exit };
     }
     if (e.signal) |s| return .{ .reason = try std.fmt.allocPrint(a, "killed by signal {d}", .{s}), .kind = .signal };
@@ -223,7 +234,14 @@ fn reservedMib(r: *const workflow.Rule) u64 {
 
 pub const SharedSize = struct { bytes: u64, mib: u64, reserve_mib: u64, written_by: ?usize = null };
 
-pub fn sharedSizes(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, users: []const bool, runs: []const bool, why_not: *[]const u8) ![]?SharedSize {
+pub fn sharedSizes(
+    gpa: Allocator,
+    a: Allocator,
+    wf: *const workflow.Workflow,
+    users: []const bool,
+    runs: []const bool,
+    why_not: *[]const u8,
+) ![]?SharedSize {
     const out = try a.alloc(?SharedSize, wf.shared.len);
     @memset(out, null);
     for (wf.rules, users) |r, uses| {

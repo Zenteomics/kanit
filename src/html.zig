@@ -1,17 +1,13 @@
 //! `kanit report --format html`, and the page a running launch keeps up to
-//! date: one self-contained page drawn like an engineering sheet. A title
-//! block gives the launch at a glance; numbered figures show the pipeline
-//! as a schematic of its steps with the state of every rule, where the CPU
-//! time went, each sample's run of each step, the steps with their
-//! requests, the timeline, the use of the budget and what limited the
-//! launch; tables list the failures and every attempt. While the launch
-//! runs the page asks the browser to reload it every 15 s. Colors follow the
-//! reader's light or dark setting, and the page prints. No scripts and no
-//! remote assets.
+//! date: one self-contained page drawn like an engineering sheet, with numbered
+//! figures and tables.
+//!
+//! The page has no scripts and loads nothing. Everything that comes from a
+//! workflow or a log is escaped. While the launch runs, the page asks the
+//! browser to reload it.
 const std = @import("std");
 const sys = @import("sys.zig");
 const model = @import("model.zig");
-const workflow = @import("workflow.zig");
 const report = @import("report.zig");
 const units = @import("units.zig");
 const Allocator = std.mem.Allocator;
@@ -292,7 +288,7 @@ const Page = struct {
         try escape(w, f.rule);
         try w.writeAll("</span>: ");
         try escape(w, if (f.reason.len > 0) f.reason else f.status);
-        if (more > 0) try w.print("; {d} more {s}", .{ more, if (more == 1) "failure" else "failures" });
+        if (more > 0) try w.print("; {d} more {s}", .{ more, units.plural(more, "failure", "failures") });
         try w.writeAll("</div>");
     }
 
@@ -350,7 +346,7 @@ const Page = struct {
             try units.count(w, l.steps.len, "step", "steps");
             try w.writeAll("</div><div class=\"sub\">no samples declared");
         }
-        if (l.by_category) try w.print(", {d} {s}", .{ self.groups.names.len, if (self.groups.names.len == 1) "category" else "categories" });
+        if (l.by_category) try w.print(", {d} {s}", .{ self.groups.names.len, units.plural(self.groups.names.len, "category", "categories") });
         try w.writeAll("</div></div>\n");
 
         var cores: f64 = 0;
@@ -611,7 +607,7 @@ const Page = struct {
             };
             try w.writeAll("<g><title>");
             try escape(w, b.name);
-            try w.print(": a {s}, held once; used by {d} {s} of this launch", .{ if (b.service) "service" else "mapped file input", users, if (users == 1) "rule" else "rules" });
+            try w.print(": a {s}, held once; used by {d} {s} of this launch", .{ if (b.service) "service" else "mapped file input", users, units.plural(users, "rule", "rules") });
             try w.writeAll("</title>");
             try w.print("<rect class=\"box res-box\" x=\"{d:.1}\" y=\"{d:.1}\" width=\"{d:.1}\" height=\"{d:.1}\" rx=\"6\"/>", .{ b.x, top, width, shared_height });
             try w.print("<text class=\"t-name\" x=\"{d:.1}\" y=\"{d:.1}\">", .{ b.x + 10, top + 17 });
@@ -623,7 +619,7 @@ const Page = struct {
                 try size(&fw, m);
                 try w.print(" &middot; {s} once", .{fw.buffered()});
             }
-            if (users > 0) try w.print(" &middot; {d} {s}", .{ users, if (users == 1) "user" else "users" });
+            if (users > 0) try w.print(" &middot; {d} {s}", .{ users, units.plural(users, "user", "users") });
             try w.writeAll("</text></g>");
         }
         try w.writeAll("</g>\n");
@@ -925,11 +921,11 @@ const Page = struct {
             switch (s.sizing.note) {
                 .none, .idle => try w.writeAll("-"),
                 .measured, .out_of_memory => {
-                    try w.print("{d:.0} {s}, ", .{ s.sizing.threads, if (s.sizing.threads == 1) "thread" else "threads" });
+                    try w.print("{d:.0} {s}, ", .{ s.sizing.threads, units.plural(s.sizing.threads, "thread", "threads") });
                     try size(w, s.sizing.memory_mib);
                     if (s.sizing.note == .out_of_memory) try w.writeAll("<small class=\"sub\" style=\"color:var(--fail)\">out of memory: a guess above the request</small>");
                     if (s.sizing.at_thread_limit) try w.writeAll("<small class=\"sub\">kept all its threads busy: it may use more if given them</small>");
-                    if (s.runs < 3) try w.print("<small class=\"sub\">from {d} {s}</small>", .{ s.runs, if (s.runs == 1) "run" else "runs" });
+                    if (s.runs < 3) try w.print("<small class=\"sub\">from {d} {s}</small>", .{ s.runs, units.plural(s.runs, "run", "runs") });
                 },
             }
             try w.writeAll("</td></tr>\n");
@@ -1371,7 +1367,7 @@ const Page = struct {
         try w.writeAll(" of waiting. ");
         if (g.fit) |fit| {
             if (g.samples < 3) {
-                try w.print("Only {d} run {s} were taken while its rules waited, too few to judge.", .{ g.samples, if (g.samples == 1) "sample" else "samples" });
+                try w.print("Only {d} run {s} were taken while its rules waited, too few to judge.", .{ g.samples, units.plural(g.samples, "sample", "samples") });
             } else if (fit >= 0.25) {
                 try w.print("In {d:.0}% of the {d} samples taken while a rule waited for it, the free threads and memory would have fitted a waiting rule: a higher <code>max</code> would have started it earlier.", .{ fit * 100, g.samples });
             } else try w.print("The budget was full in {d:.0}% of the {d} samples taken while its rules waited: a higher <code>max</code> would not help much.", .{ (1 - fit) * 100, g.samples });

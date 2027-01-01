@@ -1,17 +1,11 @@
-//! `kanit prepare`: compiles a pipeline template into the explicit workflow
-//! the engine runs. A template describes each step once; a step with
-//! `for_each = "sample"` becomes one rule per row of the sample sheet, and
-//! `{name}` placeholders take the row's columns, the template's `[params]`
-//! and the step's name. Only known names are replaced, so the braces of
-//! awk programs stay as written, and `${name}` is always the shell's
-//! variable. The result is a plain workflow file with `step` and `sample`
-//! labels on every rule, checked by the same parser as any other; the engine
-//! itself expands nothing. A step whose `enabled` is false writes no rules,
-//! so one template can hold two routes of a step, chosen by a param.
-//! A step's `enabled` takes params, not sample-sheet columns, since a step
-//! writes rules for every sample or none; two routes may share a step name
-//! while one of them is enabled. Steps are written before the shared inputs,
-//! which depend on the steps enabled.
+//! `kanit prepare`: compiles a pipeline template into the explicit workflow the
+//! engine runs. The result is a plain workflow file, checked by the same parser
+//! as any other; the engine itself expands nothing.
+//!
+//! Only known names in braces are replaced, so the braces of awk programs stay
+//! as written, and `${name}` is always the shell's variable. Whether a step is
+//! enabled may depend on params but not on columns of the sample sheet, because
+//! a step writes rules for every sample or for none.
 const std = @import("std");
 const toml = @import("toml");
 const sys = @import("sys.zig");
@@ -50,7 +44,8 @@ fn fail(a: Allocator, problem: *Problem, comptime fmt: []const u8, args: anytype
 pub const Defaults = std.StringArrayHashMapUnmanaged([]const u8);
 
 fn readSheet(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, defaults: Defaults, problem: *Problem) Error!Sheet {
-    const raw_bytes = sys.readFile(gpa, path) catch |err| return fail(a, problem, "cannot read the sample sheet {s}: {s}", .{ shown, sys.errorText(err) });
+    const raw_bytes = sys.readFile(gpa, path) catch |err|
+        return fail(a, problem, "cannot read the sample sheet {s}: {s}", .{ shown, sys.errorText(err) });
     defer gpa.free(raw_bytes);
     const bytes = if (std.mem.startsWith(u8, raw_bytes, "\xef\xbb\xbf")) raw_bytes[3..] else raw_bytes;
     const csv = std.mem.endsWith(u8, path, ".csv");
@@ -66,14 +61,20 @@ fn readSheet(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, 
         if (csv) {
             splitCsv(a, line, &fields) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
-                error.Malformed => return fail(a, problem, "{s} line {d}: a quoted field must close its quote before the next comma or the end of the line", .{ shown, n }),
+                error.Malformed => return fail(
+                    a,
+                    problem,
+                    "{s} line {d}: a quoted field must close its quote before the next comma or the end of the line",
+                    .{ shown, n },
+                ),
             };
         } else {
             var it = std.mem.splitScalar(u8, line, '\t');
             while (it.next()) |f| try fields.append(a, try a.dupe(u8, std.mem.trim(u8, f, " ")));
         }
         if (header) |h| {
-            if (fields.items.len != h.len) return fail(a, problem, "{s} line {d}: {d} fields, but the header has {d}", .{ shown, n, fields.items.len, h.len });
+            if (fields.items.len != h.len)
+                return fail(a, problem, "{s} line {d}: {d} fields, but the header has {d}", .{ shown, n, fields.items.len, h.len });
             for (fields.items, h) |*v, col| if (v.len == 0) {
                 v.* = defaults.get(col) orelse return fail(a, problem, "{s} line {d}: column {s} is empty", .{ shown, n, col });
             };
@@ -84,10 +85,18 @@ fn readSheet(gpa: Allocator, a: Allocator, path: []const u8, shown: []const u8, 
     const sheet: Sheet = .{ .columns = h, .rows = rows.items, .source = shown };
     const si = sheet.column("sample") orelse return fail(a, problem, "{s} has no column named sample", .{shown});
     for (h, 0..) |col, i| for (h[i + 1 ..]) |other| if (eql(u8, col, other)) return fail(a, problem, "{s} names column {s} twice", .{ shown, col });
-    for (h) |col| if (reserved(col)) return fail(a, problem, "{s}: column {s} has the name of a placeholder kanit prepare fills; rename it", .{ shown, col });
+    for (h) |col|
+        if (reserved(col)) return fail(a, problem, "{s}: column {s} has the name of a placeholder kanit prepare fills; rename it", .{ shown, col });
     for (rows.items, 0..) |row, k| {
-        if (!workflow.validName(row[si])) return fail(a, problem, "{s}: sample '{s}' must use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{ shown, row[si] });
-        for (rows.items[0..k]) |earlier| if (eql(u8, earlier[si], row[si])) return fail(a, problem, "{s} lists sample {s} twice", .{ shown, row[si] });
+        if (!workflow.validName(row[si]))
+            return fail(
+                a,
+                problem,
+                "{s}: sample '{s}' must use ASCII letters, digits, '_', '.', '-', starting with a letter or digit",
+                .{ shown, row[si] },
+            );
+        for (rows.items[0..k]) |earlier|
+            if (eql(u8, earlier[si], row[si])) return fail(a, problem, "{s} lists sample {s} twice", .{ shown, row[si] });
     }
     if (rows.items.len == 0) return fail(a, problem, "{s} lists no sample", .{shown});
     return withDefaults(a, sheet, defaults);
@@ -216,20 +225,36 @@ fn subst(a: Allocator, problem: *Problem, scope: Scope, key: []const u8, s: []co
             const name = if (quote) written[0 .. written.len - 2] else written;
             if (isIdent(name)) {
                 if (quote and !command)
-                    return fail(a, problem, "{s}: {s} names {{{s}}}; :q quotes a value for the shell, in shell, version and a service's command only", .{ scope.place, key, written });
+                    return fail(
+                        a,
+                        problem,
+                        "{s}: {s} names {{{s}}}; :q quotes a value for the shell, in shell, version and a service's command only",
+                        .{ scope.place, key, written },
+                    );
                 if (try (if (quote) scope.quoted(a, name) else scope.get(a, name))) |v| {
                     try out.appendSlice(a, v);
                     i = close + 1;
                     continue;
                 }
                 if (scope.sheet) |sh| if (sh.column(name) != null)
-                    return fail(a, problem, "{s}: {s} names {{{s}}}, a column of the sample sheet, but the step has no for_each = \"sample\"", .{ scope.place, key, written });
+                    return fail(
+                        a,
+                        problem,
+                        "{s}: {s} names {{{s}}}, a column of the sample sheet, but the step has no for_each = \"sample\"",
+                        .{ scope.place, key, written },
+                    );
                 if (command and workflow.contains(&shell_names, name)) {
-                    if (!eql(u8, key, "shell")) return fail(a, problem, "{s}: {s} names {{{s}}}, which only shell can use", .{ scope.place, key, written });
+                    if (!eql(u8, key, "shell"))
+                        return fail(a, problem, "{s}: {s} names {{{s}}}, which only shell can use", .{ scope.place, key, written });
                     return fail(a, problem, "{s}: shell names {{{s}}}, but the step has no input", .{ scope.place, written });
                 }
                 if (!command) {
-                    return fail(a, problem, "{s}: {s} names {{{s}}}, which is no sample-sheet column, param or placeholder", .{ scope.place, key, name });
+                    return fail(
+                        a,
+                        problem,
+                        "{s}: {s} names {{{s}}}, which is no sample-sheet column, param or placeholder",
+                        .{ scope.place, key, name },
+                    );
                 }
                 try noteTypo(a, problem, scope, key, written, name);
             }
@@ -351,7 +376,8 @@ fn ruleValue(a: Allocator, problem: *Problem, scope: Scope, key: []const u8, v: 
             const out = try a.create(toml.Table);
             out.* = .empty;
             var it = t.iterator();
-            while (it.next()) |e| try out.put(a, try subst(a, problem, scope, key, e.key_ptr.*), try ruleValue(a, problem, scope, e.key_ptr.*, e.value_ptr.*));
+            while (it.next()) |e|
+                try out.put(a, try subst(a, problem, scope, key, e.key_ptr.*), try ruleValue(a, problem, scope, e.key_ptr.*, e.value_ptr.*));
             return .{ .table = out };
         },
         else => return v,
@@ -369,7 +395,14 @@ fn paths(a: Allocator, problem: *Problem, step: []const u8, key: []const u8, v: 
     return out;
 }
 
-fn enabled(a: Allocator, problem: *Problem, step: *const toml.Table, name: []const u8, sheet: ?Sheet, params: *const std.StringArrayHashMapUnmanaged([]const u8)) Error!bool {
+fn enabled(
+    a: Allocator,
+    problem: *Problem,
+    step: *const toml.Table,
+    name: []const u8,
+    sheet: ?Sheet,
+    params: *const std.StringArrayHashMapUnmanaged([]const u8),
+) Error!bool {
     const v = step.get("enabled") orelse return true;
     const text = switch (v) {
         .boolean => |b| return b,
@@ -377,7 +410,12 @@ fn enabled(a: Allocator, problem: *Problem, step: *const toml.Table, name: []con
         else => return fail(a, problem, "step {s}: enabled takes true or false", .{name}),
     };
     if (sheet) |sh| for (sh.columns) |col| if (std.mem.indexOf(u8, text, try std.fmt.allocPrint(a, "{{{s}}}", .{col})) != null)
-        return fail(a, problem, "step {s}: enabled names {{{s}}}, a column of the sample sheet; it takes params, since a step writes rules for every sample or none", .{ name, col });
+        return fail(
+            a,
+            problem,
+            "step {s}: enabled names {{{s}}}, a column of the sample sheet; it takes params, since a step writes rules for every sample or none",
+            .{ name, col },
+        );
     const scope: Scope = .{ .sheet = null, .row = null, .params = params, .place = try std.fmt.allocPrint(a, "step {s}", .{name}), .step = name };
     const filled = try subst(a, problem, scope, "enabled", text);
     if (eql(u8, filled, "true")) return true;
@@ -393,7 +431,15 @@ fn sharedNames(a: Allocator, resources: ?toml.Value, names: *std.StringHashMapUn
     for (list.array.items) |item| if (item == .string) try names.put(a, item.string, {});
 }
 
-fn writeRule(a: Allocator, w: *std.Io.Writer, problem: *Problem, step: *const toml.Table, name: []const u8, scope: Scope, used: *std.StringHashMapUnmanaged(void)) !void {
+fn writeRule(
+    a: Allocator,
+    w: *std.Io.Writer,
+    problem: *Problem,
+    step: *const toml.Table,
+    name: []const u8,
+    scope: Scope,
+    used: *std.StringHashMapUnmanaged(void),
+) !void {
     var values: std.StringArrayHashMapUnmanaged(toml.Value) = .empty;
     var it = step.iterator();
     while (it.next()) |e| {
@@ -436,7 +482,9 @@ fn readSamples(gpa: Allocator, a: Allocator, value: ?toml.Value, path: []const u
     if (sv != .table) return fail(a, problem, "{s}: samples must be a table with sheet or names", .{shown});
     const st = sv.table;
     var kit = st.iterator();
-    while (kit.next()) |e| if (!workflow.contains(&sample_keys, e.key_ptr.*)) return fail(a, problem, "{s}: unknown key '{s}' in [samples]; use sheet, names or defaults", .{ shown, e.key_ptr.* });
+    while (kit.next()) |e|
+        if (!workflow.contains(&sample_keys, e.key_ptr.*))
+            return fail(a, problem, "{s}: unknown key '{s}' in [samples]; use sheet, names or defaults", .{ shown, e.key_ptr.* });
     if (st.get("sheet") != null and st.get("names") != null) return fail(a, problem, "{s}: [samples] takes sheet or names, not both", .{shown});
     var defaults: Defaults = .empty;
     if (st.get("defaults")) |dv| {
@@ -446,7 +494,8 @@ fn readSamples(gpa: Allocator, a: Allocator, value: ?toml.Value, path: []const u
             const col = e.key_ptr.*;
             if (e.value_ptr.* != .string) return fail(a, problem, "{s}: samples.defaults.{s} must be a string", .{ shown, col });
             if (eql(u8, col, "sample")) return fail(a, problem, "{s}: samples.defaults cannot name sample; every row names its own", .{shown});
-            if (reserved(col)) return fail(a, problem, "{s}: samples.defaults.{s} has the name of a placeholder kanit prepare fills; rename it", .{ shown, col });
+            if (reserved(col))
+                return fail(a, problem, "{s}: samples.defaults.{s} has the name of a placeholder kanit prepare fills; rename it", .{ shown, col });
             try defaults.put(a, col, e.value_ptr.string);
         }
     }
@@ -458,7 +507,8 @@ fn readSamples(gpa: Allocator, a: Allocator, value: ?toml.Value, path: []const u
         if (n != .array) return fail(a, problem, "{s}: samples.names must be a list of names", .{shown});
         var rows: std.ArrayList([]const []const u8) = .empty;
         for (n.array.items) |item| {
-            if (item != .string or !workflow.validName(item.string)) return fail(a, problem, "{s}: samples.names holds an invalid sample name", .{shown});
+            if (item != .string or !workflow.validName(item.string))
+                return fail(a, problem, "{s}: samples.names holds an invalid sample name", .{shown});
             const row = try a.alloc([]const u8, 1);
             row[0] = item.string;
             try rows.append(a, row);
@@ -471,7 +521,14 @@ fn readSamples(gpa: Allocator, a: Allocator, value: ?toml.Value, path: []const u
     return sheet;
 }
 
-fn addParams(a: Allocator, problem: *Problem, value: ?toml.Value, shown: []const u8, sheet: ?Sheet, params: *std.StringArrayHashMapUnmanaged([]const u8)) Error!void {
+fn addParams(
+    a: Allocator,
+    problem: *Problem,
+    value: ?toml.Value,
+    shown: []const u8,
+    sheet: ?Sheet,
+    params: *std.StringArrayHashMapUnmanaged([]const u8),
+) Error!void {
     const pv = value orelse return;
     if (pv != .table) return fail(a, problem, "{s}: params must be a table", .{shown});
     var pit = pv.table.iterator();
@@ -526,7 +583,8 @@ pub fn compileWith(gpa: Allocator, a: Allocator, path: []const u8, shown: []cons
         const name = e.key_ptr.*;
         if (workflow.contains(&template_keys, name)) continue;
         if (eql(u8, name, "rules")) return fail(a, problem, "{s}: write rules as [[steps]]; a step without for_each makes one rule", .{shown});
-        if (workflow.closest(&template_keys, name)) |hint| return fail(a, problem, "{s}: unknown table '{s}'; did you mean '{s}'?", .{ shown, name, hint });
+        if (workflow.closest(&template_keys, name)) |hint|
+            return fail(a, problem, "{s}: unknown table '{s}'; did you mean '{s}'?", .{ shown, name, hint });
         return fail(a, problem, "{s}: unknown table '{s}'", .{ shown, name });
     }
     var run_file: ?File = null;
@@ -591,7 +649,13 @@ const Compilation = struct {
         }
         if ((try c.steps.fetchPut(a, name, {})) != null)
             return c.refuse("{s}: two enabled steps are named {s}", .{ shown, name });
-        var scope: Scope = .{ .sheet = c.sheet, .row = null, .params = &c.params, .place = try std.fmt.allocPrint(a, "step {s}", .{name}), .step = name };
+        var scope: Scope = .{
+            .sheet = c.sheet,
+            .row = null,
+            .params = &c.params,
+            .place = try std.fmt.allocPrint(a, "step {s}", .{name}),
+            .step = name,
+        };
         const each = step.get("for_each") orelse
             return writeRule(a, &c.rules.writer, c.problem, step, name, scope, &c.shared_used);
         if (each != .string or !eql(u8, each.string, "sample"))
@@ -620,7 +684,10 @@ const Compilation = struct {
     fn writeHeading(c: *Compilation, w: *std.Io.Writer) Error!void {
         const shown = std.fs.path.basename(c.template.shown);
         if (c.run) |r|
-            try w.print("# Written by `kanit prepare` from {s} with {s}: edit those files and run it\n# again, since changes made here are lost.\n", .{ shown, std.fs.path.basename(r.shown) })
+            try w.print(
+                "# Written by `kanit prepare` from {s} with {s}: edit those files and run it\n# again, since changes made here are lost.\n",
+                .{ shown, std.fs.path.basename(r.shown) },
+            )
         else
             try w.print("# Written by `kanit prepare` from {s}: edit that file and run it again,\n# since changes made here are lost.\n", .{shown});
         if (c.problem.left_out.items.len > 0) {
@@ -657,7 +724,12 @@ const Compilation = struct {
             const key = e.key_ptr.*;
             if (eql(u8, name, "shared") and c.shared_left_out.contains(key) and !c.shared_used.contains(key)) continue;
             if (e.value_ptr.* != .table) return c.refuse("{s}: {s}.{s} must be a table", .{ shown, name, key });
-            const scope: Scope = .{ .sheet = null, .row = null, .params = &c.params, .place = try std.fmt.allocPrint(c.a, "{s}.{s}", .{ name, key }) };
+            const scope: Scope = .{
+                .sheet = null,
+                .row = null,
+                .params = &c.params,
+                .place = try std.fmt.allocPrint(c.a, "{s}.{s}", .{ name, key }),
+            };
             const filled = try ruleValue(c.a, c.problem, scope, name, e.value_ptr.*);
             try writeTable(w, name, key, filled.table);
         }

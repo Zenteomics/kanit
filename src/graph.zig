@@ -173,8 +173,17 @@ fn checkSharedWriters(gpa: Allocator, wf: *const workflow.Workflow, g: *const Gr
                 problem.current_line = r.line;
                 defer problem.current_line = 0;
                 const out = std.mem.trimStart(u8, o.shown()[wf.root.len..], "/");
-                if (s.isService()) return problem.set(gpa, "rule {s} joins service '{s}' and writes {s}, which the service loads; the service would start before the file exists", .{ r.name, s.name, out });
-                return problem.set(gpa, "rule {s} uses shared input '{s}' and writes {s} in it; the input would be mapped before the file exists", .{ r.name, s.name, out });
+                if (s.isService())
+                    return problem.set(
+                        gpa,
+                        "rule {s} joins service '{s}' and writes {s}, which the service loads; the service would start before the file exists",
+                        .{ r.name, s.name, out },
+                    );
+                return problem.set(
+                    gpa,
+                    "rule {s} uses shared input '{s}' and writes {s} in it; the input would be mapped before the file exists",
+                    .{ r.name, s.name, out },
+                );
             };
         }
     }
@@ -510,7 +519,14 @@ pub fn buildView(a: Allocator, wf: *const workflow.Workflow, g: *const Graph, ma
 
 pub fn writeJson(w: *std.Io.Writer, v: View) !void {
     const NodeData = struct { data: Node };
-    const EdgeData = struct { data: struct { id: []const u8, source: []const u8, target: []const u8, kind: EdgeKind, units: ?u32, file: ?[]const u8 } };
+    const EdgeData = struct { data: struct {
+        id: []const u8,
+        source: []const u8,
+        target: []const u8,
+        kind: EdgeKind,
+        units: ?u32,
+        file: ?[]const u8,
+    } };
     var buf: [256]u8 = undefined;
     try w.writeAll("{\"elements\":{\"nodes\":[");
     for (v.nodes, 0..) |n, k| {
@@ -521,7 +537,14 @@ pub fn writeJson(w: *std.Io.Writer, v: View) !void {
     for (v.edges, 0..) |e, k| {
         if (k > 0) try w.writeAll(",");
         const id = std.fmt.bufPrint(&buf, "e{d}", .{k}) catch unreachable;
-        try w.print("{f}", .{std.json.fmt(EdgeData{ .data = .{ .id = id, .source = e.source, .target = e.target, .kind = e.kind, .units = e.units, .file = e.file } }, .{ .emit_null_optional_fields = false })});
+        try w.print("{f}", .{std.json.fmt(EdgeData{ .data = .{
+            .id = id,
+            .source = e.source,
+            .target = e.target,
+            .kind = e.kind,
+            .units = e.units,
+            .file = e.file,
+        } }, .{ .emit_null_optional_fields = false })});
     }
     try w.writeAll("]}}\n");
 }

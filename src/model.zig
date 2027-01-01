@@ -1,22 +1,15 @@
-//! A launch as its records describe it, read once for every report
-//! (`load`), or kept current while the launch runs (`Live`).
+//! A launch as its records describe it, read once for every report, or kept
+//! current while the launch runs. A figure that several reports show is
+//! computed here, once.
 //!
-//! The event stream gives the state of every selected rule, the run samples
-//! and the shared inputs (`tracker.Tracker`); the attempt records give what
-//! each attempt used; the records of earlier launches give the runs whose
-//! outputs this launch reused; the workflow snapshot gives the graph, so
-//! the pipeline keeps its shape where nothing ran. A figure that several
-//! reports show is computed here, once.
+//! Two scopes are kept apart. Steps, samples and sizing use the latest
+//! completed run of every rule, this launch's or the one it reused. The
+//! critical path, waits, budget and failures use this launch's attempts only.
 //!
-//! Two scopes are kept apart. The pipeline sections (steps, samples, labels,
-//! sizing) use the latest completed run of every rule, this launch's or the
-//! one it reused. The launch sections (critical path, waits, budget,
-//! failures) use this launch's attempts only.
-//!
-//! A rule with shared inputs or a container is measured by the anonymous
-//! memory sampled in its cgroup: its processes' resident memory misses a
-//! container's processes and counts shared pages, and the cgroup's peak
-//! counts page cache, which any large read fills.
+//! A rule with shared inputs or a container is measured by the anonymous memory
+//! sampled in its cgroup: its processes' resident memory misses a container's
+//! processes and counts shared pages, and the cgroup's peak counts page cache,
+//! which any large read fills.
 const std = @import("std");
 const sys = @import("sys.zig");
 const state = @import("state.zig");
@@ -185,6 +178,12 @@ fn own(a: Allocator, x: Attempt) !Attempt {
     return y;
 }
 
+fn rssIsEngines(v: Value) bool {
+    const usage = get(v, "rusage") orelse return false;
+    const engine = num(get(usage, "engine_maxrss_kib")) orelse return false;
+    return (num(get(usage, "maxrss_kib")) orelse 0) <= engine;
+}
+
 fn parseRecord(t: Allocator, a: Allocator, bytes: []const u8, path: []const u8, unreadable: ?*std.ArrayList([]const u8)) !?Attempt {
     const v = std.json.parseFromSliceLeaky(Value, t, bytes, .{}) catch |err| {
         if (err == error.OutOfMemory) return err;
@@ -228,7 +227,7 @@ fn parseRecord(t: Allocator, a: Allocator, bytes: []const u8, path: []const u8, 
         .groups = groups.items,
         .peak_mib = if (cg) |c| if (num(get(c, "memory_peak"))) |p| p / 1048576.0 else null else null,
         .rss_mib = if (get(v, "rusage")) |ru| (num(get(ru, "maxrss_kib")) orelse 0) / 1024.0 else 0,
-        .rss_bound = if (get(v, "rusage")) |ru| if (num(get(ru, "engine_maxrss_kib"))) |e| (num(get(ru, "maxrss_kib")) orelse 0) <= e else false else false,
+        .rss_bound = rssIsEngines(v),
         .anon_mib = if (cg) |c| if (num(get(c, "anon_peak"))) |p| p / 1048576.0 else null else null,
         .oom_kill = if (cg) |c| num(get(c, "oom_kill")) orelse 0 else 0,
         .limit_events = if (cg) |c| num(get(c, "memory_max_events")) orelse 0 else 0,
@@ -251,7 +250,13 @@ fn parseRecord(t: Allocator, a: Allocator, bytes: []const u8, path: []const u8, 
     };
 }
 
-pub fn reusedAttempts(gpa: Allocator, a: Allocator, launch_dir: []const u8, names: []const []const u8, unreadable: ?*std.ArrayList([]const u8)) ![]Attempt {
+pub fn reusedAttempts(
+    gpa: Allocator,
+    a: Allocator,
+    launch_dir: []const u8,
+    names: []const []const u8,
+    unreadable: ?*std.ArrayList([]const u8),
+) ![]Attempt {
     if (names.len == 0) return &.{};
     var wanted: std.StringArrayHashMapUnmanaged(void) = .empty;
     for (names) |n| try wanted.put(a, n, {});
@@ -266,7 +271,8 @@ pub fn reusedAttempts(gpa: Allocator, a: Allocator, launch_dir: []const u8, name
         const launch = launches[k];
         const order = std.mem.order(u8, launch, id);
         if (order == .gt) continue;
-        for (try records.attemptDirs(gpa, a, try std.fs.path.join(a, &.{ launches_dir, launch }), order == .lt)) |attempts_dir| for ((try sys.dirNames(gpa, a, attempts_dir)) orelse &.{}) |rule| {
+        const launch_at = try std.fs.path.join(a, &.{ launches_dir, launch });
+        for (try records.attemptDirs(gpa, a, launch_at, order == .lt)) |attempts_dir| for ((try sys.dirNames(gpa, a, attempts_dir)) orelse &.{}) |rule| {
             const i = wanted.getIndex(rule) orelse continue;
             const rule_dir = try std.fs.path.join(a, &.{ attempts_dir, rule });
             const numbers = (try records.attemptNames(gpa, a, rule_dir)) orelse &.{};
@@ -472,7 +478,17 @@ pub const SampleRow = struct {
     slowest: ?usize = null,
 };
 
-pub const Counts = struct { completed: usize = 0, reused: usize = 0, failed: usize = 0, blocked: usize = 0, cancelled: usize = 0, not_run: usize = 0, running: usize = 0, waiting: usize = 0, pending: usize = 0 };
+pub const Counts = struct {
+    completed: usize = 0,
+    reused: usize = 0,
+    failed: usize = 0,
+    blocked: usize = 0,
+    cancelled: usize = 0,
+    not_run: usize = 0,
+    running: usize = 0,
+    waiting: usize = 0,
+    pending: usize = 0,
+};
 
 pub const Launch = struct {
     gpa: Allocator,
@@ -1006,7 +1022,8 @@ fn collectRules(a: Allocator, l: *Launch, reused: []const Attempt) !void {
         for ([_][]const Attempt{ l.rows, reused }) |list| for (list) |row| if (names.getPtr(row.rule)) |labels| {
             labels.* = .{ .step = row.step, .category = row.category, .tool = row.tool, .sample = row.sample };
         };
-        for (names.keys(), names.values()) |name, labels| try rules.append(a, .{ .name = name, .labels = labels orelse workflow.deriveLabels(name, null), .selected = true });
+        for (names.keys(), names.values()) |name, labels|
+            try rules.append(a, .{ .name = name, .labels = labels orelse workflow.deriveLabels(name, null), .selected = true });
     }
     const index = &l.rule_index;
     for (rules.items, 0..) |r, i| try index.put(a, r.name, i);
@@ -1226,22 +1243,26 @@ fn collectBounds(a: Allocator, l: *Launch) !void {
         memory += (r.reserved_mib orelse r.request_mib) * r.wall_s;
         jobs += r.wall_s;
     }
-    if (l.max_threads > 0 and threads > 0) try bounds.append(a, .{ .kind = .threads, .work = threads, .limit = l.max_threads, .seconds = threads / l.max_threads });
+    if (l.max_threads > 0 and threads > 0)
+        try bounds.append(a, .{ .kind = .threads, .work = threads, .limit = l.max_threads, .seconds = threads / l.max_threads });
     if (l.max_threads > 0 and cpu > 0) try bounds.append(a, .{ .kind = .cpu, .work = cpu, .limit = l.max_threads, .seconds = cpu / l.max_threads });
     const end_ns = l.t0_ns + std.math.lossyCast(i128, l.elapsed_s * 1e9);
     for (l.shared()) |s| {
         const open: f64 = if (s.held_since > 0) units.seconds(@max(end_ns - s.held_since, 0)) else 0;
         memory += (s.reserved_mib orelse s.declared_mib) * (s.held_s + open);
     }
-    if (l.max_memory_mib > 0 and memory > 0) try bounds.append(a, .{ .kind = .memory, .work = memory, .limit = l.max_memory_mib, .seconds = memory / l.max_memory_mib });
-    if (l.max_jobs > 0 and l.max_jobs < l.max_threads and jobs > 0) try bounds.append(a, .{ .kind = .jobs, .work = jobs, .limit = l.max_jobs, .seconds = jobs / l.max_jobs });
+    if (l.max_memory_mib > 0 and memory > 0)
+        try bounds.append(a, .{ .kind = .memory, .work = memory, .limit = l.max_memory_mib, .seconds = memory / l.max_memory_mib });
+    if (l.max_jobs > 0 and l.max_jobs < l.max_threads and jobs > 0)
+        try bounds.append(a, .{ .kind = .jobs, .work = jobs, .limit = l.max_jobs, .seconds = jobs / l.max_jobs });
     if (l.wf) |wf| for (wf.groups) |grp| {
         var used: f64 = 0;
         for (l.rows) |r| for (r.groups) |u| if (eql(u8, u.name, grp.name)) {
             used += u.count * r.wall_s;
         };
         const limit: f64 = @floatFromInt(grp.max);
-        if (used > 0 and limit > 0) try bounds.append(a, .{ .kind = .group, .name = grp.name, .work = used, .limit = limit, .seconds = used / limit });
+        if (used > 0 and limit > 0)
+            try bounds.append(a, .{ .kind = .group, .name = grp.name, .work = used, .limit = limit, .seconds = used / limit });
     };
     if (l.engine_cpu_s) |e| if (e > 0) try bounds.append(a, .{ .kind = .engine, .seconds = e });
     l.bounds = bounds.items;
@@ -1282,12 +1303,19 @@ fn collectWaits(a: Allocator, l: *Launch) !void {
                 const v = tr.rules.items[w.rule];
                 if (v.threads == 0 and v.memory_mib == 0) continue;
                 waiting = true;
-                if (l.max_threads - s.threads_reserved >= @as(f64, @floatFromInt(v.threads)) and l.max_memory_mib - s.memory_reserved_mib >= @as(f64, @floatFromInt(v.memory_mib))) fits = true;
+                const threads_fit = l.max_threads - s.threads_reserved >= @as(f64, @floatFromInt(v.threads));
+                const memory_fits = l.max_memory_mib - s.memory_reserved_mib >= @as(f64, @floatFromInt(v.memory_mib));
+                fits = fits or (threads_fit and memory_fits);
             }
             moments += @intFromBool(waiting);
             fit += @intFromBool(fits);
         }
-        try groups.append(a, .{ .name = name, .seconds = seconds, .samples = moments, .fit = if (moments > 0) @as(f64, @floatFromInt(fit)) / @as(f64, @floatFromInt(moments)) else null });
+        try groups.append(a, .{
+            .name = name,
+            .seconds = seconds,
+            .samples = moments,
+            .fit = if (moments > 0) @as(f64, @floatFromInt(fit)) / @as(f64, @floatFromInt(moments)) else null,
+        });
     }
     l.groups = groups.items;
 }

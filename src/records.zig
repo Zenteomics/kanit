@@ -1,29 +1,12 @@
-//! Launch and attempt records under `<workdir>/.kanit/`. The first `run` or
-//! `clean` of a working directory whose records an earlier kanit kept in
-//! `.workz/` moves them here and leaves `.workz` as a link (`migrate`).
+//! Launch and attempt records under `<workdir>/.kanit/`: where they lie, how
+//! they are written, and the lock that one engine at a time holds on them.
 //!
-//! Layout:
-//!   .kanit/lock                      held with flock for the whole run
-//!   .kanit/state.json                resume state (state.zig)
-//!   .kanit/state.log                 each completed rule, until state.json is rewritten
-//!   .kanit/journal                   dispatch and done markers between state saves
-//!   .kanit/latest                    link to the newest launch
-//!   .kanit/launches/<id>/workflow    snapshot of the workflow file
-//!   .kanit/launches/<id>/launch.json options, engine identity, shared sizes
-//!   .kanit/launches/<id>/events.jsonl typed events, append-only
-//!   .kanit/launches/<id>/summary.json final counts and status
-//!   .kanit/launches/<id>/report.html  the launch's page (html.zig), redrawn while it runs
-//!   .kanit/launches/<id>/versions.json the output of each tool's version command,
-//!       with versions/ holding each one's whole output
-//!   .kanit/launches/<id>/control      commands for the running launch
-//!   .kanit/launches/<id>/shared/      service scripts, logs and stop pipes
-//!   .kanit/launches/<id>/attempts/<rule>/<NNN>/ command.sh, request.json,
-//!       stdout.log, stderr.log, record.json (written last), previous/,
-//!       failed/ (what a failed attempt left at its outputs), diagnostics/
-//!       (the tails a failed attempt kept), scratch/ ($KANIT_SCRATCH)
-//!   .kanit/launches/<id>/taken/<their id>/ results this launch took from
-//!       another run folder (take.zig): the launch.json, versions.json and
-//!       workflow of the launch that made them, and its attempts/
+//! The event stream is append-only, and a file that changes is replaced whole,
+//! so a reader sees one state or the next. An attempt's `record.json` is
+//! written last: an attempt without one never ended.
+//!
+//! A working directory whose records an earlier kanit kept in `.workz/` gets
+//! them moved here, with `.workz` left as a link.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -75,7 +58,8 @@ pub fn keptDiagnostics(gpa: Allocator, a: Allocator, dir: []const u8) ![]const [
     const path = try std.fs.path.join(a, &.{ dir, "record.json" });
     const bytes = sys.readFile(gpa, path) catch |err| return if (err == error.OutOfMemory) err else &.{};
     defer gpa.free(bytes);
-    const v = std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{ .allocate = .alloc_always }) catch |err| return if (err == error.OutOfMemory) err else &.{};
+    const v = std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{ .allocate = .alloc_always }) catch |err|
+        return if (err == error.OutOfMemory) err else &.{};
     if (v != .object) return &.{};
     const list = v.object.get("diagnostics") orelse return &.{};
     if (list != .array) return &.{};
@@ -185,7 +169,12 @@ pub fn takenFrom(gpa: Allocator, a: Allocator, attempt: []const u8) !?[]const u8
     if (!std.mem.eql(u8, std.fs.path.basename(std.fs.path.dirname(launch) orelse return null), taken_dir)) return null;
     const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ launch, "launch.json" })) catch return null;
     defer gpa.free(text);
-    const v = std.json.parseFromSliceLeaky(struct { workdir: []const u8 }, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return null;
+    const v = std.json.parseFromSliceLeaky(
+        struct { workdir: []const u8 },
+        a,
+        text,
+        .{ .ignore_unknown_fields = true, .allocate = .alloc_always },
+    ) catch return null;
     return v.workdir;
 }
 
@@ -236,7 +225,8 @@ fn wasRefused(gpa: Allocator, dir: []const u8) !bool {
     defer gpa.free(path);
     const text = sys.readFile(gpa, path) catch |err| return if (err == error.OutOfMemory) err else false;
     defer gpa.free(text);
-    const v = std.json.parseFromSlice(Status, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| return if (err == error.OutOfMemory) err else false;
+    const v = std.json.parseFromSlice(Status, gpa, text, .{ .ignore_unknown_fields = true }) catch |err|
+        return if (err == error.OutOfMemory) err else false;
     defer v.deinit();
     return std.mem.eql(u8, v.value.status, "refused");
 }

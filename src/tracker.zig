@@ -1,10 +1,8 @@
-//! The state of one launch, kept up to date from its event stream: every
-//! selected rule with its status and attempt, the shared inputs, the run
-//! samples and the waits for resource groups. The stream is read
-//! incrementally: an update parses only the complete lines appended since
-//! the previous one. The live views and the reports both build on it. Given
-//! the launch's names (`names.zig`), each rule also carries the tool, step
-//! and sample the views show.
+//! The state of one launch, kept up to date from its event stream. The live
+//! views and the reports both build on it.
+//!
+//! The stream is read incrementally: an update parses only the complete lines
+//! appended since the previous one.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");

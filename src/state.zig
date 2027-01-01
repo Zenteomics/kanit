@@ -2,18 +2,16 @@
 //!
 //! A rule is reused when its key matches the recorded key and every recorded
 //! output still has its recorded identity. The key covers the command, the
-//! search path, the resource request, the written paths, the identities of the
-//! inputs, the keys of the producing rules and the engine identity. File
-//! contents are read only for the input manifest and explicit verification.
+//! keyed environment variables, the resource request, the written paths, the
+//! identities of the inputs, the keys of the producing rules and the engine
+//! identity. File contents are read only for the input manifest and explicit
+//! verification.
 //!
-//! Outputs that `clean --intermediates` removed are listed in `removed` with
-//! the identity they had: an absent file listed there reads as that identity,
-//! so its producer stays done and its readers keep their keys, while a file
-//! that exists reads as itself. An output moved aside for an attempt that then
-//! failed comes back with a new change time; `restored` maps that identity to
-//! the recorded one, so the rules that read the file keep their keys until it
-//! changes again. Neither records directory is ever part of an input, and
-//! attempt paths recorded under `.workz/` are read and saved under `.kanit/`.
+//! An absent file listed in `removed` reads as the identity it had, so its
+//! producer stays done and its readers keep their keys. `restored` maps the
+//! identity a file has now to the recorded one it stands for, after a failed
+//! attempt's output was put back or a folder was copied. Attempt paths recorded
+//! under `.workz/` are read and saved under `.kanit/`.
 const std = @import("std");
 const sys = @import("sys.zig");
 const records = @import("records.zig");
@@ -110,9 +108,15 @@ pub const State = struct {
         for (envs) |k| if (self.data.envs.map.get(k)) |text|
             try w.writer.print("{f}\n", .{std.json.fmt(LogLine{ .env = k, .text = text }, .{ .emit_null_optional_fields = false })});
         for (files) |p| if (self.data.files.map.get(p)) |id|
-            try w.writer.print("{f}\n", .{std.json.fmt(LogLine{ .file = relative(self.root, p), .id = id }, .{ .emit_null_optional_fields = false })});
+            try w.writer.print("{f}\n", .{std.json.fmt(
+                LogLine{ .file = relative(self.root, p), .id = id },
+                .{ .emit_null_optional_fields = false },
+            )});
         for (rules) |name| if (self.data.rules.map.get(name)) |e|
-            try w.writer.print("{f}\n", .{std.json.fmt(LogLine{ .rule = name, .entry = try relativeEntry(a, self.root, e) }, .{ .emit_null_optional_fields = false })});
+            try w.writer.print("{f}\n", .{std.json.fmt(
+                LogLine{ .rule = name, .entry = try relativeEntry(a, self.root, e) },
+                .{ .emit_null_optional_fields = false },
+            )});
         const fd = try sys.openWrite(gpa, self.log_path, if (self.log_bytes == 0) .truncate else .append);
         defer sys.close(fd);
         try sys.truncateFd(fd, self.log_bytes);
@@ -136,7 +140,14 @@ pub const State = struct {
         var w: std.Io.Writer.Allocating = .init(gpa);
         defer w.deinit();
         if (data.restored == null)
-            try w.writer.print("{f}\n", .{std.json.fmt(.{ .format_version = data.format_version, .rules = data.rules, .files = data.files, .manifest = data.manifest, .envs = data.envs, .removed = data.removed }, .{})})
+            try w.writer.print("{f}\n", .{std.json.fmt(.{
+                .format_version = data.format_version,
+                .rules = data.rules,
+                .files = data.files,
+                .manifest = data.manifest,
+                .envs = data.envs,
+                .removed = data.removed,
+            }, .{})})
         else
             try w.writer.print("{f}\n", .{std.json.fmt(data, .{})});
         try sys.writeFileAtomic(gpa, self.path, w.written());
@@ -156,10 +167,26 @@ pub fn loadRecorded(gpa: Allocator, a: Allocator, rec: []const u8) !State {
 
 pub fn loadErrorText(a: Allocator, err: anyerror, rec: []const u8) !?[]const u8 {
     return switch (err) {
-        error.CorruptState => try std.fmt.allocPrint(a, "{s}/state.json cannot be read: it is not a valid kanit state; move it aside, and the next launch runs every rule", .{rec}),
-        error.UnsupportedState => try std.fmt.allocPrint(a, "{s}/state.json has a format version this kanit cannot read; use the kanit that wrote it, or move it aside, and the next launch runs every rule", .{rec}),
-        error.CorruptLog => try std.fmt.allocPrint(a, "{s}/state.log cannot be read: it is not a valid kanit state log; move it aside, and the rules it recorded since the last full save run again", .{rec}),
-        error.UnsupportedLog => try std.fmt.allocPrint(a, "{s}/state.log has a format version this kanit cannot read; use the kanit that wrote it, or move it aside, and the rules it recorded since the last full save run again", .{rec}),
+        error.CorruptState => try std.fmt.allocPrint(
+            a,
+            "{s}/state.json cannot be read: it is not a valid kanit state; move it aside, and the next launch runs every rule",
+            .{rec},
+        ),
+        error.UnsupportedState => try std.fmt.allocPrint(
+            a,
+            "{s}/state.json has a format version this kanit cannot read; use the kanit that wrote it, or move it aside, and the next launch runs every rule",
+            .{rec},
+        ),
+        error.CorruptLog => try std.fmt.allocPrint(
+            a,
+            "{s}/state.log cannot be read: it is not a valid kanit state log; move it aside, and the rules it recorded since the last full save run again",
+            .{rec},
+        ),
+        error.UnsupportedLog => try std.fmt.allocPrint(
+            a,
+            "{s}/state.log has a format version this kanit cannot read; use the kanit that wrote it, or move it aside, and the rules it recorded since the last full save run again",
+            .{rec},
+        ),
         else => null,
     };
 }
@@ -180,11 +207,13 @@ pub fn load(gpa: Allocator, rec: []const u8) !State {
         else => return err,
     };
     defer gpa.free(bytes);
-    var probe = std.json.parseFromSlice(struct { format_version: i64 }, gpa, bytes, .{ .ignore_unknown_fields = true }) catch |err| return if (err == error.OutOfMemory) err else error.CorruptState;
+    var probe = std.json.parseFromSlice(struct { format_version: i64 }, gpa, bytes, .{ .ignore_unknown_fields = true }) catch |err|
+        return if (err == error.OutOfMemory) err else error.CorruptState;
     const v = probe.value.format_version;
     probe.deinit();
     if (v < 1 or v > format_version) return error.UnsupportedState;
-    s.data = std.json.parseFromSliceLeaky(Data, a, bytes, .{ .allocate = .alloc_always }) catch |err| return if (err == error.OutOfMemory) err else error.CorruptState;
+    s.data = std.json.parseFromSliceLeaky(Data, a, bytes, .{ .allocate = .alloc_always }) catch |err|
+        return if (err == error.OutOfMemory) err else error.CorruptState;
     if (v < 3) try dropDevice(a, &s.data);
     if (v >= 4) try absoluteData(a, s.root, &s.data);
     s.data.format_version = format_version;
@@ -213,11 +242,13 @@ fn applyLog(s: *State, gpa: Allocator) !void {
     defer gpa.free(text);
     const end = (std.mem.lastIndexOfScalar(u8, text, '\n') orelse return) + 1;
     var lines = std.mem.splitScalar(u8, text[0 .. end - 1], '\n');
-    const header = std.json.parseFromSliceLeaky(struct { v: i64, base: []const u8 }, a, lines.first(), .{ .ignore_unknown_fields = true }) catch |err| return if (err == error.OutOfMemory) err else error.CorruptLog;
+    const header = std.json.parseFromSliceLeaky(struct { v: i64, base: []const u8 }, a, lines.first(), .{ .ignore_unknown_fields = true }) catch |err|
+        return if (err == error.OutOfMemory) err else error.CorruptLog;
     if (header.v < 1 or header.v > log_version) return error.UnsupportedLog;
     if (!std.mem.eql(u8, header.base, s.base)) return;
     while (lines.next()) |line| {
-        const l = std.json.parseFromSliceLeaky(LogLine, a, line, .{ .allocate = .alloc_always }) catch |err| return if (err == error.OutOfMemory) err else error.CorruptLog;
+        const l = std.json.parseFromSliceLeaky(LogLine, a, line, .{ .allocate = .alloc_always }) catch |err|
+            return if (err == error.OutOfMemory) err else error.CorruptLog;
         if (l.env) |k| {
             try s.data.envs.map.put(a, k, l.text orelse return error.CorruptLog);
         } else if (l.file) |p| {
@@ -419,7 +450,11 @@ pub const Identities = struct {
 
 fn walkErrorText(a: Allocator, err: anyerror, path: []const u8) ![]const u8 {
     return switch (err) {
-        error.NestedDirectorySymlink => std.fmt.allocPrint(a, "{s} is a symlink to a directory; declare the directory it names as an input of its own", .{path}),
+        error.NestedDirectorySymlink => std.fmt.allocPrint(
+            a,
+            "{s} is a symlink to a directory; declare the directory it names as an input of its own",
+            .{path},
+        ),
         else => std.fmt.allocPrint(a, "{s}: {s}", .{ path, sys.errorText(err) }),
     };
 }

@@ -1,15 +1,14 @@
 //! The run's reuse decision, without running: `plan`, `explain` and `verify`. A
-//! removed output that a running rule reads is rebuilt first: its producer runs
-//! again before the reader.
+//! launch decides with the same code before its first rule starts. A removed
+//! output that a running rule reads is rebuilt first: its producer runs again
+//! before the reader.
 //!
 //! `verify --copied` takes the files of a copied run folder for the recorded
-//! ones. A copy has the size and modification time of its original, whole seconds
-//! included, and another inode or change time. Its present identity is entered in
-//! the state's `restored`, where it stands for the recorded one, so no key
-//! changes. Where a digest is known, the bytes decide instead. A folder stands for
-//! the recorded one when nothing in it is newer than the rule that read it; files
-//! come first, because they are part of the digest of their folder. Equal size and
-//! time are no proof of equal bytes, so this happens on request only.
+//! ones. A copy has the size and modification time of its original and another
+//! inode; its present identity is entered in the state's `restored`, where it
+//! stands for the recorded one, so no key changes. Where a digest is known, the
+//! bytes decide instead. Equal size and time are no proof of equal bytes, so
+//! this happens on request only.
 const std = @import("std");
 const sys = @import("sys.zig");
 const workflow = @import("workflow.zig");
@@ -60,7 +59,16 @@ pub const Context = struct {
     looked: bool = false,
     latest: ?[]const u8 = null,
 
-    pub fn init(gpa: Allocator, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, st: *state.State, ids: *state.Identities, env_text: []const u8, environ: *const std.process.Environ.Map) !Context {
+    pub fn init(
+        gpa: Allocator,
+        a: Allocator,
+        wf: *const workflow.Workflow,
+        g: *const graph.Graph,
+        st: *state.State,
+        ids: *state.Identities,
+        env_text: []const u8,
+        environ: *const std.process.Environ.Map,
+    ) !Context {
         ids.removed = &st.data.removed;
         ids.restored = &st.data.restored;
         return .{
@@ -122,7 +130,12 @@ pub const Context = struct {
         if (numbers.len == 0) return null;
         const text = sys.readFile(self.gpa, try std.fs.path.join(self.a, &.{ dir, numbers[numbers.len - 1], "record.json" })) catch return null;
         defer self.gpa.free(text);
-        const record = std.json.parseFromSliceLeaky(struct { status: []const u8, reason: []const u8 }, self.a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return null;
+        const record = std.json.parseFromSliceLeaky(
+            struct { status: []const u8, reason: []const u8 },
+            self.a,
+            text,
+            .{ .ignore_unknown_fields = true, .allocate = .alloc_always },
+        ) catch return null;
         if (!std.mem.eql(u8, record.status, "failed")) return null;
         return try std.fmt.allocPrint(self.a, last_failed ++ ": {s}", .{record.reason});
     }
@@ -176,7 +189,8 @@ pub const Context = struct {
         for (r.input_abs, r.input) |in, written| {
             if (self.g.produces(in)) continue;
             const gone = self.st.data.removed.map.contains(in) and !sys.exists(self.gpa, in);
-            if (gone or (try self.ids.get(in)) == null) return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{written}) };
+            if (gone or (try self.ids.get(in)) == null)
+                return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{written}) };
         }
         for (self.g.parents[i]) |p| if (prior[p].run and !prior[p].check) {
             const pr = &self.wf.rules[p];
@@ -186,12 +200,31 @@ pub const Context = struct {
                 try std.fmt.allocPrint(self.a, "producer {s} runs", .{self.names.word[p]});
             return .{ .run = true, .reason = reason };
         };
-        const e = self.st.data.rules.map.get(r.name) orelse return .{ .run = true, .reason = (try self.lastFailure(r.name)) orelse "no completed record" };
+        const e = self.st.data.rules.map.get(r.name) orelse
+            return .{ .run = true, .reason = (try self.lastFailure(r.name)) orelse "no completed record" };
         var missing: ?[]const u8 = null;
-        const k = (try state.ruleKey(self.a, self.ids, self.wf, self.g.parents[i], i, self.st, &self.cut.?, Prior{ .ds = prior }, try self.env.of(self.st, r), self.engine_id, self.extras[i], &missing)) orelse
+        const k = (try state.ruleKey(
+            self.a,
+            self.ids,
+            self.wf,
+            self.g.parents[i],
+            i,
+            self.st,
+            &self.cut.?,
+            Prior{ .ds = prior },
+            try self.env.of(self.st, r),
+            self.engine_id,
+            self.extras[i],
+            &missing,
+        )) orelse
             return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "input missing: {s}", .{missing.?}) };
         if (self.asked(i)) return .{ .run = true, .check = self.checks and try self.current(i, &e, &k), .reason = "rerun requested", .key = k };
-        if (self.rebuild.get(i)) |path| return .{ .run = true, .reason = try std.fmt.allocPrint(self.a, "removed output needed: {s}", .{workflow.keyPath(self.wf.root, path)}), .key = k };
+        if (self.rebuild.get(i)) |path|
+            return .{ .run = true, .reason = try std.fmt.allocPrint(
+                self.a,
+                "removed output needed: {s}",
+                .{workflow.keyPath(self.wf.root, path)},
+            ), .key = k };
         const reason = switch (try state.reuseCheck(self.gpa, self.ids, &e, &k)) {
             .reuse => return .{ .run = false, .reason = "unchanged", .key = k },
             .key => |what| if (std.mem.eql(u8, what, "environment")) env: {
@@ -201,7 +234,12 @@ pub const Context = struct {
                     if (!std.mem.eql(u8, c.name, "PATH") or try self.env.counts(self.st, r)) try names.append(self.a, c.name);
                 }
                 if (names.items.len == 1) if (try self.env.moved(self.st, r)) |m|
-                    break :env try std.fmt.allocPrint(self.a, "PATH {s} {s}{s}{s}", .{ if (m.now == null) "no longer finds" else if (m.was == null) "now finds" else "finds another", m.name, if (m.script != null) ", named in " else "", m.script orelse "" });
+                    break :env try std.fmt.allocPrint(self.a, "PATH {s} {s}{s}{s}", .{
+                        if (m.now == null) "no longer finds" else if (m.was == null) "now finds" else "finds another",
+                        m.name,
+                        if (m.script != null) ", named in " else "",
+                        m.script orelse "",
+                    });
                 break :env try std.fmt.allocPrint(self.a, "environment changed: {s}", .{try std.mem.join(self.a, ", ", names.items)});
             } else try std.fmt.allocPrint(self.a, "{s} changed", .{what}),
             .output_missing => |p| try std.fmt.allocPrint(self.a, "output missing: {s}", .{p}),
@@ -226,14 +264,27 @@ pub fn writeStale(w: *std.Io.Writer, ctx: *const Context, list: []const Stale) !
         gop.value_ptr.last = s.rule;
     }
     for (steps.keys(), steps.values(), 0..) |step, v, k| {
-        if (k == stale_max) return w.print("note: {d} more {s} the same; kanit plan --json lists them all\n", .{ steps.count() - k, if (steps.count() - k == 1) "step has" else "steps have" });
+        if (k == stale_max)
+            return w.print(
+                "note: {d} more {s} the same; kanit plan --json lists them all\n",
+                .{ steps.count() - k, units.plural(steps.count() - k, "step has", "steps have") },
+            );
         const word = ctx.names.word[v.first.rule];
         if (v.paths == 1)
-            try w.print("note: rule {s} is reused, but {s} changed since it ran, and the rule does not declare it; add it to input, or run again with --rerun-rule {s}\n", .{ word, v.first.path, word })
+            try w.print(
+                "note: rule {s} is reused, but {s} changed since it ran, and the rule does not declare it; add it to input, or run again with --rerun-rule {s}\n",
+                .{ word, v.first.path, word },
+            )
         else if (v.rules == 1)
-            try w.print("note: rule {s} is reused, but {d} undeclared paths its command names changed since it ran, such as {s}; add them to input, or run again with --rerun-rule {s}\n", .{ word, v.paths, v.first.path, word })
+            try w.print(
+                "note: rule {s} is reused, but {d} undeclared paths its command names changed since it ran, such as {s}; add them to input, or run again with --rerun-rule {s}\n",
+                .{ word, v.paths, v.first.path, word },
+            )
         else
-            try w.print("note: {d} rules of step {s} are reused, but undeclared paths their commands name changed since they ran, such as {s}; add them to input, or run each again with --rerun-rule (kanit explain {s} lists them)\n", .{ v.rules, step, v.first.path, word });
+            try w.print(
+                "note: {d} rules of step {s} are reused, but undeclared paths their commands name changed since they ran, such as {s}; add them to input, or run each again with --rerun-rule (kanit explain {s} lists them)\n",
+                .{ v.rules, step, v.first.path, word },
+            );
     }
 }
 
@@ -267,8 +318,10 @@ pub const changed_there = "changed since it was made";
 
 pub fn reasonClass(reason: []const u8) []const u8 {
     for (taken_reasons) |r| if (std.mem.endsWith(u8, reason, r.end)) return r.class;
-    if (std.mem.startsWith(u8, reason, "producer ")) return if (std.mem.endsWith(u8, reason, if_repeated)) "a cutoff producer runs" ++ if_repeated else "a producer runs";
-    for ([_][]const u8{ last_failed, "input missing", "output missing", "output changed", "removed output needed", changed_there }) |p| if (std.mem.startsWith(u8, reason, p)) return p;
+    if (std.mem.startsWith(u8, reason, "producer "))
+        return if (std.mem.endsWith(u8, reason, if_repeated)) "a cutoff producer runs" ++ if_repeated else "a producer runs";
+    for ([_][]const u8{ last_failed, "input missing", "output missing", "output changed", "removed output needed", changed_there }) |p|
+        if (std.mem.startsWith(u8, reason, p)) return p;
     return reason;
 }
 
@@ -334,7 +387,13 @@ fn grouped(ctx: *const Context, mask: []const bool) bool {
 pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, mask: []const bool) !void {
     if (!grouped(ctx, mask)) return printRules(w, ctx, ds, mask);
     const n = &ctx.names;
-    const Row = struct { rules: usize = 0, run: usize = 0, take: usize = 0, first: ?usize = null, reasons: std.StringArrayHashMapUnmanaged(usize) = .empty };
+    const Row = struct {
+        rules: usize = 0,
+        run: usize = 0,
+        take: usize = 0,
+        first: ?usize = null,
+        reasons: std.StringArrayHashMapUnmanaged(usize) = .empty,
+    };
     const rows = try ctx.a.alloc(Row, n.steps.len);
     @memset(rows, .{});
     for (ctx.g.order) |i| {
@@ -375,7 +434,9 @@ pub fn printPlan(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
         }
         if (r.run == 1) {
             const i = r.first.?;
-            if (n.sample[i].len > 0) try w.print("{s}: ", .{n.sample[i]}) else if (!std.mem.eql(u8, n.word[i], st.name)) try w.print("{s}: ", .{n.word[i]});
+            if (n.sample[i].len > 0)
+                try w.print("{s}: ", .{n.sample[i]})
+            else if (!std.mem.eql(u8, n.word[i], st.name)) try w.print("{s}: ", .{n.word[i]});
             try w.print("{s}\n", .{ds[i].reason});
             continue;
         }
@@ -420,9 +481,24 @@ pub fn printJson(w: *std.Io.Writer, ctx: *const Context, ds: []const Decision, m
         if (!mask[i]) continue;
         const r = &ctx.wf.rules[i];
         total.add(ds[i], 1);
-        try list.append(ctx.a, .{ .rule = r.name, .step = r.labels.step, .sample = r.labels.sample, .run = ds[i].run, .take = ds[i].take, .reason = ds[i].reason });
+        try list.append(ctx.a, .{
+            .rule = r.name,
+            .step = r.labels.step,
+            .sample = r.labels.sample,
+            .run = ds[i].run,
+            .take = ds[i].take,
+            .reason = ds[i].reason,
+        });
     }
-    try w.print("{f}\n", .{std.json.fmt(.{ .v = records.record_version, .run = total.run, .take = total.take, .reuse = total.reuse, .from = ctx.from, .rules = list.items, .undeclared_changed = undeclared }, .{})});
+    try w.print("{f}\n", .{std.json.fmt(.{
+        .v = records.record_version,
+        .run = total.run,
+        .take = total.take,
+        .reuse = total.reuse,
+        .from = ctx.from,
+        .rules = list.items,
+        .undeclared_changed = undeclared,
+    }, .{})});
 }
 
 pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !void {
@@ -439,7 +515,10 @@ pub fn explain(w: *std.Io.Writer, ctx: *Context, mask: []const bool, i: usize) !
         return;
     };
     const here = sys.cwd(ctx.a) catch "";
-    const attempt = if (here.len > 1 and e.attempt.len > here.len + 1 and std.mem.startsWith(u8, e.attempt, here) and e.attempt[here.len] == '/') e.attempt[here.len + 1 ..] else e.attempt;
+    const attempt = if (here.len > 1 and e.attempt.len > here.len + 1 and std.mem.startsWith(u8, e.attempt, here) and e.attempt[here.len] == '/')
+        e.attempt[here.len + 1 ..]
+    else
+        e.attempt;
     try w.print("  recorded: {s}, attempt {s}\n", .{ e.finished, attempt });
     if (try records.takenFrom(ctx.gpa, ctx.a, e.attempt)) |from| try w.print("  taken from: {s}\n", .{from});
     if (d.key) |k| {
@@ -506,7 +585,16 @@ const OutputChecks = struct {
     removed: usize = 0,
     ok: bool = true,
 
-    fn rule(c: *OutputChecks, gpa: Allocator, a: Allocator, st: *state.State, ids: *state.Identities, r: *const workflow.Rule, i: usize, content: bool) !void {
+    fn rule(
+        c: *OutputChecks,
+        gpa: Allocator,
+        a: Allocator,
+        st: *state.State,
+        ids: *state.Identities,
+        r: *const workflow.Rule,
+        i: usize,
+        content: bool,
+    ) !void {
         const sa = st.allocator();
         const e = st.data.rules.map.getPtr(r.name) orelse {
             c.unrecorded += 1;
@@ -546,7 +634,16 @@ const OutputChecks = struct {
     }
 };
 
-pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.Identities, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, checks: Checks) !bool {
+pub fn verify(
+    w: *std.Io.Writer,
+    gpa: Allocator,
+    st: *state.State,
+    ids: *state.Identities,
+    wf: *const workflow.Workflow,
+    g: *const graph.Graph,
+    mask: []const bool,
+    checks: Checks,
+) !bool {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -560,7 +657,13 @@ pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.I
         const findings = try a.alloc(Entry, c.found.items.len);
         for (c.found.items, findings) |f, *e| {
             const r = &wf.rules[f.rule];
-            e.* = .{ .rule = r.name, .step = r.labels.step, .sample = r.labels.sample, .finding = f.kind, .path = if (f.path) |p| workflow.keyPath(wf.root, p) else null };
+            e.* = .{
+                .rule = r.name,
+                .step = r.labels.step,
+                .sample = r.labels.sample,
+                .finding = f.kind,
+                .path = if (f.path) |p| workflow.keyPath(wf.root, p) else null,
+            };
         }
         try w.print("{f}\n", .{std.json.fmt(.{
             .v = records.record_version,
@@ -580,8 +683,10 @@ pub fn verify(w: *std.Io.Writer, gpa: Allocator, st: *state.State, ids: *state.I
     try w.print("{d} {s} checked{s}", .{ c.checked, units.plural(c.checked, "output", "outputs"), if (checks.content) " by content" else "" });
     if (c.stored > 0) try w.print(", {d} digests stored", .{c.stored});
     try w.print(": {s}", .{if (c.ok) "all match" else "differences found"});
-    if (c.removed > 0) try w.print("; {d} {s} by clean --intermediates", .{ c.removed, units.plural(c.removed, "intermediate removed", "intermediates removed") });
-    if (c.unrecorded > 0) try w.print("; {d} selected {s} no record to check", .{ c.unrecorded, units.plural(c.unrecorded, "rule has", "rules have") });
+    if (c.removed > 0)
+        try w.print("; {d} {s} by clean --intermediates", .{ c.removed, units.plural(c.removed, "intermediate removed", "intermediates removed") });
+    if (c.unrecorded > 0)
+        try w.print("; {d} selected {s} no record to check", .{ c.unrecorded, units.plural(c.unrecorded, "rule has", "rules have") });
     try w.writeAll("\n");
     return ok;
 }
@@ -630,8 +735,16 @@ pub const Budget = struct {
     defaults: bool,
 };
 
-pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const workflow.Workflow, runs: []const bool, reused: usize, b: Budget) !usize {
-    try w.print("\nbudget: {d} {s}, ", .{ b.threads, if (b.threads == 1) "thread" else "threads" });
+pub fn printBudget(
+    gpa: Allocator,
+    a: Allocator,
+    w: *std.Io.Writer,
+    wf: *const workflow.Workflow,
+    runs: []const bool,
+    reused: usize,
+    b: Budget,
+) !usize {
+    try w.print("\nbudget: {d} {s}, ", .{ b.threads, units.plural(b.threads, "thread", "threads") });
     try units.size(w, @floatFromInt(b.memory_mib));
     try w.writeAll(if (b.defaults) " (the defaults; give --max-threads and --max-memory as for run)\n" else "\n");
     if (reused > 0) {
@@ -673,13 +786,17 @@ pub fn printBudget(gpa: Allocator, a: Allocator, w: *std.Io.Writer, wf: *const w
         if (r.threads <= b.threads and need <= b.memory_mib) continue;
         refused += 1;
         if (refused > 10) continue;
-        try w.print("does not fit: {s} needs {d} {s} and ", .{ r.name, r.threads, if (r.threads == 1) "thread" else "threads" });
+        try w.print("does not fit: {s} needs {d} {s} and ", .{ r.name, r.threads, units.plural(r.threads, "thread", "threads") });
         try units.size(w, @floatFromInt(need));
         try w.writeAll("\n");
     }
     if (refused > 10) try w.print("and {d} more {s} not fit\n", .{ refused - 10, if (refused == 11) "rule that does" else "rules that do" });
     if (largest) |i| {
-        try w.print("largest: {s} needs {d} {s} and ", .{ wf.rules[i].name, wf.rules[i].threads, if (wf.rules[i].threads == 1) "thread" else "threads" });
+        try w.print("largest: {s} needs {d} {s} and ", .{
+            wf.rules[i].name,
+            wf.rules[i].threads,
+            units.plural(wf.rules[i].threads, "thread", "threads"),
+        });
         try units.size(w, @floatFromInt(largest_need));
         try w.writeAll(if (unwritten > 0) " with the shared inputs measured now\n" else " with its shared inputs\n");
     }
@@ -700,7 +817,15 @@ const SizeAndTime = struct { size: u64, mtime_ns: i128 };
 
 const Digest = struct { sha256: []const u8, same: ?bool = null };
 
-pub fn takeCopies(gpa: Allocator, a: Allocator, st: *state.State, ids: *state.Identities, wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool) !CopiesTaken {
+pub fn takeCopies(
+    gpa: Allocator,
+    a: Allocator,
+    st: *state.State,
+    ids: *state.Identities,
+    wf: *const workflow.Workflow,
+    g: *const graph.Graph,
+    mask: []const bool,
+) !CopiesTaken {
     var t: CopiesTaken = .{};
     var digests: std.StringHashMapUnmanaged(Digest) = .empty;
     for (st.data.manifest.map.keys(), st.data.manifest.map.values()) |p, m| try digests.put(a, p, .{ .sha256 = m.sha256 });
@@ -746,11 +871,33 @@ pub fn isCopy(ids: *state.Identities, path: []const u8, was: []const u8) !bool {
 }
 
 pub fn writeCopiesNote(w: *std.Io.Writer, n: usize, other: ?[]const u8) !void {
-    try w.print("note: {d} {s}{s}{s} {s}, with the recorded size and modification time; ", .{ n, if (n == 1) "file" else "files", if (other != null) " in " else "", other orelse "", if (n == 1) "looks like a copy of a recorded one" else "look like copies of recorded ones" });
-    try w.writeAll(if (other == null) "if this folder was copied, kanit verify --copied lets its results be reused\n" else "if that folder was copied, --copied lets its results be taken\n");
+    try w.print("note: {d} {s}{s}{s} {s}, with the recorded size and modification time; ", .{
+        n,
+        units.plural(n, "file", "files"),
+        if (other != null) " in " else "",
+        other orelse "",
+        units.plural(n, "looks like a copy of a recorded one", "look like copies of recorded ones"),
+    });
+    try w.writeAll(
+        if (other == null)
+            "if this folder was copied, kanit verify --copied lets its results be reused\n"
+        else
+            "if that folder was copied, --copied lets its results be taken\n",
+    );
 }
 
-fn standUndeclared(gpa: Allocator, a: Allocator, st: *state.State, ids: *state.Identities, t: *CopiesTaken, digests: *std.StringHashMapUnmanaged(Digest), wf: *const workflow.Workflow, g: *const graph.Graph, mask: []const bool, which: enum { files, folders }) !void {
+fn standUndeclared(
+    gpa: Allocator,
+    a: Allocator,
+    st: *state.State,
+    ids: *state.Identities,
+    t: *CopiesTaken,
+    digests: *std.StringHashMapUnmanaged(Digest),
+    wf: *const workflow.Workflow,
+    g: *const graph.Graph,
+    mask: []const bool,
+    which: enum { files, folders },
+) !void {
     var folders: commands.Folders = .init(gpa, ids);
     defer folders.deinit();
     for (wf.rules, mask, 0..) |r, m, i| if (m) if (st.data.rules.map.get(r.name)) |e| {
@@ -776,7 +923,16 @@ fn endOf(e: *const state.Entry) ?i128 {
     return (tracker.parseTime(e.finished) orelse return null) + leeway_ns;
 }
 
-fn stand(gpa: Allocator, a: Allocator, st: *state.State, ids: *state.Identities, t: *CopiesTaken, digests: *std.StringHashMapUnmanaged(Digest), path: []const u8, was: []const u8) !void {
+fn stand(
+    gpa: Allocator,
+    a: Allocator,
+    st: *state.State,
+    ids: *state.Identities,
+    t: *CopiesTaken,
+    digests: *std.StringHashMapUnmanaged(Digest),
+    path: []const u8,
+    was: []const u8,
+) !void {
     const now = (sys.stat(gpa, path) catch return) orelse return;
     const text = try std.fmt.allocPrint(a, "{f}", .{now});
     if (eql(u8, ids.recorded(path, text), was) or ids.restoredAs(path, text) != null or !now.isReg()) return;

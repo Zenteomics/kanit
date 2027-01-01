@@ -1,22 +1,16 @@
 //! Commands that look at a launch from outside its engine: `watch`, `status`,
-//! `wait` and `logs`. They read its tracker, its attempt files and the cgroup
-//! counters of running rules, and write nothing.
+//! `wait` and `logs`. They read its records and the cgroup counters of running
+//! rules, and write nothing.
 //!
-//! `wait` follows the lock of the working directory. An engine takes it before its
-//! launch has a folder and keeps it until its last record is written, so a launch
-//! that is starting is waited for, and the next can start when the wait is over.
-//! Without a name the first launch seen running counts, even if another follows at
-//! once; one without a summary that gives way to a newer one had died before.
-//!
-//! `logs` prints the newest attempt in the newest launch that ran the rule, else
-//! the one `state.json` names, and without a rule the failed attempts of a launch.
+//! `wait` follows the lock of the working directory. An engine takes it before
+//! its launch has a folder and keeps it until its last record is written, so a
+//! launch that is starting is waited for, and the next can start when the wait
+//! is over.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
 const records = @import("records.zig");
-const cgroup = @import("cgroup.zig");
 const tui = @import("tui.zig");
-const model = @import("model.zig");
 const units = @import("units.zig");
 const fields = @import("fields.zig");
 const tracker = @import("tracker.zig");
@@ -127,7 +121,16 @@ pub fn history(gpa: Allocator, w: *std.Io.Writer, root: []const u8, n: usize, js
         try w.print("{f}\n", .{std.json.fmt(rows.items, .{})});
         return;
     }
-    try w.print("{s:<30} {s:<13} {s:>8} {s:>10} {s:>7} {s:>7} {s:>8} {s:>10}\n", .{ "LAUNCH", "STATUS", "ELAPSED", "COMPLETED", "REUSED", "FAILED", "BLOCKED", "CANCELLED" });
+    try w.print("{s:<30} {s:<13} {s:>8} {s:>10} {s:>7} {s:>7} {s:>8} {s:>10}\n", .{
+        "LAUNCH",
+        "STATUS",
+        "ELAPSED",
+        "COMPLETED",
+        "REUSED",
+        "FAILED",
+        "BLOCKED",
+        "CANCELLED",
+    });
     for (rows.items) |r| {
         if (r.elapsed_s == null) {
             try w.print("{s:<30} {s}\n", .{ r.launch, r.status });
@@ -155,7 +158,8 @@ pub fn status(gpa: Allocator, io: std.Io, dir: []const u8, human: bool, style: l
     const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ dir, "summary.json" })) catch |err| switch (err) {
         error.FileNotFound => {
             const active = records.launchActive(gpa, dir);
-            if (!active) std.debug.print("kanit: launch {s} did not finish: its engine ended without recording its end\n", .{std.fs.path.basename(dir)});
+            if (!active)
+                std.debug.print("kanit: launch {s} did not finish: its engine ended without recording its end\n", .{std.fs.path.basename(dir)});
             return try runningJson(gpa, dir, if (active) "running" else "unfinished") and active;
         },
         else => return err,
@@ -164,7 +168,10 @@ pub fn status(gpa: Allocator, io: std.Io, dir: []const u8, human: bool, style: l
     _ = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| switch (err) {
         error.OutOfMemory => return err,
         else => {
-            std.debug.print("kanit: {s}/summary.json is not valid JSON, so the launch's result cannot be shown; its events and attempt records remain\n", .{dir});
+            std.debug.print(
+                "kanit: {s}/summary.json is not valid JSON, so the launch's result cannot be shown; its events and attempt records remain\n",
+                .{dir},
+            );
             return false;
         },
     };
@@ -213,7 +220,10 @@ fn runningJson(gpa: Allocator, dir: []const u8, status_text: []const u8) !bool {
             .pending = pending,
         },
         .selected = tr.selected,
-        .elapsed_s = if (tr.started_ns > 0) units.seconds(@max((if (std.mem.eql(u8, status_text, "running")) sys.realNs() else tr.last_ns) - tr.started_ns, 0)) else 0,
+        .elapsed_s = if (tr.started_ns > 0)
+            units.seconds(@max((if (std.mem.eql(u8, status_text, "running")) sys.realNs() else tr.last_ns) - tr.started_ns, 0))
+        else
+            0,
         .finished = @as(?[]const u8, null),
         .@"error" = @as(?[]const u8, null),
         .engine_cost = @as(?u8, null),

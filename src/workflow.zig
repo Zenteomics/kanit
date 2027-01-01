@@ -325,7 +325,13 @@ const Parser = struct {
         };
     }
 
-    fn intermediate(self: *Parser, table: *const toml.Table, at: []const toml.PathSegment, name: []const u8, output: []const []const u8) ![]const []const u8 {
+    fn intermediate(
+        self: *Parser,
+        table: *const toml.Table,
+        at: []const toml.PathSegment,
+        name: []const u8,
+        output: []const []const u8,
+    ) ![]const []const u8 {
         const v = table.get("intermediate") orelse return &.{};
         const outs = try absAll(self.arena, self.root, output);
         switch (v) {
@@ -337,7 +343,12 @@ const Parser = struct {
         for (listed) |l| {
             for (outs) |o| {
                 if (std.mem.eql(u8, o, l)) break;
-            } else return self.failKey(at, "intermediate", "rule {s}: intermediate '{s}' is not one of its outputs", .{ name, keyPath(self.root, l) });
+            } else return self.failKey(
+                at,
+                "intermediate",
+                "rule {s}: intermediate '{s}' is not one of its outputs",
+                .{ name, keyPath(self.root, l) },
+            );
         }
         return listed;
     }
@@ -385,8 +396,17 @@ const Parser = struct {
             if (!localPath(src))
                 return self.failKey(at, "mounts", "{s} {s}: invalid mount source '{s}'", .{ what, name, src });
             if (!std.fs.path.isAbsolute(target) or std.mem.eql(u8, target, "/") or hasParentComponent(target))
-                return self.failKey(at, "mounts", "{s} {s}: mount target '{s}' must be an absolute path in the image other than /", .{ what, name, target });
-            try out.append(self.arena, .{ .source = try self.arena.dupe(u8, src), .source_abs = try sys.absolute(self.arena, self.root, src), .target = try self.arena.dupe(u8, target) });
+                return self.failKey(
+                    at,
+                    "mounts",
+                    "{s} {s}: mount target '{s}' must be an absolute path in the image other than /",
+                    .{ what, name, target },
+                );
+            try out.append(self.arena, .{
+                .source = try self.arena.dupe(u8, src),
+                .source_abs = try sys.absolute(self.arena, self.root, src),
+                .target = try self.arena.dupe(u8, target),
+            });
         }
         return out.items;
     }
@@ -641,7 +661,12 @@ fn parseIdentity(p: *Parser, doc: *const toml.Table, wf: *Workflow) !void {
     wf.version = (try keep(?[]const u8, p.str(meta, "version", &at, "workflow"), null)) orelse "";
     const format = (try p.int(meta, "format_version", &at, "workflow")) orelse return;
     if (format != format_version)
-        return p.failKey(&at, "format_version", "workflow format_version {d} is not supported; this engine reads format {d}", .{ format, format_version });
+        return p.failKey(
+            &at,
+            "format_version",
+            "workflow format_version {d} is not supported; this engine reads format {d}",
+            .{ format, format_version },
+        );
 }
 
 const Defaults = struct { threads: ?i64 = null, memory: ?[]const u8 = null };
@@ -685,7 +710,8 @@ fn parseGroup(p: *Parser, name: []const u8, v: toml.Value) !Group {
         .table => |t| t,
         else => return p.fail(&at, "resource_groups.{s} must be a table", .{name}),
     };
-    if (!validName(name)) return p.fail(&at, "invalid resource group name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
+    if (!validName(name))
+        return p.fail(&at, "invalid resource group name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
     try p.keysNoted(g, &group_keys, &at, "a resource group");
     const max = (try p.int(g, "max", &at, "resource group")) orelse return p.fail(&at, "resource_groups.{s}.max is required", .{name});
     if (max < 1 or max > count_max) return p.failKey(&at, "max", "resource_groups.{s}.max must be from 1 to {d}", .{ name, count_max });
@@ -699,8 +725,14 @@ fn parseShared(p: *Parser, name: []const u8, v: toml.Value) !Shared {
         .table => |t| t,
         else => return p.fail(&at, "shared.{s} must be a table", .{name}),
     };
-    if (!validName(name)) return p.fail(&at, "invalid shared name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
-    if (name.len > shared_name_max) return p.fail(&at, "shared name '{s}' has {d} characters; its records are files of that name, which can take {d}", .{ name, name.len, shared_name_max });
+    if (!validName(name))
+        return p.fail(&at, "invalid shared name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
+    if (name.len > shared_name_max)
+        return p.fail(
+            &at,
+            "shared name '{s}' has {d} characters; its records are files of that name, which can take {d}",
+            .{ name, name.len, shared_name_max },
+        );
     try p.keysNoted(s, &shared_keys, &at, "a shared input");
     const sp = try p.str(s, "path", &at, "shared");
     if (sp) |shared_path| if (!localPath(shared_path)) return p.failKey(&at, "path", "shared.{s}.path must be an explicit local path", .{name});
@@ -709,15 +741,18 @@ fn parseShared(p: *Parser, name: []const u8, v: toml.Value) !Shared {
     const memory = try p.str(s, "memory", &at, "shared");
     if (image == null) {
         if (sp == null) return p.fail(&at, "shared.{s} needs a path, or a container, command and memory for a service", .{name});
-        if (command != null or memory != null) return p.fail(&at, "shared.{s}: command and memory belong to a service, which needs a container", .{name});
+        if (command != null or memory != null)
+            return p.fail(&at, "shared.{s}: command and memory belong to a service, which needs a container", .{name});
     } else {
         if (command == null) return p.failKey(&at, "container", "shared.{s}: a service needs a command", .{name});
         if (memory == null) return p.failKey(&at, "container", "shared.{s}: a service needs the memory it holds", .{name});
     }
-    const mib: ?u64 = if (memory) |m| parseMemoryMib(m) orelse return p.failKey(&at, "memory", "shared.{s}: invalid memory '{s}'", .{ name, m }) else null;
+    const mib: ?u64 = if (memory) |m| parseMemoryMib(m) orelse
+        return p.failKey(&at, "memory", "shared.{s}: invalid memory '{s}'", .{ name, m }) else null;
     const timeout_s: ?u64 = if (try p.str(s, "timeout", &at, "shared")) |text| blk: {
         if (image == null) return p.failKey(&at, "timeout", "shared.{s}: timeout limits a service's loading, which needs a container", .{name});
-        break :blk parseDuration(text) orelse return p.failKey(&at, "timeout", "shared.{s}: invalid timeout '{s}' (use for example \"90s\", \"30m\", \"2h\")", .{ name, text });
+        break :blk parseDuration(text) orelse
+            return p.failKey(&at, "timeout", "shared.{s}: invalid timeout '{s}' (use for example \"90s\", \"30m\", \"2h\")", .{ name, text });
     } else null;
     const retries: u32 = if (try p.int(s, "retries", &at, "shared")) |n| blk: {
         if (image == null) return p.failKey(&at, "retries", "shared.{s}: retries start a service again, which needs a container", .{name});
@@ -725,7 +760,8 @@ fn parseShared(p: *Parser, name: []const u8, v: toml.Value) !Shared {
         break :blk @intCast(n);
     } else 0;
     const svc_mounts = try p.imageMounts(s, &at, "shared", name);
-    if (svc_mounts.len > 0 and image == null) return p.failKey(&at, "mounts", "shared.{s}: mounts place host files inside a service's image, which needs a container", .{name});
+    if (svc_mounts.len > 0 and image == null)
+        return p.failKey(&at, "mounts", "shared.{s}: mounts place host files inside a service's image, which needs a container", .{name});
     return .{
         .name = try arena.dupe(u8, name),
         .path = sp,
@@ -829,7 +865,14 @@ fn parseLinks(p: *Parser, r: *const toml.Table, at: []const toml.PathSegment, na
     return links.items;
 }
 
-fn parseLabels(p: *Parser, r: *const toml.Table, at: []const toml.PathSegment, name: []const u8, container: ?[]const u8, version: ?[]const u8) !Labels {
+fn parseLabels(
+    p: *Parser,
+    r: *const toml.Table,
+    at: []const toml.PathSegment,
+    name: []const u8,
+    container: ?[]const u8,
+    version: ?[]const u8,
+) !Labels {
     var labels = deriveLabels(name, container);
     inline for (label_keys) |key| if (try p.str(r, key, at, name)) |value| {
         if (!validLabel(value))
@@ -883,7 +926,12 @@ fn parseRule(p: *Parser, wf: *const Workflow, defaults: Defaults, i: usize, v: t
     if (!validName(name))
         return p.failKey(&at, "name", "invalid rule name '{s}': use ASCII letters, digits, '_', '.', '-', starting with a letter or digit", .{name});
     if (name.len > rule_name_max)
-        return p.failKey(&at, "name", "rule name '{s}' has {d} characters; its attempts are kept in a directory of that name, which can take {d}", .{ name, name.len, rule_name_max });
+        return p.failKey(
+            &at,
+            "name",
+            "rule name '{s}' has {d} characters; its attempts are kept in a directory of that name, which can take {d}",
+            .{ name, name.len, rule_name_max },
+        );
     const shell = try parseCommand(p, r, &at, name);
     const written_input = try p.strings(r, "input", &at, name);
     const output = try p.strings(r, "output", &at, name);
@@ -986,7 +1034,15 @@ pub fn within(root: []const u8, path: []const u8) bool {
     return path.len == root.len or path[root.len] == '/' or std.mem.eql(u8, root, "/");
 }
 
-fn checkWritable(gpa: Allocator, wf: *const Workflow, cache: *PathCache, rule: []const u8, written: []const u8, abs: []const u8, problem: *Problem) !void {
+fn checkWritable(
+    gpa: Allocator,
+    wf: *const Workflow,
+    cache: *PathCache,
+    rule: []const u8,
+    written: []const u8,
+    abs: []const u8,
+    problem: *Problem,
+) !void {
     if (!relativeLocal(written))
         return problem.set(gpa, "rule {s}: '{s}' must be a relative path inside the working directory", .{ rule, written });
     if (namesDirectory(written))
@@ -1102,7 +1158,11 @@ fn destinationOfInput(cache: *PathCache, path: []const u8) !?[]u8 {
             if (id.mode & 0o170000 != 0o120000) continue;
             const target = try sys.readlink(gpa, head);
             defer gpa.free(target);
-            at = try cache.keep(try std.fs.path.resolve(gpa, &.{ std.fs.path.dirname(head) orelse "/", target, std.mem.trimStart(u8, at[head.len..], "/") }));
+            at = try cache.keep(try std.fs.path.resolve(gpa, &.{
+                std.fs.path.dirname(head) orelse "/",
+                target,
+                std.mem.trimStart(u8, at[head.len..], "/"),
+            }));
             continue :follow;
         }
         return cache.destination(at);
@@ -1267,7 +1327,10 @@ const RuleChecks = struct {
             }
             var it: WrittenPaths = .{ .rule = r };
             while (it.next()) |p| if (p.abs.len > in.len and within(in, p.abs))
-                try c.add("rule {s}: {s}'{s}' is inside its directory input '{s}'; write it outside that directory", .{ r.name, p.what(), p.written, in_written });
+                try c.add(
+                    "rule {s}: {s}'{s}' is inside its directory input '{s}'; write it outside that directory",
+                    .{ r.name, p.what(), p.written, in_written },
+                );
         }
     }
 
@@ -1320,7 +1383,10 @@ const RuleChecks = struct {
             var dir = std.fs.path.dirname(p.abs) orelse continue;
             while (dir.len > c.wf.root.len and within(c.wf.root, dir)) : (dir = std.fs.path.dirname(dir) orelse break) {
                 const owner = c.writer(dir) orelse continue;
-                try c.add("rule {s}: {s}'{s}' needs '{s}' to be a directory, but rule {s} writes that path as a file", .{ r.name, p.what(), p.written, keyPath(c.wf.root, dir), owner });
+                try c.add(
+                    "rule {s}: {s}'{s}' needs '{s}' to be a directory, but rule {s} writes that path as a file",
+                    .{ r.name, p.what(), p.written, keyPath(c.wf.root, dir), owner },
+                );
                 break;
             }
         }
@@ -1336,7 +1402,10 @@ const RuleChecks = struct {
         if (c.side_inodes.count() > 0) if (try c.cache.stat(abs)) |id| if (c.side_inodes.get(.{ .dev = id.dev, .ino = id.ino })) |owner|
             return c.add("rule {s}: input '{s}' is the same file as the log or benchmark of rule {s}", .{ r.name, written, owner });
         if (try dotDotDiffers(c.gpa, &c.cache, c.wf.root, written, abs))
-            return c.add("rule {s}: input '{s}' names another file than it spells: a '..' follows a symlink; write the path without '..'", .{ r.name, written });
+            return c.add(
+                "rule {s}: input '{s}' names another file than it spells: a '..' follows a symlink; write the path without '..'",
+                .{ r.name, written },
+            );
         if (!c.outputs.contains(abs) and try c.reachesOutput(abs))
             try c.add("rule {s}: declare the producer path instead of the symlink '{s}'", .{ r.name, written });
     }
@@ -1360,7 +1429,10 @@ const RuleChecks = struct {
             const at = try std.fs.path.join(c.gpa, &.{ r.workdir_abs orelse return, l.name });
             defer c.gpa.free(at);
             const owner = c.writer(at) orelse continue;
-            try c.add("rule {s}: link '{s}' in workdir '{s}' stands where rule {s} writes, so writing there would change '{s}'", .{ r.name, l.name, r.workdir.?, owner, l.target });
+            try c.add(
+                "rule {s}: link '{s}' in workdir '{s}' stands where rule {s} writes, so writing there would change '{s}'",
+                .{ r.name, l.name, r.workdir.?, owner, l.target },
+            );
         }
     }
 };

@@ -1,27 +1,18 @@
-//! Results from another run folder: `plan --from DIR` and `run --from DIR`.
-//!
-//! A result is taken when it would be reused if this workflow ran in DIR. So
-//! the workflow is read once more with DIR as its root and decided by the same
-//! code, on the records and files there. A relative path that names another
-//! file here, such as the sample sheet of each folder, counts as the same one
+//! Results from another run folder: `plan --from DIR` and `run --from DIR`. A
+//! result is taken when it would be reused if this workflow ran in DIR, so the
+//! workflow is read once more with DIR as its root and decided by the same
+//! code. A relative path that names another file here counts as the same one
 //! when the bytes are equal.
 //!
-//! Files are copied by reflink where the file system has it, and as plain
-//! copies elsewhere, never as links: a tool that writes in place would change
-//! both folders. DIR is only read. A taken result is recorded with the
-//! identities its files have here, as if it had run here, and its attempt lies
-//! in `taken/` of the launch that took it.
+//! DIR is only read. Files are copied by reflink where the file system has it,
+//! and as plain copies elsewhere, never as links: a tool that writes in place
+//! would change both folders. A taken result is recorded as if it had run here.
+//! Behind a `cutoff` producer that has to run, a result comes along too, and
+//! the launch reuses it if the producer writes the same bytes again.
 //!
-//! Behind a `cutoff` producer that has to run, a result may still hold: it
-//! comes along too, recorded with the outputs its producer had there, and the
-//! launch reuses it if the producer writes the same bytes again.
-//!
-//! Commands write more than their rules declare, and later rules may use it,
-//! such as an index beside an alignment. So the undeclared files go along: the
-//! ones in or below the folder of a taken output that changed since its rule
-//! began, unless a rule that is not taken writes in a folder nearer to them.
-//! Files that lie in no rule's folder, and those at the top of the run folder,
-//! go along when they changed while the attempt of a taken rule ran.
+//! Commands write more than their rules declare, such as an index beside an
+//! alignment. So undeclared files that changed since a taken rule began go
+//! along when they lie with its outputs, or when they changed while it ran.
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
@@ -50,7 +41,15 @@ pub const Source = struct {
     g: graph.Graph,
     lock: ?sys.Fd,
 
-    pub fn open(gpa: Allocator, a: Allocator, root: []const u8, here: *const workflow.Workflow, file: []const u8, hold: bool, why: *[]const u8) !*Source {
+    pub fn open(
+        gpa: Allocator,
+        a: Allocator,
+        root: []const u8,
+        here: *const workflow.Workflow,
+        file: []const u8,
+        hold: bool,
+        why: *[]const u8,
+    ) !*Source {
         if (eql(u8, root, here.root)) return refused(a, why, "--from names the working directory itself", .{});
         const rec = try records.recordsDir(a, root);
         if (!sys.exists(gpa, rec)) return refused(a, why, "{s} holds no kanit records", .{root});
@@ -66,10 +65,12 @@ pub const Source = struct {
         errdefer st.deinit();
         var problem: workflow.Problem = .{};
         defer gpa.free(problem.message);
-        var wf = workflow.loadRecorded(gpa, file, root, &problem) catch |err| return if (err == error.Invalid) refused(a, why, "{s}: {s}", .{ root, problem.message }) else err;
+        var wf = workflow.loadRecorded(gpa, file, root, &problem) catch |err|
+            return if (err == error.Invalid) refused(a, why, "{s}: {s}", .{ root, problem.message }) else err;
         errdefer wf.deinit();
         for (@constCast(wf.rules), here.rules) |*there, r| there.threads = r.threads;
-        var g = graph.build(gpa, &wf, &problem) catch |err| return if (err == error.Cycle or err == error.Invalid) refused(a, why, "{s}: {s}", .{ root, problem.message }) else err;
+        var g = graph.build(gpa, &wf, &problem) catch |err|
+            return if (err == error.Cycle or err == error.Invalid) refused(a, why, "{s}: {s}", .{ root, problem.message }) else err;
         errdefer g.deinit();
         const s = try a.create(Source);
         s.* = .{ .gpa = gpa, .root = root, .st = st, .ids = undefined, .wf = wf, .g = g, .lock = lock };
@@ -255,7 +256,20 @@ const Chooser = struct {
         }
         if (!waits) return false;
         var missing: ?[]const u8 = null;
-        const k = (try state.ruleKey(self.a, there.ids, there.wf, there.g.parents[i], i, there.st, cut, Recorded{}, try out.there.env.of(there.st, &there.wf.rules[i]), there.engine_id, there.extras[i], &missing)) orelse return false;
+        const k = (try state.ruleKey(
+            self.a,
+            there.ids,
+            there.wf,
+            there.g.parents[i],
+            i,
+            there.st,
+            cut,
+            Recorded{},
+            try out.there.env.of(there.st, &there.wf.rules[i]),
+            there.engine_id,
+            there.extras[i],
+            &missing,
+        )) orelse return false;
         return try state.reuseCheck(self.gpa, there.ids, &e, &k) == .reuse;
     }
 
@@ -266,7 +280,8 @@ const Chooser = struct {
         for (r.input, r.input_abs, mine.input_abs) |written, there, here| {
             if (eql(u8, there, here) or self.src.g.producer.contains(there)) continue;
             if (self.src.g.produces(there)) {
-                if (!try self.agreesWith(out, written, there, here, true)) return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[2].end, .{written});
+                if (!try self.agreesWith(out, written, there, here, true))
+                    return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[2].end, .{written});
                 continue;
             }
             const seen = try self.inputs.getOrPut(self.a, there);
@@ -277,7 +292,8 @@ const Chooser = struct {
         const reads = self.reads[i].?;
         if (reads.apart) |path| return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[3].end, .{path});
         for (reads.inside) |path| {
-            if (!try self.agreesWith(out, path, try join(self.a, &.{ self.src.root, path }), try join(self.a, &.{ self.ctx.wf.root, path }), false)) return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[3].end, .{path});
+            if (!try self.agreesWith(out, path, try join(self.a, &.{ self.src.root, path }), try join(self.a, &.{ self.ctx.wf.root, path }), false))
+                return try std.fmt.allocPrint(self.a, "{s}" ++ plan.taken_reasons[3].end, .{path});
         }
         return null;
     }
@@ -358,7 +374,10 @@ const Chooser = struct {
         if (out.also[i]) return why;
         for (self.ctx.g.parents[i]) |p| if (self.held[p]) {
             const word = self.ctx.names.word[p];
-            return if (here[p].run) std.fmt.allocPrint(self.a, "producer {s} runs", .{word}) else std.fmt.allocPrint(self.a, "producer {s}" ++ plan.taken_reasons[1].end, .{word});
+            return if (here[p].run)
+                std.fmt.allocPrint(self.a, "producer {s} runs", .{word})
+            else
+                std.fmt.allocPrint(self.a, "producer {s}" ++ plan.taken_reasons[1].end, .{word});
         };
         if (std.mem.endsWith(u8, why, plan.if_repeated)) return why[0 .. why.len - plan.if_repeated.len];
         const changed = "output changed: ";
@@ -390,9 +409,18 @@ const Chooser = struct {
 
     fn spanOf(self: *Chooser, e: state.Entry) !?Span {
         const wall: i128 = @trunc(e.wall_s * std.time.ns_per_s);
-        const text = sys.readFile(self.gpa, try join(self.a, &.{ e.attempt, "record.json" })) catch |err| if (err == error.OutOfMemory) return err else "";
+        const text = sys.readFile(self.gpa, try join(self.a, &.{ e.attempt, "record.json" })) catch |err|
+            if (err == error.OutOfMemory) return err else "";
         defer self.gpa.free(text);
-        const started: ?i128 = if (std.json.parseFromSliceLeaky(struct { started: []const u8 }, self.a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always })) |v| tracker.parseTime(v.started) else |_| null;
+        const started: ?i128 = if (std.json.parseFromSliceLeaky(
+            struct { started: []const u8 },
+            self.a,
+            text,
+            .{ .ignore_unknown_fields = true, .allocate = .alloc_always },
+        )) |v|
+            tracker.parseTime(v.started)
+        else |_|
+            null;
         const from = started orelse (tracker.parseTime(e.finished) orelse return null) - wall;
         return .{ .from = from - clock_step_ns, .to = from + wall + std.time.ns_per_ms };
     }
@@ -448,7 +476,8 @@ const Chooser = struct {
     fn earlierWrites(self: *Chooser, w: *Walk, launch: []const u8) !void {
         var problem: workflow.Problem = .{};
         defer self.gpa.free(problem.message);
-        var wf = workflow.loadRecorded(self.gpa, try join(self.a, &.{ launch, "workflow" }), self.src.root, &problem) catch |err| return if (err == error.OutOfMemory) err else {};
+        var wf = workflow.loadRecorded(self.gpa, try join(self.a, &.{ launch, "workflow" }), self.src.root, &problem) catch |err|
+            return if (err == error.OutOfMemory) err else {};
         defer wf.deinit();
         for (wf.rules) |*r| {
             for (r.output_abs) |o| {
@@ -580,7 +609,15 @@ pub fn merge(choice: *const Choice, mask: []const bool, here: []plan.Decision) v
 
 // --- Taking ---
 
-pub const Taken = struct { rules: usize = 0, waiting: usize = 0, files: usize = 0, undeclared: usize = 0, unreadable: usize = 0, bytes: u64 = 0, copied_bytes: u64 = 0 };
+pub const Taken = struct {
+    rules: usize = 0,
+    waiting: usize = 0,
+    files: usize = 0,
+    undeclared: usize = 0,
+    unreadable: usize = 0,
+    bytes: u64 = 0,
+    copied_bytes: u64 = 0,
+};
 
 pub fn carry(ctx: *plan.Context, src: *Source, choice: *Choice, launch_dir: []const u8, floor_mib: u64, why: *[]const u8) !Taken {
     const a = ctx.a;
@@ -602,7 +639,8 @@ pub fn carry(ctx: *plan.Context, src: *Source, choice: *Choice, launch_dir: []co
         if (f.kind == .side) try sys.unlink(gpa, to);
         if (f.link) {
             const target = try sys.readlink(scratch.allocator(), from);
-            try sys.symlink(gpa, if (std.fs.path.isAbsolute(target) and within(src.root, target)) try join(scratch.allocator(), &.{ root, keyPath(src.root, target) }) else target, to);
+            const inside = std.fs.path.isAbsolute(target) and within(src.root, target);
+            try sys.symlink(gpa, if (inside) try join(scratch.allocator(), &.{ root, keyPath(src.root, target) }) else target, to);
         } else {
             const c = sys.copyFile(gpa, from, to, .whole) catch |err| {
                 if (err != error.AccessDenied or f.kind != .undeclared) return err;
@@ -616,7 +654,13 @@ pub fn carry(ctx: *plan.Context, src: *Source, choice: *Choice, launch_dir: []co
             if (!c.shared and f.size > 0) {
                 if (t.copied_bytes == 0) {
                     const free = (try sys.space(gpa, root)).free_mib;
-                    if (left / (1 << 20) + floor_mib > free) return refused(a, why, "the files left to copy need {s}, and of the {s} free in {s} --min-free-disk keeps {s}", .{ try sizeText(a, left), try sizeText(a, free << 20), root, try sizeText(a, floor_mib << 20) });
+                    if (left / (1 << 20) + floor_mib > free)
+                        return refused(
+                            a,
+                            why,
+                            "the files left to copy need {s}, and of the {s} free in {s} --min-free-disk keeps {s}",
+                            .{ try sizeText(a, left), try sizeText(a, free << 20), root, try sizeText(a, floor_mib << 20) },
+                        );
                 }
                 t.copied_bytes += f.size;
             }
@@ -663,13 +707,30 @@ fn record(ctx: *plan.Context, src: *Source, choice: *Choice, launch_dir: []const
         }
         var missing: ?[]const u8 = null;
         const env_text = src.st.data.envs.map.get(was.env) orelse ctx.env_text;
-        const k = (try state.ruleKey(sa, ctx.ids, ctx.wf, ctx.g.parents[i], i, st, &cut, Recorded{}, env_text, ctx.engine_id, ctx.extras[i], &missing)) orelse continue;
+        const k = (try state.ruleKey(
+            sa,
+            ctx.ids,
+            ctx.wf,
+            ctx.g.parents[i],
+            i,
+            st,
+            &cut,
+            Recorded{},
+            env_text,
+            ctx.engine_id,
+            ctx.extras[i],
+            &missing,
+        )) orelse continue;
         const outputs = try sa.alloc(state.Output, r.output_abs.len);
         const whole = for (r.output_abs, src.wf.rules[i].output_abs, outputs) |o, from, *x| {
             const digest = for (known) |y| {
                 if (eql(u8, y.path, from)) break y.sha256;
             } else null;
-            x.* = .{ .path = try sa.dupe(u8, o), .id = try sa.dupe(u8, (try ctx.ids.get(o)) orelse break false), .sha256 = if (digest) |d| try sa.dupe(u8, d) else null };
+            x.* = .{
+                .path = try sa.dupe(u8, o),
+                .id = try sa.dupe(u8, (try ctx.ids.get(o)) orelse break false),
+                .sha256 = if (digest) |d| try sa.dupe(u8, d) else null,
+            };
         } else true;
         if (!whole) continue;
         try st.data.rules.map.put(sa, try sa.dupe(u8, r.name), .{
@@ -716,17 +777,32 @@ fn ownedIds(a: Allocator, ids: []const state.InputId) ![]const state.InputId {
     return out;
 }
 
-fn copyAttempt(ctx: *plan.Context, src: *Source, choice: *Choice, i: usize, launch_dir: []const u8, launches: *std.StringHashMapUnmanaged(void)) ![]const u8 {
+fn copyAttempt(
+    ctx: *plan.Context,
+    src: *Source,
+    choice: *Choice,
+    i: usize,
+    launch_dir: []const u8,
+    launches: *std.StringHashMapUnmanaged(void),
+) ![]const u8 {
     const a = ctx.a;
     const gpa = ctx.gpa;
     const e = src.st.data.rules.map.get(ctx.wf.rules[i].name).?;
     const launch = std.fs.path.basename(records.launchOf(e.attempt) orelse "");
     const number = std.fs.path.basename(e.attempt);
-    const to = try join(ctx.st.allocator(), &.{ launch_dir, records.taken_dir, if (plainName(launch)) launch else "unknown", "attempts", ctx.wf.rules[i].name, if (plainName(number)) number else "001" });
+    const to = try join(ctx.st.allocator(), &.{
+        launch_dir,
+        records.taken_dir,
+        if (plainName(launch)) launch else "unknown",
+        "attempts",
+        ctx.wf.rules[i].name,
+        if (plainName(number)) number else "001",
+    });
     try sys.mkdirAll(gpa, to);
     const from = records.launchOf(e.attempt) orelse return to;
     if (!(try launches.getOrPut(a, from)).found_existing) for ([_][]const u8{ "launch.json", "versions.json", "workflow" }) |name| {
-        copyRecord(gpa, try join(a, &.{ from, name }), try join(a, &.{ records.launchOf(to).?, name })) catch |err| if (err != error.FileNotFound and err != error.PathAlreadyExists) return err;
+        copyRecord(gpa, try join(a, &.{ from, name }), try join(a, &.{ records.launchOf(to).?, name })) catch |err|
+            if (err != error.FileNotFound and err != error.PathAlreadyExists) return err;
     };
     const fd = sys.openDir(gpa, e.attempt) catch |err| return if (err == error.FileNotFound) to else err;
     const entries = entries: {
@@ -756,7 +832,8 @@ fn copyRecorded(ctx: *plan.Context, choice: *Choice, i: usize, from: []const u8,
     if (compared.len == 0) return copyRecord(ctx.gpa, from, to);
     const text = try sys.readFile(ctx.gpa, from);
     defer ctx.gpa.free(text);
-    var v = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{ .allocate = .alloc_always, .parse_numbers = false }) catch |err| return if (err == error.OutOfMemory) err else copyRecord(ctx.gpa, from, to);
+    var v = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{ .allocate = .alloc_always, .parse_numbers = false }) catch |err|
+        return if (err == error.OutOfMemory) err else copyRecord(ctx.gpa, from, to);
     if (v != .object) return copyRecord(ctx.gpa, from, to);
     var seen: std.json.Array = .init(a);
     if (v.object.get("undeclared")) |old| if (old == .array) for (old.array.items) |x| {

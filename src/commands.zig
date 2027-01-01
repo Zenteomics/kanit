@@ -1,25 +1,13 @@
-//! What the commands of rules use: the undeclared paths and the programs they
-//! name, and the files a check run sees them read.
+//! What the commands of rules use beyond their declarations: paths they name,
+//! programs that `PATH` finds for them, and files a check run sees them read.
 //!
-//! A word of a command is only a guess at what it reads, so an undeclared path is
-//! noted and decides nothing. It counts when it has a slash or a dot, holds
-//! nothing the shell expands, and names something that exists. Left out are files
-//! the command redirects into, files beside the rule's outputs, folders that hold
-//! something declared, and system folders. A folder is compared by the entries
-//! directly in it, listed once for all rules.
+//! A word of a command is only a guess at what it reads, so an undeclared path
+//! is noted and decides nothing.
 //!
-//! `PATH` counts for the programs it finds, not for its text. While the recorded
-//! text means the same for a rule as the present one, its key is computed with the
-//! recorded text and stays as it is. A program is the same only in the same
-//! folder, since the `python3` of a virtual environment finds other packages than
-//! the one it links to. One that moved, is gone or is new counts for the rules
-//! whose command names it, or names a script that does; what such a script calls
-//! in turn is not followed. Where an entry is relative or a folder cannot be
-//! listed, the text counts. Container rules get the `PATH` of their image.
-//!
-//! A check run starts one rule at a time and watches every folder outside the
-//! records with inotify, so each read belongs to the rule running, and so does
-//! each file made meanwhile, which the command may read back.
+//! `PATH` counts for the programs it finds, not for its text. While the
+//! recorded text means the same for a rule as the present one, its key is
+//! computed with the recorded text and stays as it is. What a script calls in
+//! turn is not followed, and container rules use the `PATH` of their image.
 const std = @import("std");
 const sys = @import("sys.zig");
 const records = @import("records.zig");
@@ -93,7 +81,15 @@ pub fn ordered(a: Allocator, g: *const graph.Graph, before: usize, after: usize)
 
 pub const Compared = struct { path: []const u8, changed: bool };
 
-pub fn sinceRun(folders: *Folders, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, i: usize, attempt: []const u8, finished: []const u8) ![]const Compared {
+pub fn sinceRun(
+    folders: *Folders,
+    a: Allocator,
+    wf: *const workflow.Workflow,
+    g: *const graph.Graph,
+    i: usize,
+    attempt: []const u8,
+    finished: []const u8,
+) ![]const Compared {
     const gpa = folders.gpa;
     const found = try undeclared(gpa, a, wf, g, i);
     var out: std.ArrayList(Compared) = .empty;
@@ -108,13 +104,25 @@ pub fn sinceRun(folders: *Folders, a: Allocator, wf: *const workflow.Workflow, g
         const changed = if (was) |id|
             !eql(u8, id, (identity(folders, a, p.path) catch continue) orelse "")
         else
-            !folders.standsIn(p.path) and changedAfter(folders, p.path, (tracker.parseTime(finished) orelse continue) + std.time.ns_per_ms) catch continue;
+            !folders.standsIn(p.path) and changedAfter(
+                folders,
+                p.path,
+                (tracker.parseTime(finished) orelse continue) + std.time.ns_per_ms,
+            ) catch continue;
         try out.append(a, .{ .path = p.path, .changed = changed });
     }
     return out.items;
 }
 
-pub fn anyChanged(folders: *Folders, a: Allocator, wf: *const workflow.Workflow, g: *const graph.Graph, i: usize, attempt: []const u8, finished: []const u8) !bool {
+pub fn anyChanged(
+    folders: *Folders,
+    a: Allocator,
+    wf: *const workflow.Workflow,
+    g: *const graph.Graph,
+    i: usize,
+    attempt: []const u8,
+    finished: []const u8,
+) !bool {
     for (try sinceRun(folders, a, wf, g, i, attempt, finished)) |p| if (p.changed) return true;
     return false;
 }
@@ -136,9 +144,11 @@ const Recorded = struct {
     undeclared: []const Seen = &.{},
 
     fn load(gpa: Allocator, a: Allocator, attempt: []const u8) !Recorded {
-        const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ attempt, "record.json" })) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else .{};
+        const text = sys.readFile(gpa, try std.fs.path.join(a, &.{ attempt, "record.json" })) catch |err|
+            return if (err == error.OutOfMemory) error.OutOfMemory else .{};
         defer gpa.free(text);
-        return std.json.parseFromSliceLeaky(Recorded, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else .{};
+        return std.json.parseFromSliceLeaky(Recorded, a, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err|
+            return if (err == error.OutOfMemory) error.OutOfMemory else .{};
     }
 };
 
@@ -489,7 +499,11 @@ pub const Environment = struct {
         const c = try self.a.create(Comparison);
         const x = splitPath(was);
         const y = splitPath(self.text);
-        c.* = .{ .was = try self.a.dupe(u8, was), .rest = eql(u8, x.rest, y.rest), .handed = !eql(u8, x.path, y.path) and (handsPath(x.rest) or handsPath(y.rest)) };
+        c.* = .{
+            .was = try self.a.dupe(u8, was),
+            .rest = eql(u8, x.rest, y.rest),
+            .handed = !eql(u8, x.path, y.path) and (handsPath(x.rest) or handsPath(y.rest)),
+        };
         try self.known.put(self.a, c.was, c);
         if (!eql(u8, x.path, y.path)) try self.lookUp(c, x.path, y.path);
         return c;
@@ -716,7 +730,12 @@ pub const ReadWatch = struct {
         try self.add(gpa, dir);
         const p = try sys.z(gpa, dir);
         defer gpa.free(p);
-        const dfd: sys.Fd = @intCast(sys.check(linux.openat(linux.AT.FDCWD, p, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true, .NOFOLLOW = true }, 0)) catch return);
+        const dfd: sys.Fd = @intCast(sys.check(linux.openat(
+            linux.AT.FDCWD,
+            p,
+            .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true, .NOFOLLOW = true },
+            0,
+        )) catch return);
         const entries = entries: {
             defer sys.close(dfd);
             break :entries try sys.listEntries(gpa, dfd);
