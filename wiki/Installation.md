@@ -14,10 +14,10 @@ Without a systemd user manager or cgroup v2, `kanit run --no-isolation` still ru
 
 ## Download
 
-Each [release](https://github.com/zenteomics/kanit/releases) from 0.9.0 on has a static binary for Linux x86-64, packed with its licence notices, and a `SHA256SUMS` file:
+The newest [release](https://github.com/zenteomics/kanit/releases) is 0.9.0. It has a static binary for Linux x86-64, packed with its licence notices, and a `SHA256SUMS` file:
 
 ```sh
-version=0.9.5
+version=0.9.0
 curl -fLO https://github.com/zenteomics/kanit/releases/download/v$version/kanit-$version-x86_64-linux.tar.gz
 curl -fLO https://github.com/zenteomics/kanit/releases/download/v$version/SHA256SUMS
 sha256sum --check SHA256SUMS
@@ -27,11 +27,15 @@ install -m 755 kanit-$version-x86_64-linux/kanit ~/.local/bin/kanit
 
 `gh attestation verify kanit-$version-x86_64-linux.tar.gz --repo zenteomics/kanit` checks that the archive was built by this repository's release workflow from the tagged source. The binary is the same `ReleaseSafe` build as below.
 
+This guide describes 0.9.5. What came after 0.9.0, such as `kanit wait` and `run --from`, is in the [changelog](https://github.com/zenteomics/kanit/blob/main/CHANGELOG.md) and needs a build from source.
+
 ## Build
 
-kanit reads TOML with [z-toml](https://github.com/eneskemalergin/z-toml) 0.4.1. `build.zig.zon` pins it by URL and hash, so the first build downloads it; nothing else is needed. From the root of a kanit checkout:
+kanit reads TOML with [z-toml](https://github.com/eneskemalergin/z-toml) 0.4.1. `build.zig.zon` pins it by URL and hash, so the first build downloads it; nothing else is needed:
 
 ```sh
+git clone --branch v0.9.5 https://github.com/zenteomics/kanit.git
+cd kanit
 zig build -Doptimize=ReleaseSafe
 ./zig-out/bin/kanit version
 ```
